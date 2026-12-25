@@ -113,3 +113,82 @@
   .dice-rolling, .card-flip-in, .candle, .deck-shuffle,
   .tile-blink, .clue-pulse, .door-pulse, .minimap-blink, .minimap-dot-pulse { animation: none; }
 }
+
+/* ---- Partida organizada: telefone deitado (paisagem) ----
+   Yuri: "tá muito bagunçado, muita informação... jogar com o telefone
+   na horizontal, mais organizado."
+   Deitado: mapa grande de um lado, ação + credibilidade + mão do
+   outro, tudo numa tela só, sem repetir painel nem mapa.
+   Em pé: coluna única limpa + aviso simples para virar o telefone
+   (sem travar quem não virar). */
+.rotate-hint { display: none; }
+@media (orientation: portrait) and (max-width: 640px) {
+  .rotate-hint { display: flex; }
+}
+.game-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "action" "board" "side";
+  gap: 0.5rem;
+}
+.area-action { grid-area: action; min-width: 0; }
+.area-board { grid-area: board; min-width: 0; }
+.area-side { grid-area: side; min-width: 0; }
+.cred-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.375rem; }
+/* Mesa na TV: sem mapa nem painel no telefone — ação de um lado,
+   só a minha mão do outro. */
+.game-grid-tv { grid-template-areas: "action" "side"; }
+.game-grid-tv .area-board { display: none; }
+/* Telefone deitado: uma tela só, sem rolar a página. */
+@media (orientation: landscape) and (max-height: 620px) {
+  .rotate-hint { display: none; }
+  .game-main {
+    max-width: none;
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    padding-inline: 0.75rem;
+    padding-bottom: 0.5rem;
+  }
+  .game-main-lobby { height: auto; }
+  .game-header { padding-block: 0.375rem; flex-wrap: nowrap; }
+  .game-grid {
+    flex: 1;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1.12fr) minmax(330px, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: "board action" "board side";
+    column-gap: 0.75rem;
+  }
+  .area-board { min-height: 0; overflow-y: auto; overflow-x: hidden; }
+  .area-action { max-height: 46dvh; overflow-y: auto; }
+  .area-side { min-height: 0; overflow-y: auto; padding-right: 2px; padding-bottom: 0.5rem; }
+  .game-grid-tv {
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 1.15fr);
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-areas: "action side";
+  }
+  /* O mapa cabe na altura da tela, com os botões logo abaixo. */
+  .board-frame { width: min(100%, calc((100dvh - 158px) * 2400 / 3394)) !important; }
+  /* Mini mapa e legenda longa somem deitado: o mapa já está grande. */
+  .board-minimap, .board-legend { display: none; }
+  .board-controls { margin-top: 0.375rem; }
+  .board-controls button { padding-block: 0.375rem; }
+}
+/* Tela grande (computador/TV do navegador): mesmo desenho, com folga. */
+@media (min-width: 1024px) and (min-height: 621px) {
+  .game-main { max-width: 80rem; }
+  .game-grid {
+    grid-template-columns: minmax(0, 1.12fr) minmax(360px, 1fr);
+    grid-template-rows: auto auto;
+    grid-template-areas: "board action" "board side";
+    column-gap: 1rem;
+    align-items: start;
+  }
+  .game-grid-tv {
+    grid-template-columns: minmax(0, 1fr) minmax(380px, 1.15fr);
+    grid-template-rows: auto;
+    grid-template-areas: "action side";
+  }
+  .board-frame { width: min(100%, calc((100dvh - 190px) * 2400 / 3394)) !important; }
+}
