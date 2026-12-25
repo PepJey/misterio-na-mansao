@@ -198,11 +198,21 @@ class MqttClient {
     try { this.ws.send(packet(0x82, [(id >> 8) & 255, id & 255, ...mqttStr(topic), 1])); } catch { /* ignore */ }
   }
 
+  unsubscribe(topic: string) {
+    if (!this.connected || !this.ws) return;
+    const id = (this.nextId = (this.nextId % 60000) + 1);
+    try { this.ws.send(packet(0xa2, [(id >> 8) & 255, id & 255, ...mqttStr(topic)])); } catch { /* ignore */ }
+  }
+
   publish(topic: string, payload: string, retained = false) {
     if (!this.connected || !this.ws) {
       // Ainda conectando (ou reconectando): guarda para enviar ao
-      // entrar, em vez de perder o anúncio/pedido.
-      if (this.queue.length < 60) this.queue.push({ topic, payload, retained });
+      // entrar, em vez de perder o anúncio/pedido. Só a versão mais
+      // nova de cada tópico fica na fila — nada de despejar dezenas
+      // de estados velhos (grandes) quando o servidor volta.
+      const old = this.queue.findIndex((q) => q.topic === topic);
+      if (old >= 0) this.queue[old] = { topic, payload, retained };
+      else if (this.queue.length < 40) this.queue.push({ topic, payload, retained });
       return;
     }
     const id = (this.nextId = (this.nextId % 60000) + 1);
@@ -302,6 +312,14 @@ export class MqttPool {
     if (this.subscriptions.has(topic)) return;
     this.subscriptions.add(topic);
     for (const c of this.clients) c.subscribe(topic);
+  }
+
+  // Tópico de resposta já usado sai da lista: sem isso, cada ação
+  // deixava uma assinatura eterna e reconectar virava uma tempestade
+  // de reassinações no celular.
+  unsubscribe(topic: string) {
+    if (!this.subscriptions.delete(topic)) return;
+    for (const c of this.clients) c.unsubscribe(topic);
   }
 
   publish(topic: string, payload: string, retained = false) {

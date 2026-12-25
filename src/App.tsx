@@ -610,20 +610,47 @@ function AppScreens({ horizontal }: S) {
     queryKey: ["mansao-tv", tvCode],
     queryFn: () => api.watchRoom({ code: tvCode! }),
     enabled: !!tvCode,
-    refetchInterval: 2500,
+    refetchInterval: 5000,
   });
 
   const stateQuery = useQuery({
     queryKey: ["mansao", session?.code, session?.token],
     queryFn: () => api.getState({ code: session!.code, token: session!.token }),
     enabled: !!session,
-    refetchInterval: 2500,
+    // A atualização de verdade chega na hora pelo aviso abaixo;
+    // esta consulta é só a rede de segurança, espaçada para não
+    // redesenhar a partida inteira a cada 2,5s no celular.
+    refetchInterval: 5000,
   });
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    api.setStateListener(() => {
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = null;
+        queryClient.invalidateQueries({ queryKey: ["mansao"] });
+        queryClient.invalidateQueries({ queryKey: ["mansao-tv"] });
+      }, 250);
+    });
+    return () => { api.setStateListener(null); if (timer) clearTimeout(timer); };
+  }, [queryClient]);
   const st: S = stateQuery.data?.state ?? null;
 
+  // Vigia anti-travamento: se uma ação demorar demais (rede caiu,
+  // aparelho do anfitrião dormiu), os botões NÃO ficam presos para
+  // sempre — em 6s a tela libera, avisa e busca o estado de novo.
+  // A mesa continua guardada; nada se perde.
+  const [actStuck, setActStuck] = useState(false);
+  const actTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearActTimer = () => {
+    if (actTimer.current) clearTimeout(actTimer.current);
+    actTimer.current = null;
+    setActStuck(false);
+  };
   const act = useMutation({
     mutationFn: (args: S) => api.act({ code: session!.code, token: session!.token, ...args }),
     onSuccess: (res) => {
+      clearActTimer();
       if (!res.ok && res.error) setNotice(res.error);
       else setNotice("");
       // Apply the returned state at once (robot added, match started)
@@ -631,9 +658,16 @@ function AppScreens({ horizontal }: S) {
       if (session) queryClient.setQueryData(["mansao", session.code, session.token], res);
       queryClient.invalidateQueries({ queryKey: ["mansao"] });
     },
-    onError: (e) => setNotice(`Não deu para fazer isso agora: ${String(e)}`),
+    onError: (e) => { clearActTimer(); setNotice(`Não deu para fazer isso agora: ${String(e)}`); },
   });
-  const doAct = (type: string, extra: S = {}) => act.mutate({ type, ...extra });
+  const doAct = (type: string, extra: S = {}) => {
+    clearActTimer();
+    actTimer.current = setTimeout(() => {
+      setActStuck(true);
+      queryClient.invalidateQueries({ queryKey: ["mansao"] });
+    }, 6000);
+    act.mutate({ type, ...extra });
+  };
 
   const adoptSession = (res: S, playerName: string) => {
     const s = { code: res.code, token: res.token, name: playerName };
@@ -985,7 +1019,9 @@ function AppScreens({ horizontal }: S) {
   }
 
   return (
-    <Game key={session.code} st={st} code={session.code} doAct={doAct} busy={act.isPending} notice={notice} horizontal={horizontal}
+    <Game key={session.code} st={st} code={session.code} doAct={doAct} busy={act.isPending && !actStuck}
+      notice={actStuck ? "Demorou mais que o normal — a mesa continua guardada e o jogo se recupera sozinho. Se nada mudar, toque de novo." : notice}
+      horizontal={horizontal}
       leave={leave} onBack={() => setAtHome(true)}
       initialInviteOpen={false}
       onInviteClosed={() => {}} />
@@ -1359,6 +1395,7 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
   const [follow, setFollow] = useState(() => {
     try { return localStorage.getItem("mansao-seguir-personagem") !== "0"; } catch { return true; }
   });
+  const pendingMove = useRef<{ tile: number; sent: boolean } | null>(null);
   const drag = useRef<{ x: number; y: number; panX: number; panY: number; moved: boolean } | null>(null);
   const pinch = useRef<{ dist: number; scale: number } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -1379,7 +1416,11 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
       // retângulo visível troca largura e altura e a folha do mapa
       // ficaria dimensionada errada.
       if (el.offsetWidth > 0 && el.offsetHeight > 0) {
-        setFrameSize({ w: el.offsetWidth, h: el.offsetHeight });
+        // Só muda o estado se o tamanho mudou de verdade: redesenho
+        // à toa a cada aviso do observador pesa no celular.
+        setFrameSize((prev) =>
+          Math.abs(prev.w - el.offsetWidth) > 1 || Math.abs(prev.h - el.offsetHeight) > 1
+            ? { w: el.offsetWidth, h: el.offsetHeight } : prev);
       }
     });
     ro.observe(el);
@@ -1406,6 +1447,7 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
   // acessar os cômodos). Tocar no peão só apaga/acende de novo.
   useEffect(() => {
     setSelected(null);
+    if (!(st.phase === "turnos" && st.turnStep === "destino")) pendingMove.current = null;
     setShowMoves(!!st.me && st.phase === "turnos" && st.turnStep === "destino" && st.actorId === st.me.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [st.moveRoll, st.actorId, st.turnStep, st.phase]);
@@ -1414,11 +1456,18 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
   const tiles: S[] = st.tiles ?? [];
   const reach: S[] = myTurnDestino && showMoves ? (st.reachableTiles ?? []) : [];
   const reachByTile = new Map(reach.map((r: S) => [r.tile, r]));
-  const roomCenter = (room: number) => {
-    const ts = tiles.filter((t) => t.room === room);
-    if (!ts.length) return { x: 50, y: 50 };
-    return { x: ts.reduce((a, t) => a + t.x, 0) / ts.length, y: ts.reduce((a, t) => a + t.y, 0) / ts.length };
-  };
+  const roomCenters = useMemo(() => {
+    const map = new Map<number, { x: number; y: number }>();
+    for (const t of tiles) {
+      const c = map.get(t.room) ?? { x: 0, y: 0, n: 0 } as S;
+      c.x += t.x; c.y += t.y; c.n += 1;
+      map.set(t.room, c);
+    }
+    for (const c of map.values()) { const v = c as S; v.x /= v.n; v.y /= v.n; }
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tiles.length]);
+  const roomCenter = (room: number) => roomCenters.get(room) ?? { x: 50, y: 50 };
 
   const clampPan = (x: number, y: number, sc: number) => {
     const mx = Math.max(0, (planeW * sc - frameSize.w) / 2);
@@ -1458,12 +1507,16 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
   // camera glides to my character. Manual zoom/drag still works and
   // is not fought until the turn or my house changes again.
   const myTileNow = st.me ? st.players.find((x: S) => x.id === st.me.id)?.tile : null;
+  const focusScaleRef = useRef(focusScale);
+  focusScaleRef.current = focusScale;
   useEffect(() => {
     if (!follow || !st.me || st.actorId !== st.me.id) return;
     const t = tiles[animTile ?? myTileNow];
-    if (t) zoomTo(focusScale, t.x, t.y);
+    if (t) zoomTo(focusScaleRef.current, t.x, t.y);
+    // Sem focusScale nas dependências: mudar o tamanho da moldura
+    // não pode disparar zoom/redesenho em cascata.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [follow, st.actorId, myTileNow, animTile, focusScale]);
+  }, [follow, st.actorId, myTileNow, animTile]);
   // Virar o telefone muda a área do mapa: nunca deixar a folha menor
   // que a moldura com preto em volta sem o jogador pedir (⌂).
   useEffect(() => {
@@ -1471,19 +1524,45 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [containScale]);
 
+  // Andar nunca pode travar a partida: a animação do peão tem
+  // prazo e vigia. Se o celular dormir, a tela trocar ou um
+  // temporizador atrasar, o movimento é enviado do mesmo jeito —
+  // e se a mesa não confirmar, as casas acendem de novo para tocar.
+  const moveTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const flushMove = () => {
+    const pending = pendingMove.current;
+    if (!pending || pending.sent) return;
+    pending.sent = true;
+    moveTimers.current.forEach(clearTimeout);
+    moveTimers.current = [];
+    setAnimTile(null);
+    onMove(pending.tile);
+  };
+  const flushMoveRef = useRef(flushMove);
+  flushMoveRef.current = flushMove;
+  useEffect(() => () => { flushMoveRef.current(); }, []);
   const confirmMove = () => {
     if (!selected) return;
     const path: number[] = selected.path ?? [selected.tile];
+    const dest = selected.tile;
     setSelected(null); setShowMoves(false);
+    pendingMove.current = { tile: dest, sent: false };
     let i = 0;
-    setAnimTile(path[0] ?? selected.tile);
+    setAnimTile(path[0] ?? dest);
     const step = () => {
       i += 1;
-      if (i < path.length) { setAnimTile(path[i] ?? selected.tile); setTimeout(step, 330); }
-      else { setAnimTile(null); onMove(selected.tile); }
+      if (i < path.length) { setAnimTile(path[i] ?? dest); moveTimers.current.push(setTimeout(step, 330)); }
+      else flushMove();
     };
-    if (path.length > 1) setTimeout(step, 330);
-    else { setAnimTile(null); onMove(selected.tile); }
+    if (path.length > 1) moveTimers.current.push(setTimeout(step, 330));
+    else flushMove();
+    // Vigia: no máximo o tempo da animação + 1,5s, e envia.
+    moveTimers.current.push(setTimeout(() => flushMove(), path.length * 330 + 1500));
+    // Se depois disso ainda é minha vez de escolher casa (a mesa
+    // não confirmou), as casas voltam a acender sozinhas.
+    moveTimers.current.push(setTimeout(() => {
+      if (pendingMove.current?.tile === dest) setShowMoves(true);
+    }, path.length * 330 + 4000));
   };
 
   const pawnTile = (p: S) => (st.me && p.id === st.me.id && animTile !== null ? animTile : p.tile);
@@ -1528,7 +1607,7 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
           transition: drag.current ? "none" : "transform .25s",
         }}>
           <img src={mapaImg} alt="Mapa oficial da mansão vista de cima: cômodos mobiliados, hall com escada no centro, pátio com fonte e os quadrados marrons que são as casas do tabuleiro"
-            className="absolute inset-0 h-full w-full" draggable={false} />
+            className="absolute inset-0 h-full w-full" draggable={false} decoding="async" />
           {/* room labels + crime + proofs + secret doors */}
           {st.rooms.map((roomName: string, room: number) => {
             const c = roomCenter(room);
@@ -1641,9 +1720,6 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
                 style={{ left: `${t.x + offX}%`, top: `${t.y + offY}%`, width: `${CELL_W}%`, zIndex: 30 + idx }}>
                 <span aria-hidden className="absolute -inset-[75%]" />
                 <span className={`relative block transition-transform duration-300 ${mine && myTurnDestino && !showMoves ? "scale-110" : ""}`} style={{ width: figW }}>
-                  {(st.actorId === p.id || (mine && myTurnDestino)) && (
-                    <span aria-hidden className="absolute -inset-x-1 bottom-0 h-[22%] rounded-[50%] bg-[#ffd94d]/70 blur-[3px]" />
-                  )}
                   <PawnFigure color={p.color} letter={p.name.slice(0, 1).toUpperCase()} className="relative block w-full" />
                   {p.jailed && <span aria-hidden className="absolute -right-2 -top-1 text-[10px]">⛓</span>}
                   {mine && <span aria-hidden className="absolute left-1/2 -translate-x-1/2 text-[#ffd94d] drop-shadow-[0_1px_1px_rgba(0,0,0,.9)]" style={{ top: -cellPx * 0.34, fontSize: cellPx * 0.4 }}>▼</span>}
@@ -1663,7 +1739,7 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
         {/* minimap: whole mansion, pawns + reachable area, click to jump */}
         <div aria-label="Mini mapa da mansão" className="board-minimap absolute bottom-2 left-2 z-40 w-[26%] overflow-hidden rounded-lg border-2 border-[#c9a227] bg-black/60 shadow-lg">
           <div className="relative aspect-[2400/3394] w-full">
-            <img src={mapaImg} alt="" className="absolute inset-0 h-full w-full" draggable={false} />
+            <img src={mapaImg} alt="" className="absolute inset-0 h-full w-full" draggable={false} decoding="async" loading="lazy" />
             {reach.map((r: S) => {
               const t = tiles[r.tile];
               return t ? <span key={r.tile} aria-hidden className="absolute h-[7px] w-[7px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#ffd94d] shadow-[0_0_5px_#ffd94d]" style={{ left: `${t.x}%`, top: `${t.y}%` }} /> : null;
@@ -1715,9 +1791,7 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
       </div>
       {myTurnDestino && !selected && (
         <p className="mt-1.5 rounded-xl bg-[#241a08] px-3 py-2 text-center text-[15px] font-semibold leading-snug text-[#ffd94d]" role="status">
-          🎲 Você tirou {st.moveRoll}: as casas acesas são onde você alcança andando pelo caminho marrom.
-          Casa com <span className="text-[#7be495]">contorno verde</span> (ou tocar no nome verde do cômodo) fica dentro de outro cômodo — caminho livre, é só parar nela.
-          Toque numa casa e depois em <strong>Andar</strong>.
+          🎲 Tirou {st.moveRoll}: toque numa casa com contorno (<span className="text-[#7be495]">verde = outro cômodo</span>) e depois em <strong>Andar</strong>.
         </p>
       )}
       {selected && (
@@ -1792,6 +1866,18 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   const diceOpen = !eventOpen && st.lastDice && st.lastDice.seq > seenDiceSeq && st.phase !== "lobby";
 
   useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [st.chat.length, drawer]);
+
+  // Vigia anti-travamento: vez de robô parada por mais de 4s
+  // (mesa reaberta, rede caiu no meio, anfitrião dormiu) acorda a
+  // mesa sozinha, sem perder nada e sem botão escondido. Em jogo
+  // normal o robô age na hora e este vigia nunca dispara.
+  const actorIsBot = !!actor?.bot && st.phase !== "lobby" && st.phase !== "fim";
+  useEffect(() => {
+    if (!actorIsBot || busy) return;
+    const t = setTimeout(() => doAct("despertar"), 4000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actorIsBot, st.actorId, st.phase, st.turnStep, st.round, busy]);
 
   const onMove = (tile: number) => doAct("move", { tile });
   const sendChat = () => {
@@ -2073,7 +2159,7 @@ function Lobby({ st, code, doAct, busy, onTransmit, onInvite }: S) {
 
       {/* Three big, clear things, no scrolling needed: room link for
           people to join, add robot, start the match. */}
-      <div className="mt-2 grid grid-cols-2 gap-2">
+      <div className="lobby-link-actions mt-2 grid grid-cols-2 gap-2">
         <button type="button" onClick={copyRoomLink}
           className="rounded-xl bg-[var(--accent)] px-3 py-4 font-display text-lg font-black text-[var(--on-accent)] disabled:opacity-40">
           🔗 Copiar link da sala
@@ -2092,7 +2178,7 @@ function Lobby({ st, code, doAct, busy, onTransmit, onInvite }: S) {
       {copyError && <p role="alert" className="mt-1.5 break-all rounded-lg bg-[#3a1512] px-3 py-2 text-[15px] text-[#f0b8b0]">{copyError}</p>}
 
       {me.host ? (
-        <div className="mt-2 space-y-2">
+        <div className="lobby-host-actions mt-2 space-y-2">
           <button type="button" onClick={() => doAct("addBot")} disabled={busy || count >= 8}
             className="w-full rounded-xl border-2 border-[var(--emerald)] bg-[#12291d] px-4 py-4 font-display text-xl font-black text-[#7fc8a4] disabled:opacity-40">
             🤖 Adicionar robô
@@ -2118,7 +2204,7 @@ function Lobby({ st, code, doAct, busy, onTransmit, onInvite }: S) {
         </p>
       )}
 
-      <div className="mt-2 grid grid-cols-2 gap-2">
+      <div className="lobby-more-actions mt-2 grid grid-cols-2 gap-2">
         <button type="button" onClick={onInvite}
           className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 font-display text-sm font-bold">
           ✉️ Convidar pessoas
@@ -2129,7 +2215,7 @@ function Lobby({ st, code, doAct, busy, onTransmit, onInvite }: S) {
         </button>
       </div>
 
-      <h2 className="mt-4 font-display text-base font-bold tracking-wider text-[var(--accent)]">
+      <h2 className="lobby-players-title mt-4 font-display text-base font-bold tracking-wider text-[var(--accent)]">
         NA MESA ({count}/8) — mínimo 4
       </h2>
       <ul className="lobby-players mt-2 space-y-2">

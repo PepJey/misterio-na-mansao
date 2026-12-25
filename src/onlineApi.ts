@@ -138,7 +138,15 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
   let started = false;
   const pendingRes = new Map<string, (v: S) => void>();
   const waiters = new Set<() => void>();
-  const notify = () => { for (const w of [...waiters]) w(); };
+  // A tela assina aqui para atualizar NA HORA quando algo muda
+  // (convidado entrou, robô jogou, estado novo chegou), em vez de
+  // depender só da consulta periódica — menos espera e menos
+  // redesenho à toa no celular.
+  let stateListener: (() => void) | null = null;
+  const notify = () => {
+    for (const w of [...waiters]) w();
+    try { stateListener?.(); } catch { /* tela trocando */ }
+  };
 
   function waitUntil<T>(check: () => T | null, timeoutMs: number): Promise<T | null> {
     const now = check();
@@ -187,8 +195,30 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     }), true);
   }
 
+  // Publicar é agrupado: várias mudanças seguidas (servidores
+  // reconectando, sincronizações, ações rápidas) viram uma
+  // publicação só a cada ~0,7s, em vez de uma tempestade de
+  // criptografia + envios grandes segurando o celular do anfitrião.
+  let lastPublishAt = 0;
+  let publishTimer: ReturnType<typeof setTimeout> | null = null;
   async function publishAll() {
     if (!session || session.role !== "host" || !hostSt) return;
+    const wait = 700 - (Date.now() - lastPublishAt);
+    if (wait > 0) {
+      if (!publishTimer) {
+        publishTimer = setTimeout(() => { publishTimer = null; void publishAllNow(); }, wait);
+      }
+      return;
+    }
+    await publishAllNow();
+  }
+  async function publishAllNow() {
+    if (!session || session.role !== "host" || !hostSt) return;
+    lastPublishAt = Date.now();
+    // Mesa reaberta/sincronizada com a vez de um robô: ele joga
+    // agora. Sem isso a partida ficava parada esperando um robô
+    // que ninguém chamou — o "travou" sem botão para apertar.
+    try { runBots(hostSt); } catch { /* publica o que tem */ }
     version += 1;
     session.version = version;
     session.hostState = hostSt;
@@ -209,7 +239,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
 
   function startHeartbeat() {
     if (heartbeat) clearInterval(heartbeat);
-    heartbeat = setInterval(publishHostMsg, 4000);
+    heartbeat = setInterval(publishHostMsg, 10000);
   }
 
   async function hostReply(reqId: string, key: CryptoKey, payload: S) {
@@ -283,7 +313,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
         if (isNew && !body.token) p.token = randomHex(18);
         session.guestPubs = { ...(session.guestPubs ?? {}), [p.id]: pub };
         guestKeys.set(p.id, key);
-        await publishAll();
+        await Promise.race([publishAll(), new Promise((res) => setTimeout(res, 2500))]);
         await hostReply(reqId, key, {
           ok: true, error: null, version, pid: p.id, token: p.token,
           state: viewFor(hostSt, p),
@@ -298,12 +328,12 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
         const body = await decryptJson(key, env.iv, env.ct);
         if (body.token !== me.token) return;
         if (env.k === "sync") {
-          await publishAll();
+          await Promise.race([publishAll(), new Promise((res) => setTimeout(res, 2500))]);
           await hostReply(reqId, key, { ok: true, error: null, version });
           return;
         }
         const error = actState(hostSt, me, body.args ?? {});
-        if (!error) await publishAll();
+        if (!error) await Promise.race([publishAll(), new Promise((res) => setTimeout(res, 2500))]);
         await hostReply(reqId, key, { ok: !error, error, version });
       }
     } catch { /* mensagem ilegível/forjada: ignora */ }
@@ -397,7 +427,12 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     }, 600);
   };
 
+  let lastWakeAt = 0;
   wakeOnline = () => {
+    // Foco/online/visibilidade disparam juntos e repetidos no
+    // celular: acordar no máximo a cada 4s, sem tempestade.
+    if (Date.now() - lastWakeAt < 4000) return;
+    lastWakeAt = Date.now();
     pool.wake();
     if (session?.role === "host" && hostSt) {
       publishHostMsg();
@@ -444,20 +479,25 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     pool.subscribe(topic(session.code, `res/${reqId}`));
     const answer = new Promise<S | null>((resolve) => {
       pendingRes.set(reqId, resolve);
-      setTimeout(() => { if (pendingRes.delete(reqId)) resolve(null); }, 25000);
+      // Prazo curto de propósito: botão travado por 25s parece
+      // jogo congelado. Em 9s sem resposta, a tela libera, avisa
+      // e a mesa continua guardada para tentar de novo.
+      setTimeout(() => { if (pendingRes.delete(reqId)) resolve(null); }, 9000);
     });
     pool.publish(topic(session.code, "req"), wire);
     const resend = setInterval(() => {
       if (pendingRes.has(reqId)) pool.publish(topic(session!.code, "req"), wire);
-    }, 2500);
+    }, 1200);
     const env = await answer;
     clearInterval(resend);
+    pool.unsubscribe(topic(session.code, `res/${reqId}`));
     if (!env) return null;
     try { return await decryptJson(myKey, env.iv, env.ct); } catch { return null; }
   }
 
   async function guestSync() {
     if (!session) return;
+    if (Date.now() - lastGuestSyncAt < 3000) return;
     lastGuestSyncAt = Date.now();
     await guestSend("sync", { token: session.token });
   }
@@ -469,6 +509,9 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     pool.publish(topic(session.code, "tv"), "", true);
     if (heartbeat) clearInterval(heartbeat);
     heartbeat = null;
+    if (publishTimer) clearTimeout(publishTimer);
+    publishTimer = null;
+    lastPublishAt = 0;
     hostSt = null;
     latestState = null;
     latestVersion = -1;
@@ -517,7 +560,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     };
     save();
     pool.subscribe(topic(code, "req"));
-    await publishAll();
+    void publishAll();
     startHeartbeat();
     return { ok: true, error: null, code, token: host.token, state: viewFor(st, host) };
   }
@@ -555,14 +598,15 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     pool.subscribe(topic(code, `res/${reqId}`));
     const answer = new Promise<S | null>((resolve) => {
       pendingRes.set(reqId, resolve);
-      setTimeout(() => { if (pendingRes.delete(reqId)) resolve(null); }, 25000);
+      setTimeout(() => { if (pendingRes.delete(reqId)) resolve(null); }, 15000);
     });
     pool.publish(topic(code, "req"), wire);
     const resend = setInterval(() => {
       if (pendingRes.has(reqId)) pool.publish(topic(code, "req"), wire);
-    }, 2500);
+    }, 1500);
     const env = await answer;
     clearInterval(resend);
+    pool.unsubscribe(topic(code, `res/${reqId}`));
     if (!env) return { ok: false, error: NOT_FOUND, code, token: null, state: null };
     let res: S;
     try { res = await decryptJson(key, env.iv, env.ct); } catch {
@@ -596,12 +640,12 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     if (latestState) {
       // Se alguma atualização se perdeu (servidor caiu no meio),
       // pede o estado de novo de tempos em tempos, sem travar a tela.
-      if (Date.now() - lastGuestSyncAt > 10000) void guestSync();
+      if (Date.now() - lastGuestSyncAt > 12000) void guestSync();
       return { ok: true, error: null, code, token: session.token, state: latestState };
     }
     pool.subscribe(topic(code, `st/${session.pid}`));
     void guestSync();
-    const state = await waitUntil(() => latestState, 8000);
+    const state = await waitUntil(() => latestState, 4000);
     if (state) return { ok: true, error: null, code, token: session.token, state };
     return { ok: false, error: NOT_FOUND, code, token: null, state: null };
   }
@@ -645,7 +689,9 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     if (session.role === "host") {
       const me = playerById(hostSt, session.pid);
       const error = actState(hostSt, me, action);
-      if (!error) await publishAll();
+      // Não segura o botão esperando criptografia/envio: a ação já
+      // valeu na mesa e a publicação sai em seguida, agrupada.
+      if (!error) void publishAll();
       return { ok: !error, error, code, token: session.token, state: viewFor(hostSt, me) };
     }
     const res = await guestSend("act", { token: session.token, args: action });
@@ -656,12 +702,15 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
       };
     }
     if (res.ok && typeof res.version === "number" && latestVersion < res.version) {
-      await waitUntil(() => (latestVersion >= res.version ? latestState : null), 3000);
+      await waitUntil(() => (latestVersion >= res.version ? latestState : null), 1500);
     }
     return { ok: !!res.ok, error: res.error ?? null, code, token: session.token, state: latestState };
   }
 
-  return { createRoom, joinRoom, getState, watchRoom, act };
+  return {
+    createRoom, joinRoom, getState, watchRoom, act,
+    setStateListener: (fn: (() => void) | null) => { stateListener = fn; },
+  };
 }
 
 // Aba voltou a ficar visível (celular desbloqueado): reconecta os

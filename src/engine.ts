@@ -1624,11 +1624,15 @@ function botStep(st: S): boolean {
     case "turnos": {
       if (st.turnStep === "mover") { doAct(st, p, "rollMove", {}); return true; }
       if (st.turnStep === "destino") {
+        // Preso no cômodo (Porta Trancada): fica na própria casa.
+        // Sem isso o robô tentava casas proibidas centenas de
+        // vezes seguidas e a partida parecia travada na vez dele.
+        if (p.lockedRound === st.round) { doAct(st, p, "move", { tile: p.tile }); return true; }
         const reach = reachableTiles(p.tile, st.moveRoll ?? 0)
           .filter((t) => !(TILES[t]?.room === st.crimeRoom && p.visitedCrime && TILES[t]?.room !== p.room));
         const proofTiles = reach.filter((t) => st.proofs.some((pr: S) => pr.status === "hidden" && pr.room === TILES[t]?.room));
         const dest = (proofTiles.length && Math.random() < 0.8 ? pick(proofTiles) : pick(reach)) ?? p.tile;
-        doAct(st, p, "move", { tile: dest });
+        if (doAct(st, p, "move", { tile: dest })) doAct(st, p, "move", { tile: p.tile });
         return true;
       }
       if (st.turnStep === "investigar") { doAct(st, p, "investigate", {}); return true; }
@@ -1664,8 +1668,9 @@ function botStep(st: S): boolean {
       if (!st.interrogation) {
         ensureInterrogationState(st);
         const queue = st.interrogationQueue.map((id: string) => playerById(st, id)).filter(Boolean);
-        const target = queue.find((x: S) => x.interrogateNext) ?? queue[0] ?? pick(suspOthers.length ? suspOthers : others);
-        doAct(st, p, "interrogate", { targetId: target?.id });
+        const target = queue.find((x: S) => x.interrogateNext) ?? queue[0];
+        if (!target) { endRound(st); return true; }
+        if (doAct(st, p, "interrogate", { targetId: target.id })) endRound(st);
         return true;
       }
       const choice = p.proofs.length ? (p.role === "assassino" || p.accomplice ? "esconder" : Math.random() < 0.75 ? "entregar" : "esconder") : "nada";
@@ -1682,6 +1687,11 @@ function botStep(st: S): boolean {
     case "descarte": {
       const card = p.hand.find((c: S) => c.def !== "cumplice");
       if (card) doAct(st, p, "discard", { uid: card.uid });
+      else {
+        // Sem carta descartável: sai da fila em vez de travar nela.
+        st.discardQueue = st.discardQueue.filter((id: string) => id !== p.id);
+        if (!st.discardQueue.length) finishRound(st);
+      }
       return true;
     }
     case "votacaoEvento": {
@@ -1707,9 +1717,18 @@ function botStep(st: S): boolean {
   return false;
 }
 export function runBots(st: S) {
+  // Anti-travamento: robô que "age" sem mudar nada não pode girar
+  // centenas de vezes segurando a tela do anfitrião. Se a assinatura
+  // da partida não muda, para — o vigia da tela tenta de novo depois.
   let guard = 0;
+  let lastSig = "";
+  let same = 0;
   while (guard++ < 300) {
     if (!botStep(st)) break;
+    const sig = [st.phase, st.turnStep, st.currentId, st.round, st.seq,
+      st.discussionQueue?.length, st.discardQueue?.length,
+      st.interrogation?.targetId, st.interrogation?.step].join("|");
+    if (sig === lastSig) { if (++same >= 8) break; } else { same = 0; lastSig = sig; }
   }
 }
 
@@ -1840,6 +1859,10 @@ export function joinState(st: S, name: string, token?: string):
 
 export function actState(st: S, me: S, args: S): string | null {
   st.chat = st.chat ?? [];
+  // Recuperação automática ("travou"): qualquer jogador pode acordar
+  // a mesa — se a vez é de um robô e nada andou (mesa reaberta, rede
+  // caiu no meio), os robôs jogam agora, sem perder a mesa.
+  if (args.type === "despertar") { runBots(st); return null; }
   if (args.type === "chat") {
     const text = String(args.text ?? "").trim().slice(0, 400);
     if (!text) return "Escreva alguma coisa para a mesa.";
