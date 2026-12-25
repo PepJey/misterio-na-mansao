@@ -104,6 +104,107 @@ async function copyText(text: string): Promise<boolean> {
 const isRoomNotFound = (msg?: string | null) =>
   !!msg && /não encontrada|nao encontrada|não achei essa mesa/i.test(msg);
 
+// Botão "🔄 Mudar para horizontal" (Yuri): entra em tela cheia e
+// trava a orientação deitada quando o aparelho/navegador permite
+// (Chrome no Android). Onde não permite (iPhone, dentro de outro
+// app), avisa simples para virar o telefone com a mão — sem travar
+// o jogo. Já deitado, o mesmo botão volta ao normal: destrava e
+// sai da tela cheia, ou tenta travar em pé se foi virado com a mão.
+function useHorizontalMode() {
+  const [isLandscape, setIsLandscape] = useState(() => {
+    try { return window.matchMedia("(orientation: landscape)").matches; } catch { return false; }
+  });
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const update = () => {
+      try { setIsLandscape(window.matchMedia("(orientation: landscape)").matches); } catch { /* ignore */ }
+      setIsFullscreen(!!document.fullscreenElement);
+    };
+    update();
+    const mql = window.matchMedia("(orientation: landscape)");
+    mql.addEventListener?.("change", update);
+    document.addEventListener("fullscreenchange", update);
+    window.addEventListener("orientationchange", update);
+    window.addEventListener("resize", update);
+    return () => {
+      mql.removeEventListener?.("change", update);
+      document.removeEventListener("fullscreenchange", update);
+      window.removeEventListener("orientationchange", update);
+      window.removeEventListener("resize", update);
+    };
+  }, []);
+
+  // Virou deitado (pelo botão ou com a mão): o aviso some.
+  useEffect(() => { if (isLandscape) setNotice(""); }, [isLandscape]);
+
+  const enterFullscreen = async (): Promise<boolean> => {
+    if (document.fullscreenElement) return true;
+    const el = document.documentElement as S;
+    const request = el.requestFullscreen ?? el.webkitRequestFullscreen;
+    if (!request) return false;
+    try { await request.call(el); return !!document.fullscreenElement; }
+    catch { return false; }
+  };
+  const lockOrientation = async (orientation: string): Promise<boolean> => {
+    const lock = (screen.orientation as S)?.lock;
+    if (!lock) return false;
+    try { await lock.call(screen.orientation, orientation); return true; }
+    catch { return false; }
+  };
+
+  const toggle = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (isLandscape) {
+        // Voltar ao normal.
+        if (isFullscreen) {
+          try { (screen.orientation as S)?.unlock?.(); } catch { /* ignore */ }
+          try { await document.exitFullscreen(); } catch { /* ignore */ }
+          setNotice("");
+        } else {
+          // Deitado com a mão: tenta travar em pé; se não der, avisa.
+          const locked = (await enterFullscreen()) && (await lockOrientation("portrait"));
+          if (!locked) {
+            try { if (document.fullscreenElement) await document.exitFullscreen(); } catch { /* ignore */ }
+            setNotice("Não consegui voltar sozinho neste aparelho — vire o telefone em pé com a mão 📱");
+          } else {
+            setNotice("");
+          }
+        }
+        return;
+      }
+      // Mudar para horizontal: tela cheia + travar deitado. Se só a
+      // tela cheia entrou, fica nela e o aviso pede virar com a mão.
+      const locked = (await enterFullscreen()) && (await lockOrientation("landscape"));
+      if (!locked) {
+        setNotice("Este aparelho não deixou travar deitado — vire o telefone com a mão 📱↔️ que a tela se organiza.");
+      } else {
+        setNotice("");
+      }
+    } finally { setBusy(false); }
+  };
+
+  return { isLandscape, isFullscreen, notice, setNotice, busy, toggle };
+}
+
+function HorizontalButton({ horizontal, className, full }: S) {
+  const { isLandscape, busy, toggle } = horizontal;
+  const label = isLandscape ? "Voltar ao normal" : "Mudar para horizontal";
+  return (
+    <button type="button" onClick={toggle} disabled={busy}
+      aria-label={label} aria-pressed={isLandscape} className={className}>
+      {full ? `🔄 ${label}` : (
+        <>🔄 <span className="horizontal-label-full">{label}</span>
+        <span className="horizontal-label-short">{isLandscape ? "Voltar" : "Horizontal"}</span></>
+      )}
+    </button>
+  );
+}
+
 // "Sala não encontrada" never ends in a dry error: explain in plain
 // Portuguese what probably happened (room created in the other copy,
 // wrong code, old room) and give an exit on the spot — create a new
@@ -1611,6 +1712,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
     setTvMode(next);
     try { localStorage.setItem("mansao-modo-tv", next ? "1" : "0"); } catch { /* ignore */ }
   };
+  const horizontal = useHorizontalMode();
   const [selectedCard, setSelectedCard] = useState<S>(null);
   const [targetId, setTargetId] = useState("");
   const [target2Id, setTarget2Id] = useState("");
@@ -1696,6 +1798,8 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
             </span>
           )}
           <span className="flex-1" />
+          <HorizontalButton horizontal={horizontal}
+            className="horizontal-btn rounded-lg bg-[var(--accent)] px-3 py-1.5 font-display text-sm font-black text-[var(--on-accent)] disabled:opacity-50" />
           {st.phase !== "lobby" && (
             <button type="button" onClick={() => setDrawer("menu")} aria-label="Abrir o menu da mesa"
               className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 font-display text-sm font-black">☰<span className="max-[480px]:hidden"> Menu</span></button>
@@ -1705,18 +1809,29 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
           <button type="button" onClick={requestExit} aria-label="Sair da mesa"
             className="rounded-lg border-2 border-[var(--blood)] bg-[#2c1714] px-3 py-1.5 font-display text-sm font-black text-[#f0b8b0]">Sair</button>
         </header>
+        {horizontal.notice && (
+          <p role="status" className="mb-2 flex items-center gap-2 rounded-xl border border-[var(--accent)] bg-[#241a08] px-3 py-2 text-[15px] font-semibold leading-snug">
+            <span className="flex-1">{horizontal.notice}</span>
+            <button type="button" aria-label="Fechar aviso" onClick={() => horizontal.setNotice("")}
+              className="h-9 w-9 shrink-0 rounded-full border border-[var(--border)] text-lg">×</button>
+          </p>
+        )}
 
         {st.phase === "lobby" ? (
           <Lobby st={st} code={code} doAct={doAct} busy={busy} onTransmit={() => setTransmitOpen(true)} onInvite={() => setInviteOpen(true)} />
         ) : (
           <>
             {!rotateHintOff && (
-              <div className="rotate-hint mb-2 items-center gap-2 rounded-xl border border-[var(--accent)] bg-[#241a08] px-3 py-2" role="status">
-                <p className="flex-1 text-[15px] font-semibold leading-snug">
-                  📱↔️ Vire o telefone <strong>deitado</strong> para jogar — o mapa fica grande e a tela organizada.
-                </p>
-                <button type="button" aria-label="Fechar aviso para virar o telefone" onClick={() => setRotateHintOff(true)}
-                  className="h-9 w-9 shrink-0 rounded-full border border-[var(--border)] text-lg">×</button>
+              <div className="rotate-hint mb-2 flex-col gap-2 rounded-xl border border-[var(--accent)] bg-[#241a08] px-3 py-2.5" role="status">
+                <div className="flex items-center gap-2">
+                  <p className="flex-1 text-[15px] font-semibold leading-snug">
+                    📱↔️ Vire o telefone <strong>deitado</strong> para jogar — o mapa fica grande e a tela organizada.
+                  </p>
+                  <button type="button" aria-label="Fechar aviso para virar o telefone" onClick={() => setRotateHintOff(true)}
+                    className="h-9 w-9 shrink-0 rounded-full border border-[var(--border)] text-lg">×</button>
+                </div>
+                <HorizontalButton horizontal={horizontal} full
+                  className="w-full rounded-xl bg-[var(--accent)] px-4 py-3 font-display text-base font-black text-[var(--on-accent)] disabled:opacity-50" />
               </div>
             )}
             <div className={`game-grid ${tvMode && !(st.phase === "turnos" && st.turnStep === "destino" && myTurn) && st.phase !== "interrogacao" ? "game-grid-tv" : ""}`}>

@@ -125,6 +125,20 @@
 @media (orientation: portrait) and (max-width: 640px) {
   .rotate-hint { display: flex; }
 }
+/* Botão 🔄 Mudar para horizontal / Voltar ao normal: rótulo inteiro
+   quando cabe, curto no telefone em pé e deitado (cabeçalho numa
+   linha só); o aviso de virar mostra sempre o rótulo inteiro. */
+.horizontal-btn { white-space: nowrap; }
+.horizontal-label-short { display: none; }
+@media (max-width: 560px) {
+  .horizontal-label-full { display: none; }
+  .horizontal-label-short { display: inline; }
+}
+@media (orientation: landscape) and (max-height: 620px) {
+  .horizontal-label-full { display: none; }
+  .horizontal-label-short { display: inline; }
+  .horizontal-btn { padding-inline: 0.625rem; }
+}
 .game-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
