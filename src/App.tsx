@@ -104,23 +104,28 @@ async function copyText(text: string): Promise<boolean> {
 const isRoomNotFound = (msg?: string | null) =>
   !!msg && /não encontrada|nao encontrada|não achei essa mesa/i.test(msg);
 
-// Botão "🔄 Mudar para horizontal" (Yuri): entra em tela cheia e
-// trava a orientação deitada quando o aparelho/navegador permite
-// (Chrome no Android). Onde não permite (iPhone, dentro de outro
-// app), avisa simples para virar o telefone com a mão — sem travar
-// o jogo. Já deitado, o mesmo botão volta ao normal: destrava e
-// sai da tela cheia, ou tenta travar em pé se foi virado com a mão.
+// Botão "🔄 Mudar para horizontal" (Yuri). Regra de ouro depois do
+// "bufou, ficou preto" no Android: tocar NUNCA pode deixar a tela
+// preta nem prender o jogo. Tela cheia + trava de orientação só
+// ficam se o telefone REALMENTE deitar em poucos segundos; se
+// falhar, demorar ou não virar, desfaz tudo (destrava, sai da tela
+// cheia, repinta a tela) e avisa simples para virar com a mão —
+// o jogo continua visível e jogável, em pé ou deitado.
+const HORIZONTAL_FAIL_NOTICE =
+  "Não virou sozinho neste aparelho — vire o telefone com a mão 📱↔️ que a tela se organiza. O jogo continua aqui, sem sair da mesa.";
 function useHorizontalMode() {
-  const [isLandscape, setIsLandscape] = useState(() => {
+  const landscapeNow = () => {
     try { return window.matchMedia("(orientation: landscape)").matches; } catch { return false; }
-  });
+  };
+  const [isLandscape, setIsLandscape] = useState(landscapeNow);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
 
   useEffect(() => {
     const update = () => {
-      try { setIsLandscape(window.matchMedia("(orientation: landscape)").matches); } catch { /* ignore */ }
+      setIsLandscape(landscapeNow());
       setIsFullscreen(!!document.fullscreenElement);
     };
     update();
@@ -140,52 +145,122 @@ function useHorizontalMode() {
   // Virou deitado (pelo botão ou com a mão): o aviso some.
   useEffect(() => { if (isLandscape) setNotice(""); }, [isLandscape]);
 
-  const enterFullscreen = async (): Promise<boolean> => {
-    if (document.fullscreenElement) return true;
-    const el = document.documentElement as S;
-    const request = el.requestFullscreen ?? el.webkitRequestFullscreen;
-    if (!request) return false;
-    try { await request.call(el); return !!document.fullscreenElement; }
-    catch { return false; }
+  const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+  // Nenhuma promessa do aparelho pode travar o botão: passou do
+  // prazo, segue para o plano de desfazer.
+  const withTimeout = async (p: Promise<S>, ms: number): Promise<boolean> => {
+    try {
+      return await Promise.race([
+        Promise.resolve(p).then(() => true, () => false),
+        sleep(ms).then(() => false),
+      ]);
+    } catch { return false; }
   };
-  const lockOrientation = async (orientation: string): Promise<boolean> => {
-    const lock = (screen.orientation as S)?.lock;
-    if (!lock) return false;
-    try { await lock.call(screen.orientation, orientation); return true; }
-    catch { return false; }
+  const waitFor = async (check: () => boolean, ms: number): Promise<boolean> => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (check()) return true;
+      await sleep(60);
+    }
+    return check();
+  };
+  // Depois de sair da tela cheia, força o navegador a redesenhar o
+  // jogo (sem isso alguns Androids ficam com a tela preta) e volta
+  // para onde a pessoa estava rolando.
+  const repaint = (scrollY: number) => {
+    try {
+      window.dispatchEvent(new Event("resize"));
+      requestAnimationFrame(() => {
+        try { window.scrollTo(0, scrollY); } catch { /* ignore */ }
+        window.dispatchEvent(new Event("resize"));
+      });
+    } catch { /* ignore */ }
+  };
+  // Desfaz qualquer meia-entrada em tela cheia/trava. É o caminho de
+  // TODA falha: nunca sobra tela cheia em pé (a tela preta do Yuri).
+  const rollback = async (scrollY: number) => {
+    try { (screen.orientation as S)?.unlock?.(); } catch { /* ignore */ }
+    if (document.fullscreenElement) {
+      await withTimeout(document.exitFullscreen(), 1200);
+      await waitFor(() => !document.fullscreenElement, 1200);
+    }
+    setIsFullscreen(!!document.fullscreenElement);
+    setIsLandscape(landscapeNow());
+    repaint(scrollY);
   };
 
+  // Rede de segurança: se por qualquer caminho o jogo ficar em tela
+  // cheia em pé fora de uma tentativa em andamento (ex.: a tela
+  // cheia entrou atrasada, depois do prazo), sai sozinho e avisa.
+  useEffect(() => {
+    if (!isFullscreen || isLandscape || busy) return;
+    const t = setTimeout(() => {
+      if (busyRef.current || !document.fullscreenElement || landscapeNow()) return;
+      void rollback(window.scrollY).then(() => setNotice(HORIZONTAL_FAIL_NOTICE));
+    }, 2500);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isFullscreen, isLandscape, busy]);
+
   const toggle = async () => {
-    if (busy) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
+    const scrollY = window.scrollY;
     try {
-      if (isLandscape) {
+      if (landscapeNow()) {
         // Voltar ao normal.
-        if (isFullscreen) {
-          try { (screen.orientation as S)?.unlock?.(); } catch { /* ignore */ }
-          try { await document.exitFullscreen(); } catch { /* ignore */ }
-          setNotice("");
+        if (document.fullscreenElement) {
+          await rollback(scrollY);
+          setNotice(landscapeNow()
+            ? "Já saí da tela cheia — vire o telefone em pé com a mão 📱"
+            : "");
         } else {
-          // Deitado com a mão: tenta travar em pé; se não der, avisa.
-          const locked = (await enterFullscreen()) && (await lockOrientation("portrait"));
-          if (!locked) {
-            try { if (document.fullscreenElement) await document.exitFullscreen(); } catch { /* ignore */ }
-            setNotice("Não consegui voltar sozinho neste aparelho — vire o telefone em pé com a mão 📱");
-          } else {
-            setNotice("");
-          }
+          // Deitado com a mão: NÃO entra em tela cheia só para tentar
+          // travar em pé (era outro caminho para a tela preta).
+          setNotice("Vire o telefone em pé com a mão 📱 — o jogo se organiza sozinho.");
         }
         return;
       }
-      // Mudar para horizontal: tela cheia + travar deitado. Se só a
-      // tela cheia entrou, fica nela e o aviso pede virar com a mão.
-      const locked = (await enterFullscreen()) && (await lockOrientation("landscape"));
-      if (!locked) {
-        setNotice("Este aparelho não deixou travar deitado — vire o telefone com a mão 📱↔️ que a tela se organiza.");
-      } else {
-        setNotice("");
+      // Mudar para horizontal. Sem trava de orientação ou sem tela
+      // cheia neste aparelho, nem tenta: avisa e o jogo fica como está.
+      const el = document.documentElement as S;
+      const request = el.requestFullscreen ?? el.webkitRequestFullscreen;
+      const lock = (screen.orientation as S)?.lock;
+      if (!request || !lock) {
+        setNotice(HORIZONTAL_FAIL_NOTICE);
+        return;
       }
-    } finally { setBusy(false); }
+      // 1) Tela cheia com prazo; confirma que entrou de verdade.
+      const entered = await withTimeout(request.call(el), 1500)
+        || await waitFor(() => !!document.fullscreenElement, 800);
+      if (!entered || !document.fullscreenElement) {
+        await rollback(scrollY);
+        setNotice(HORIZONTAL_FAIL_NOTICE);
+        return;
+      }
+      // 2) Um respiro antes de travar: travar no mesmo instante da
+      // tela cheia é o que fazia o Android apagar a tela.
+      await sleep(120);
+      const locked = await withTimeout(lock.call(screen.orientation, "landscape"), 1500);
+      // 3) Só fica se deitou de verdade. Não deitou = desfaz tudo.
+      const turned = locked && await waitFor(landscapeNow, 1800);
+      if (!turned) {
+        await rollback(scrollY);
+        setNotice(HORIZONTAL_FAIL_NOTICE);
+        return;
+      }
+      setNotice("");
+      repaint(scrollY);
+    } catch {
+      await rollback(scrollY);
+      setNotice(HORIZONTAL_FAIL_NOTICE);
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+      setIsLandscape(landscapeNow());
+      setIsFullscreen(!!document.fullscreenElement);
+    }
   };
 
   return { isLandscape, isFullscreen, notice, setNotice, busy, toggle };
@@ -193,13 +268,13 @@ function useHorizontalMode() {
 
 function HorizontalButton({ horizontal, className, full }: S) {
   const { isLandscape, busy, toggle } = horizontal;
-  const label = isLandscape ? "Voltar ao normal" : "Mudar para horizontal";
+  const label = busy ? "Aguarde…" : isLandscape ? "Voltar ao normal" : "Mudar para horizontal";
   return (
     <button type="button" onClick={toggle} disabled={busy}
       aria-label={label} aria-pressed={isLandscape} className={className}>
       {full ? `🔄 ${label}` : (
         <>🔄 <span className="horizontal-label-full">{label}</span>
-        <span className="horizontal-label-short">{isLandscape ? "Voltar" : "Horizontal"}</span></>
+        <span className="horizontal-label-short">{busy ? "…" : isLandscape ? "Voltar" : "Horizontal"}</span></>
       )}
     </button>
   );
