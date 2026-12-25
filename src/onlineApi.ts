@@ -120,6 +120,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
   let version = 0;
   const guestKeys = new Map<string, CryptoKey>(); // pid -> chave (anfitrião)
   const processed = new Map<string, string>(); // reqId -> resposta (anfitrião)
+  const processing = new Set<string>(); // reqIds em andamento (anfitrião)
   let myKey: CryptoKey | null = null; // chave com o anfitrião (convidado)
   let latestState: S = null;
   let latestVersion = -1;
@@ -243,6 +244,12 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     if (!reqId) return;
     const dup = processed.get(reqId);
     if (dup) { pool.publish(topic(session.code, `res/${reqId}`), dup); return; }
+    // O mesmo pedido chega por vários servidores ao mesmo tempo.
+    // Sem esta trava, duas cópias passam juntas: a primeira cria o
+    // jogador e a segunda recusa ("nome já está na mesa") — e a
+    // recusa pode chegar primeiro a quem entrou pelo link.
+    if (processing.has(reqId)) return;
+    processing.add(reqId);
     try {
       if (env.k === "join") {
         const pub = env.pub as PubJwk;
@@ -300,6 +307,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
         await hostReply(reqId, key, { ok: !error, error, version });
       }
     } catch { /* mensagem ilegível/forjada: ignora */ }
+    finally { processing.delete(reqId); }
   }
 
   // ---------------------------------------------------------- mensagens
