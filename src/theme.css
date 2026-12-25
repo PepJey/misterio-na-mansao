@@ -711,3 +711,5 @@ html, body { overflow-x: clip; }
 .landscape-compact .interrogation-scene img { max-height: 104px; }
 .landscape-compact .interrogation-scene [aria-label^="Baralho do Detetive"] { display: none; }
 .landscape-compact .interrogation-scene .text-\[19px\] { font-size: 16px; }
+.landscape-compact .tv-header { flex-wrap: wrap; gap: 0.4rem; }
+.landscape-compact .tv-header > * { flex-shrink: 0; }

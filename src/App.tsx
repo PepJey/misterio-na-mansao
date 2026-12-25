@@ -2953,7 +2953,7 @@ function TvScreen({ st, code, leave }: S) {
           )}
         </div>
         <aside className="tv-aside space-y-4">
-          <header className="flex items-center gap-3">
+          <header className="tv-header flex items-center gap-3">
             <span className="rounded-lg border border-[var(--accent)] px-3 py-1 font-display text-xl font-bold tracking-[.2em] text-[var(--accent)]">{code}</span>
             <span className="font-display text-xl font-bold">📺 Tela da mesa</span>
             <NarrationControls narration={narration} music={music} onExit={leave} />
