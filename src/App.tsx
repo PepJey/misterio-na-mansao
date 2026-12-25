@@ -1216,6 +1216,30 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
   const drag = useRef<{ x: number; y: number; panX: number; panY: number; moved: boolean } | null>(null);
   const pinch = useRef<{ dist: number; scale: number } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  // O mapa cobre TODA a área dele (Yuri: "mapa que vc poderia cobrir
+  // toda aquela area", sem o pequeno retângulo com preto em volta).
+  // A folha do mapa é dimensionada para cobrir a moldura (cover):
+  // deitado, ela enche a largura e a altura da área esquerda e o
+  // resto da mansão aparece arrastando; o botão ⌂ afasta até a
+  // mansão inteira caber. Em pé a moldura tem a proporção do mapa,
+  // então nada muda.
+  const [frameSize, setFrameSize] = useState({ w: 360, h: 509 });
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) setFrameSize({ w: r.width, h: r.height });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const MAP_ASPECT = 2400 / 3394;
+  const planeW = Math.max(frameSize.w, frameSize.h * MAP_ASPECT);
+  const planeH = planeW / MAP_ASPECT;
+  // Escala 1 = cobrindo a área; a menor escala mostra a mansão toda.
+  const containScale = Math.min(frameSize.w, frameSize.h * MAP_ASPECT) / planeW;
+  const focusScale = Math.max(1.15, Math.min(2.2, 2.2 * containScale));
 
   const myTurnDestino = !!st.me && st.phase === "turnos" && st.turnStep === "destino" && st.actorId === st.me.id;
   useEffect(() => { setShowMoves(false); setSelected(null); }, [st.moveRoll, st.actorId, st.turnStep]);
@@ -1230,18 +1254,24 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
   };
 
   const clampPan = (x: number, y: number, sc: number) => {
-    const w = wrapRef.current?.clientWidth ?? 360;
-    const h = wrapRef.current?.clientHeight ?? 500;
-    const mx = (w * (sc - 1)) / 2 + 30, my = (h * (sc - 1)) / 2 + 30;
-    return { x: Math.max(-mx, Math.min(mx, x)), y: Math.max(-my, Math.min(my, y)) };
+    const mx = Math.max(0, (planeW * sc - frameSize.w) / 2);
+    const my = Math.max(0, (planeH * sc - frameSize.h) / 2);
+    return {
+      x: Math.max(-mx - (mx > 0 ? 24 : 0), Math.min(mx + (mx > 0 ? 24 : 0), x)),
+      y: Math.max(-my - (my > 0 ? 24 : 0), Math.min(my + (my > 0 ? 24 : 0), y)),
+    };
   };
   const zoomTo = (sc: number, px = 50, py = 50) => {
-    const ns = Math.max(1, Math.min(3.5, sc));
+    const ns = Math.max(containScale, Math.min(3.2, sc));
     setScale(ns);
-    if (ns === 1) { setPan({ x: 0, y: 0 }); return; }
-    const w = wrapRef.current?.clientWidth ?? 360;
-    const h = wrapRef.current?.clientHeight ?? 500;
-    setPan(clampPan((0.5 - px / 100) * w * ns, (0.5 - py / 100) * h * ns, ns));
+    if (ns <= containScale + 0.001) { setPan({ x: 0, y: 0 }); return; }
+    setPan(clampPan((0.5 - px / 100) * planeW * ns, (0.5 - py / 100) * planeH * ns, ns));
+  };
+  // +/− e pinça mantêm o ponto que já está no centro da tela.
+  const zoomStep = (factor: number) => {
+    const ns = Math.max(containScale, Math.min(3.2, scale * factor));
+    setScale(ns);
+    setPan((p) => clampPan(p.x * (ns / scale), p.y * (ns / scale), ns));
   };
 
   const focusPlayer = st.me
@@ -1249,7 +1279,7 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
     : st.players.find((x: S) => x.id === st.actorId);
   const focusOnCharacter = () => {
     const t = focusPlayer ? tiles[st.me && focusPlayer.id === st.me.id && animTile !== null ? animTile : focusPlayer.tile] : null;
-    if (t) zoomTo(2.2, t.x, t.y);
+    if (t) zoomTo(focusScale, t.x, t.y);
   };
   const toggleFollow = () => {
     const next = !follow;
@@ -1264,9 +1294,15 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
   useEffect(() => {
     if (!follow || !st.me || st.actorId !== st.me.id) return;
     const t = tiles[animTile ?? myTileNow];
-    if (t) zoomTo(2.2, t.x, t.y);
+    if (t) zoomTo(focusScale, t.x, t.y);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [follow, st.actorId, myTileNow, animTile]);
+  }, [follow, st.actorId, myTileNow, animTile, focusScale]);
+  // Virar o telefone muda a área do mapa: nunca deixar a folha menor
+  // que a moldura com preto em volta sem o jogador pedir (⌂).
+  useEffect(() => {
+    if (scale < containScale - 0.001) { setScale(containScale); setPan({ x: 0, y: 0 }); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [containScale]);
 
   const confirmMove = () => {
     if (!selected) return;
@@ -1292,7 +1328,7 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
   const markerTile = markerPlayer ? tiles[pawnTile(markerPlayer)] : null;
 
   return (
-    <section aria-label="Mapa da mansão — casas marrons" className="relative">
+    <section aria-label="Mapa da mansão — casas marrons" className="board-section relative flex min-h-0 flex-col">
       <div ref={wrapRef} className={`board-frame relative mx-auto aspect-[2400/3394] ${tv ? "w-[min(100%,calc(94vh*2400/3394))]" : "w-[min(100%,calc(72vh*2400/3394))]"} touch-none select-none overflow-hidden rounded-2xl border-2 border-[#8a6d1f] bg-[#3d6b1e] shadow-[inset_0_0_60px_rgba(0,0,0,.5)]`}
         onPointerDown={(e) => { drag.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y, moved: false }; }}
         onPointerMove={(e) => {
@@ -1301,7 +1337,7 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
           if (!d) return;
           const dx = e.clientX - d.x, dy = e.clientY - d.y;
           if (Math.abs(dx) + Math.abs(dy) > 6) d.moved = true;
-          if (d.moved && scale > 1) setPan(clampPan(d.panX + dx, d.panY + dy, scale));
+          if (d.moved && scale > containScale + 0.001) setPan(clampPan(d.panX + dx, d.panY + dy, scale));
         }}
         onPointerUp={() => { setTimeout(() => { drag.current = null; }, 0); }}
         onTouchMove={(e) => {
@@ -1309,12 +1345,16 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
             const [a, b] = [e.touches[0]!, e.touches[1]!];
             const dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
             if (!pinch.current) pinch.current = { dist, scale };
-            else zoomTo(pinch.current.scale * (dist / pinch.current.dist));
+            else zoomStep((pinch.current.scale * (dist / pinch.current.dist)) / scale);
           }
         }}
         onTouchEnd={() => { pinch.current = null; }}
       >
-        <div className="absolute inset-0" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`, transition: drag.current ? "none" : "transform .25s" }}>
+        <div className="absolute left-1/2 top-1/2" style={{
+          width: planeW, height: planeH, marginLeft: -planeW / 2, marginTop: -planeH / 2,
+          transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
+          transition: drag.current ? "none" : "transform .25s",
+        }}>
           <img src={mapaImg} alt="Mapa oficial da mansão vista de cima: cômodos mobiliados, hall com escada no centro, pátio com fonte e os quadrados marrons que são as casas do tabuleiro"
             className="absolute inset-0 h-full w-full" draggable={false} />
           {/* room labels + crime + proofs + secret doors */}
@@ -1454,11 +1494,11 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
           })}
         </div>
         <div className="absolute right-2 top-2 z-40 flex flex-col gap-1.5">
-          <button type="button" aria-label="Aproximar o mapa" onClick={() => zoomTo(scale + 0.6)}
+          <button type="button" aria-label="Aproximar o mapa" onClick={() => zoomStep(1.4)}
             className="h-10 w-10 rounded-full border border-[#c9a227] bg-black/70 font-display text-xl font-bold text-[#efe3c8]">+</button>
-          <button type="button" aria-label="Afastar o mapa" onClick={() => zoomTo(scale - 0.6)}
+          <button type="button" aria-label="Afastar o mapa" onClick={() => zoomStep(1 / 1.4)}
             className="h-10 w-10 rounded-full border border-[#c9a227] bg-black/70 font-display text-xl font-bold text-[#efe3c8]">−</button>
-          <button type="button" aria-label="Ver a mansão toda" onClick={() => zoomTo(1)}
+          <button type="button" aria-label="Ver a mansão toda" onClick={() => zoomTo(containScale)}
             className="h-10 w-10 rounded-full border border-[#c9a227] bg-black/70 text-base text-[#efe3c8]">⌂</button>
         </div>
         {/* minimap: whole mansion, pawns + reachable area, click to jump */}
@@ -1489,7 +1529,7 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
               className="absolute inset-0 h-full w-full"
               onClick={(e) => {
                 const rect = (e.currentTarget as HTMLButtonElement).getBoundingClientRect();
-                zoomTo(2.4, ((e.clientX - rect.left) / rect.width) * 100, ((e.clientY - rect.top) / rect.height) * 100);
+                zoomTo(Math.max(1.4, focusScale), ((e.clientX - rect.left) / rect.width) * 100, ((e.clientY - rect.top) / rect.height) * 100);
               }} />
           </div>
         </div>

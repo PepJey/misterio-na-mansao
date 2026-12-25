@@ -160,7 +160,9 @@
     grid-template-areas: "board action" "board side";
     column-gap: 0.75rem;
   }
-  .area-board { min-height: 0; overflow-y: auto; overflow-x: hidden; }
+  .area-board { min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+  .board-section { flex: 1; min-height: 0; min-width: 0; }
+  .board-section > * { flex-shrink: 0; }
   .area-action { max-height: 46dvh; overflow-y: auto; }
   .area-side { min-height: 0; overflow-y: auto; padding-right: 2px; padding-bottom: 0.5rem; }
   .game-grid-tv {
@@ -168,8 +170,17 @@
     grid-template-rows: minmax(0, 1fr);
     grid-template-areas: "action side";
   }
-  /* O mapa cabe na altura da tela, com os botões logo abaixo. */
-  .board-frame { width: min(100%, calc((100dvh - 158px) * 2400 / 3394)) !important; }
+  /* O mapa cobre TODA a área esquerda (Yuri), sem sobra preta:
+     a moldura enche a coluna e a folha do mapa cobre a moldura
+     (arrastar/zoom para ver o resto; ⌂ mostra a mansão toda).
+     Focar/Seguindo ficam logo abaixo, sem cobrir o mapa. */
+  .board-frame {
+    width: 100% !important;
+    aspect-ratio: auto !important;
+    flex: 1 1 auto;
+    min-height: 0;
+    margin-inline: 0;
+  }
   /* Mini mapa e legenda longa somem deitado: o mapa já está grande. */
   .board-minimap, .board-legend { display: none; }
   .board-controls { margin-top: 0.375rem; }
@@ -190,5 +201,13 @@
     grid-template-rows: auto;
     grid-template-areas: "action side";
   }
-  .board-frame { width: min(100%, calc((100dvh - 190px) * 2400 / 3394)) !important; }
+  /* Tela grande/TV: o mapa também cobre toda a área dele. */
+  .area-board { display: flex; flex-direction: column; }
+  .board-frame {
+    width: 100% !important;
+    aspect-ratio: auto !important;
+    height: calc(100dvh - 215px);
+    min-height: 430px;
+    margin-inline: 0;
+  }
 }
