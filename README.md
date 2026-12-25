@@ -8,8 +8,8 @@ tiver menos credibilidade.
 
 ## Como funciona
 
-- Quem toca em **✉️ Convidar pessoas para jogar** cria a mesa e recebe
-  o **link da sala** para mandar no WhatsApp.
+- Escreva seu nome, toque em **🏰 Criar mesa** e mande o **link da
+  sala** (botões de copiar/WhatsApp na sala de espera) para as pessoas.
 - Quem abre o link só escreve o nome e já está no jogo, na mesma mesa,
   com seu próprio bonequinho, cartas e credibilidade. Sem cadastro.
 - Mínimo de 4 jogadores para começar. Se faltar gente, dá para

@@ -6,18 +6,24 @@
 // rede de alguém. Mensagens duplicadas são descartadas na camada do
 // jogo (onlineApi.ts) pelo id/versão de cada mensagem.
 //
+// Porta 443 primeiro: redes de celular, Wi-Fi de escola/trabalho e
+// navegadores bloqueiam portas incomuns (8084/8884/8081) com
+// frequência — era isso que fazia o convidado ver "sala não
+// encontrada" mesmo com o anfitrião aberto. Os servidores de porta
+// incomum continuam na lista como reserva.
+//
 // Cliente MQTT 3.1.1 mínimo, escrito para o jogo: CONNECT, SUBSCRIBE,
 // PUBLISH QoS 1 (com confirmação), mensagens retidas e PING.
 
 export type MqttMsg = { topic: string; payload: string; retained: boolean };
 
 export const BROKERS = [
-  "wss://broker.emqx.io:8084/mqtt",
   "wss://mqtt.eclipseprojects.io:443/mqtt",
+  "wss://mqtt.iotbhai.io:443/mqtt",
+  "wss://broker.emqx.io:8084/mqtt",
+  "wss://broker-cn.emqx.io:8084/mqtt",
   "wss://broker.hivemq.com:8884/mqtt",
   "wss://test.mosquitto.org:8081/mqtt",
-  "wss://broker.connectmq.com:8084/mqtt",
-  "wss://broker-cn.emqx.io:8084/mqtt",
 ];
 
 const enc = new TextEncoder();
@@ -43,6 +49,7 @@ function packet(type: number, body: number[]): Uint8Array {
 
 type WsLike = {
   binaryType: string;
+  readyState?: number;
   onopen: ((ev: unknown) => void) | null;
   onmessage: ((ev: { data: unknown }) => void) | null;
   onerror: ((ev: unknown) => void) | null;
@@ -59,6 +66,12 @@ class MqttClient {
   connected = false;
   connecting = false;
   private attempt = 0;
+  // Geração da tentativa atual: eventos de um socket antigo (erro,
+  // fechamento tardio) nunca derrubam a conexão nova que já entrou.
+  private generation = 0;
+  // Publicações feitas enquanto este servidor ainda conecta ficam na
+  // fila e saem assim que ele entra — nada se perde no arranque.
+  private queue: { topic: string; payload: string; retained: boolean }[] = [];
   onMessage: (m: MqttMsg) => void = () => {};
   onConnect: () => void = () => {};
   onClose: () => void = () => {};
@@ -69,21 +82,28 @@ class MqttClient {
     private wsFactory: (url: string) => WsLike,
   ) {}
 
-  connect(timeoutMs = 4500): Promise<boolean> {
+  connect(timeoutMs = 8000): Promise<boolean> {
     if (this.connected) return Promise.resolve(true);
     if (this.connecting) return Promise.resolve(false);
     this.connecting = true;
+    const gen = ++this.generation;
     return new Promise((resolve) => {
       let done = false;
       const finish = (ok: boolean) => {
-        if (!done) { done = true; this.connecting = false; resolve(ok); }
+        if (!done) { done = true; if (gen === this.generation) this.connecting = false; resolve(ok); }
       };
       let ws: WsLike;
       try { ws = this.wsFactory(this.url); } catch { finish(false); return; }
       this.ws = ws;
+      this.buf = new Uint8Array(0);
       try { ws.binaryType = "arraybuffer"; } catch { /* ignore */ }
-      const to = setTimeout(() => { try { ws.close(); } catch { /* ignore */ } finish(false); }, timeoutMs);
+      const to = setTimeout(() => {
+        if (gen !== this.generation) return;
+        try { ws.close(); } catch { /* ignore */ }
+        finish(false);
+      }, timeoutMs);
       ws.onopen = () => {
+        if (gen !== this.generation) return;
         // Id novo a cada tentativa: uma conexão antiga meio-aberta
         // com o mesmo id faz o servidor derrubar a nova.
         this.attempt += 1;
@@ -92,17 +112,28 @@ class MqttClient {
         try { ws.send(packet(0x10, body)); } catch { /* ignore */ }
       };
       ws.onmessage = (ev) => {
+        if (gen !== this.generation) return;
         const data = ev.data instanceof Uint8Array ? ev.data : new Uint8Array(ev.data as ArrayBuffer);
         const merged = new Uint8Array(this.buf.length + data.length);
         merged.set(this.buf);
         merged.set(data, this.buf.length);
         this.buf = merged;
-        this.drain((type) => {
+        this.drain((type, body) => {
           if (type === 0x20) { // CONNACK
-            this.connected = true;
             clearTimeout(to);
+            // Código de retorno != 0: o servidor recusou (ex.: pede
+            // senha). Não conta como conectado.
+            if ((body[1] ?? 0) !== 0) {
+              try { ws.close(); } catch { /* ignore */ }
+              finish(false);
+              return;
+            }
+            this.connected = true;
             finish(true);
             this.onConnect();
+            const queued = this.queue;
+            this.queue = [];
+            for (const q of queued) this.publish(q.topic, q.payload, q.retained);
             if (this.pingTimer) clearInterval(this.pingTimer);
             this.pingTimer = setInterval(() => {
               try { ws.send(packet(0xc0, [])); } catch { /* ignore */ }
@@ -110,8 +141,14 @@ class MqttClient {
           }
         });
       };
-      ws.onerror = () => { clearTimeout(to); finish(false); };
+      ws.onerror = () => {
+        if (gen !== this.generation) return;
+        clearTimeout(to);
+        try { ws.close(); } catch { /* ignore */ }
+        finish(false);
+      };
       ws.onclose = () => {
+        if (gen !== this.generation) return;
         const was = this.connected;
         this.connected = false;
         if (this.pingTimer) clearInterval(this.pingTimer);
@@ -122,7 +159,7 @@ class MqttClient {
     });
   }
 
-  private drain(onPacket?: (type: number) => void) {
+  private drain(onPacket?: (type: number, body: Uint8Array) => void) {
     for (;;) {
       if (this.buf.length < 2) return;
       let mult = 1, len = 0, i = 1, b = 0;
@@ -136,7 +173,7 @@ class MqttClient {
       const type = this.buf[0] as number;
       const body = this.buf.slice(i, i + len);
       this.buf = this.buf.slice(i + len);
-      onPacket?.(type);
+      onPacket?.(type, body);
       if ((type & 0xf0) === 0x30) { // PUBLISH
         const qos = (type >> 1) & 3;
         const retained = !!(type & 1);
@@ -162,15 +199,23 @@ class MqttClient {
   }
 
   publish(topic: string, payload: string, retained = false) {
-    if (!this.connected || !this.ws) return;
+    if (!this.connected || !this.ws) {
+      // Ainda conectando (ou reconectando): guarda para enviar ao
+      // entrar, em vez de perder o anúncio/pedido.
+      if (this.queue.length < 60) this.queue.push({ topic, payload, retained });
+      return;
+    }
     const id = (this.nextId = (this.nextId % 60000) + 1);
     const body = [...mqttStr(topic), (id >> 8) & 255, id & 255, ...enc.encode(payload)];
     try { this.ws.send(packet(0x32 | (retained ? 1 : 0), body)); } catch { /* ignore */ }
   }
 
   close() {
+    this.generation += 1;
     try { this.ws?.close(); } catch { /* ignore */ }
     this.connected = false;
+    this.connecting = false;
+    this.queue = [];
     if (this.pingTimer) clearInterval(this.pingTimer);
   }
 }
@@ -225,23 +270,23 @@ export class MqttPool {
         if (pending === 0 && this.connectedCount === 0) resolveFirst(false);
       });
     }
-    // Não trava a tela esperando servidor morto: 5s no máximo.
+    // Não trava a tela esperando servidor morto: 2,5s no máximo.
     // Quem chama repete a pergunta até achar a mesa, então um
     // servidor que conecta depois entra no jogo pelo onBrokerConnect.
-    return Promise.race([first, new Promise<boolean>((r) => setTimeout(() => r(this.connectedCount > 0), 5000))]);
+    return Promise.race([first, new Promise<boolean>((r) => setTimeout(() => r(this.connectedCount > 0), 2500))]);
   }
 
   private reconnect(client: MqttClient, delay: number) {
     setTimeout(() => {
-      if (this.closed || client.connected) return;
+      if (this.closed || client.connected || client.connecting) return;
       void client.connect().then((ok) => {
         if (!ok && !this.closed) this.reconnect(client, Math.min(delay * 1.6, 30000));
       });
     }, delay);
   }
 
-  // Celular acordou / aba voltou: tenta reconectar agora, sem
-  // esperar o próximo ciclo de espera.
+  // Celular acordou / aba voltou / rede voltou: tenta reconectar
+  // agora, sem esperar o próximo ciclo de espera.
   wake() {
     if (this.closed) return;
     for (const c of this.clients) {

@@ -67,7 +67,7 @@ const initialSeenEventSeq = (st: S) => {
 
 function loadSession(): { code: string; token: string; name: string } | null {
   try {
-    const raw = localStorage.getItem("mansao-session");
+    const raw = localStorage.getItem("mansao-session-v2");
     return raw ? JSON.parse(raw) : null;
   } catch { return null; }
 }
@@ -77,11 +77,7 @@ function loadSession(): { code: string; token: string; name: string } | null {
 // escrever o nome. Um link só: quem cria e quem entra pelo link caem
 // na mesma sala, pela internet.
 const PUBLIC_GAME_URL = "https://pepjey.github.io/misterio-na-mansao/";
-const gameUrl = () => {
-  try { return window.location.origin + window.location.pathname; }
-  catch { return PUBLIC_GAME_URL; }
-};
-const roomLink = (code: string) => `${gameUrl()}?sala=${encodeURIComponent(code)}`;
+const roomLink = (code: string) => `${PUBLIC_GAME_URL}?sala=${encodeURIComponent(code)}`;
 const inviteTextFor = (code: string) =>
   `Vem jogar Mistério na Mansão comigo! 🕵️ Entra pelo link da sala: ${roomLink(code)} ` +
   `— é só escrever seu nome e entrar (código da mesa: ${code}). Sem cadastro. ` +
@@ -92,9 +88,6 @@ function invitedRoomCode(): string {
     return sala.trim().toUpperCase().slice(0, 8);
   } catch { return ""; }
 }
-// Esta é a versão online do jogo (link único na internet): o link da
-// sala sempre cai na mesma mesa de quem criou.
-const isPublicGame = () => true;
 async function copyText(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true; }
   catch { return false; }
@@ -102,22 +95,11 @@ async function copyText(text: string): Promise<boolean> {
 const isRoomNotFound = (msg?: string | null) =>
   !!msg && /não encontrada|nao encontrada|não achei essa mesa/i.test(msg);
 
-// Which copy of the game is running, said plainly: inside Muse the
-// rooms are separate from the public link's rooms, so a room link
-// copied here gives "sala não encontrada" to whoever opens it there.
-function CopyBadge() {
-  return (
-    <p role="status" className="rounded-xl border border-[var(--emerald)] bg-[#12291d] px-3 py-2.5 text-center text-[16px] leading-snug">
-      🔗 <strong>Jogo online:</strong> pode mandar o link da sala para as pessoas — todo mundo cai na mesma mesa.
-    </p>
-  );
-}
-
 // "Sala não encontrada" never ends in a dry error: explain in plain
 // Portuguese what probably happened (room created in the other copy,
 // wrong code, old room) and give an exit on the spot — create a new
 // table right here, open the public link (inside Muse), or go back.
-function RoomNotFound({ code, name, setName, onCreate, onBack, creating }: S) {
+function RoomNotFound({ code, name, setName, onCreate, onBack, creating, onRetry }: S) {
   return (
     <div className="fixed inset-0 z-50 flex items-end bg-black/75 sm:items-center sm:justify-center" role="dialog" aria-modal="true" aria-label="Sala não encontrada">
       <div className="max-h-[94dvh] w-full overflow-y-auto rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-5 pb-safe-offset-5 text-[var(--text)] sm:max-w-md sm:rounded-3xl sm:border-2">
@@ -136,7 +118,6 @@ function RoomNotFound({ code, name, setName, onCreate, onBack, creating }: S) {
           Sem problema: <strong>crie uma mesa nova aqui</strong> e mande o link novo para as pessoas —
           ou volte e confira o código.
         </p>
-        <div className="mt-3"><CopyBadge /></div>
         <label className="mt-4 block">
           <span className="font-display text-sm font-bold tracking-wider text-[var(--accent)]">SEU NOME NA MESA</span>
           <input aria-label="Seu nome na mesa" value={name} onChange={(e) => setName(e.target.value)} {...FIELDS.createRoom.name}
@@ -152,11 +133,11 @@ function RoomNotFound({ code, name, setName, onCreate, onBack, creating }: S) {
             className="w-full rounded-2xl bg-[var(--accent)] px-4 py-5 font-display text-2xl font-black text-[var(--on-accent)] disabled:opacity-50">
             {creating ? "🏰 Criando a mesa…" : "🏰 Criar uma mesa nova aqui"}
           </button>
-          {!isPublicGame() && (
-            <a href={PUBLIC_GAME_URL} target="_blank" rel="noreferrer"
-              className="block w-full rounded-xl border-2 border-[var(--emerald)] bg-[#12291d] px-4 py-3.5 text-center font-display text-lg font-black text-[#7fc8a4]">
-              🔗 Abrir link público e criar a mesa lá
-            </a>
+          {onRetry && (
+            <button type="button" onClick={onRetry}
+              className="w-full rounded-xl border-2 border-[var(--emerald)] bg-[#12291d] px-4 py-3.5 font-display text-lg font-black text-[#7fc8a4]">
+              🔁 Tentar entrar de novo
+            </button>
           )}
           <button type="button" onClick={onBack}
             className="w-full rounded-xl border-2 border-[var(--accent)] bg-[#241a08] px-4 py-3.5 font-display text-lg font-black text-[var(--accent)]">
@@ -293,11 +274,6 @@ function TransmitPanel({ code, onClose, onOpenTv, onExit }: S) {
 // types a name — no signup.
 function InvitePanel({ code, playerCount, onClose, onExit }: S) {
   const [copied, setCopied] = useState(false);
-  // Inside Muse the room link points at the public copy, where this
-  // table does not exist: copying is gated behind reading the warning
-  // and the direct way out (create the table on the public link).
-  const [ackWrongCopy, setAckWrongCopy] = useState(false);
-  const gated = !isPublicGame() && !ackWrongCopy;
   const [copyError, setCopyError] = useState("");
   const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
   const missing = Math.max(0, 4 - (playerCount ?? 0));
@@ -366,38 +342,14 @@ function InvitePanel({ code, playerCount, onClose, onExit }: S) {
           </p>
         </div>
 
-        {!isPublicGame() ? (
-          <div className="mt-4 rounded-2xl border-2 border-[var(--blood)] bg-[#2c1714] px-4 py-3">
-            <p className="text-[18px] leading-snug">
-              ⚠️ <strong>Esta mesa foi criada dentro do Muse.</strong> Se você mandar o link da sala daqui,
-              quem abrir vai ver <strong>“sala não encontrada”</strong> — dentro do Muse e no link público
-              as mesas são separadas.
-            </p>
-            <p className="mt-2 text-[17px] leading-snug">
-              Para as pessoas entrarem, a mesa tem que ser <strong>criada pelo link público</strong>:
-              abra o link público, crie a mesa lá e copie o link da sala de lá.
-            </p>
-            <a href={PUBLIC_GAME_URL} target="_blank" rel="noreferrer"
-              className="mt-3 block w-full rounded-xl bg-[var(--emerald)] px-4 py-4 text-center font-display text-lg font-black text-white">
-              🔗 Abrir link público e criar a mesa lá
-            </a>
-            {!ackWrongCopy && (
-              <button type="button" onClick={() => setAckWrongCopy(true)}
-                className="mt-2 w-full rounded-xl border border-[var(--border)] bg-transparent px-4 py-2.5 text-[16px] underline">
-                Entendi — mostrar o link mesmo assim
-              </button>
-            )}
-          </div>
-        ) : (<>
-          <p className="mt-4 text-[17px] leading-snug">
-            Mande o <strong>link da sala</strong> para as pessoas: quem abrir cai direto nesta mesa,
-            só escreve o nome e entra — sem cadastro.
-          </p>
-          <p className="mt-2 rounded-xl border border-[var(--accent)] bg-[#241a08] px-3 py-2.5 text-[16px] leading-snug">
-            📱 <strong>Mantenha o jogo aberto neste aparelho</strong> enquanto jogam: a mesa fica online por aqui.
-            Se fechar, é só abrir de novo que a mesma mesa volta, com o mesmo código.
-          </p>
-        </>)}
+        <p className="mt-4 text-[17px] leading-snug">
+          Mande o <strong>link da sala</strong> para as pessoas: quem abrir cai direto nesta mesa,
+          só escreve o nome e entra — sem cadastro.
+        </p>
+        <p className="mt-2 rounded-xl border border-[var(--accent)] bg-[#241a08] px-3 py-2.5 text-[16px] leading-snug">
+          📱 <strong>Mantenha o jogo aberto neste aparelho</strong> enquanto jogam: a mesa fica online por aqui.
+          Se fechar, é só abrir de novo que a mesma mesa volta, com o mesmo código.
+        </p>
         <label className="mt-2 block">
           <span className="font-display text-sm font-bold tracking-wider text-[var(--accent)]">LINK DA SALA</span>
           <input id="room-link" aria-label="Link da sala" readOnly value={link}
@@ -414,36 +366,24 @@ function InvitePanel({ code, playerCount, onClose, onExit }: S) {
         {copyError && <p role="alert" className="mt-2 rounded-lg bg-[#3a1512] px-3 py-2 text-[16px] text-[#f0b8b0]">{copyError}</p>}
 
         <div className="mt-3 space-y-2">
-          {gated && (
-            <p role="status" className="rounded-lg border border-[var(--accent)] bg-[#241a08] px-3 py-2 text-center text-[16px] leading-snug">
-              Os botões de copiar liberam depois do aviso acima — para ninguém receber um link que dá “sala não encontrada”.
-            </p>
-          )}
-          <button type="button" onClick={copyLink} disabled={gated}
+          <button type="button" onClick={copyLink}
             className="w-full rounded-xl bg-[var(--accent)] px-4 py-3.5 font-display text-lg font-black text-[var(--on-accent)] disabled:opacity-40">
             🔗 Copiar link da sala
           </button>
-          <button type="button" onClick={copyInvite} disabled={gated}
+          <button type="button" onClick={copyInvite}
             className="w-full rounded-xl border-2 border-[var(--accent)] bg-[#241a08] px-4 py-3.5 font-display text-lg font-black text-[var(--accent)] disabled:opacity-40">
             📋 Copiar convite
           </button>
           {canShare && (
-            <button type="button" onClick={shareInvite} disabled={gated}
+            <button type="button" onClick={shareInvite}
               className="w-full rounded-xl border-2 border-[var(--accent)] bg-[#241a08] px-4 py-3.5 font-display text-lg font-black text-[var(--accent)] disabled:opacity-40">
               📤 Compartilhar convite
             </button>
           )}
-          {gated ? (
-            <button type="button" disabled
-              className="w-full rounded-xl border border-[var(--emerald)] bg-[#12291d] px-4 py-3.5 font-display text-lg font-black text-[#7fc8a4] disabled:opacity-40">
-              💬 Mandar convite no WhatsApp
-            </button>
-          ) : (
-            <a href={`https://wa.me/?text=${encodeURIComponent(inviteText)}`} target="_blank" rel="noreferrer"
-              className="block w-full rounded-xl border border-[var(--emerald)] bg-[#12291d] px-4 py-3.5 text-center font-display text-lg font-black text-[#7fc8a4]">
-              💬 Mandar convite no WhatsApp
-            </a>
-          )}
+          <a href={`https://wa.me/?text=${encodeURIComponent(inviteText)}`} target="_blank" rel="noreferrer"
+            className="block w-full rounded-xl border border-[var(--emerald)] bg-[#12291d] px-4 py-3.5 text-center font-display text-lg font-black text-[#7fc8a4]">
+            💬 Mandar convite no WhatsApp
+          </a>
           <BackExitRow onBack={onClose} onExit={onExit} backLabel="← Voltar à mesa" />
         </div>
         </>)}
@@ -454,7 +394,7 @@ function InvitePanel({ code, playerCount, onClose, onExit }: S) {
 
 function loadLastTable(): { code: string; name: string; token?: string } | null {
   try {
-    const raw = localStorage.getItem("mansao-ultima-mesa");
+    const raw = localStorage.getItem("mansao-ultima-mesa-v2");
     return raw ? JSON.parse(raw) : null;
   } catch { return null; }
 }
@@ -478,11 +418,7 @@ export function App() {
   const [tvCode, setTvCode] = useState<string | null>(null);
   const [homeMode, setHomeMode] = useState<"jogar" | "tv">("jogar");
   const [transmitOpen, setTransmitOpen] = useState(false);
-  // Home has only two big paths (Yuri): invite people, or fill with
-  // robots and play. Inviting creates the table and opens the invite
-  // panel as soon as the lobby loads; robots create + fill + start.
-  const [inviteOnEnter, setInviteOnEnter] = useState<string | null>(null);
-  const [homeBusy, setHomeBusy] = useState<null | "invite" | "robots">(null);
+  const [homeBusy, setHomeBusy] = useState(false);
   const [notFound, setNotFound] = useState<string | null>(null);
   const [howOpen, setHowOpen] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -518,8 +454,8 @@ export function App() {
 
   const adoptSession = (res: S, playerName: string) => {
     const s = { code: res.code, token: res.token, name: playerName };
-    localStorage.setItem("mansao-session", JSON.stringify(s));
-    localStorage.setItem("mansao-ultima-mesa", JSON.stringify({ code: res.code, name: playerName, token: res.token }));
+    localStorage.setItem("mansao-session-v2", JSON.stringify(s));
+    localStorage.setItem("mansao-ultima-mesa-v2", JSON.stringify({ code: res.code, name: playerName, token: res.token }));
     setLastTable({ code: res.code, name: playerName, token: res.token });
     setJoinCode(res.code);
     setAtHome(false);
@@ -528,22 +464,21 @@ export function App() {
     if (res.state) queryClient.setQueryData(["mansao", res.code, res.token], res);
     setSession(s);
   };
-  // The two big home buttons, one tap each:
-  // invite → create the table and open the invite (link/code/WhatsApp);
-  // robots → create, fill to the minimum of 4 and start the match.
-  const startHome = async (mode: "invite" | "robots") => {
+  // Mecânica simples (Yuri): nome + Criar mesa → sala de espera com o
+  // link da sala para mandar. Quem abre o link só escreve o nome e
+  // entra na mesma mesa. Robôs são opcionais, dentro da sala.
+  const createTable = async () => {
     setHomeError("");
     if (!name.trim()) { setHomeError("Escreva seu nome primeiro, aqui em cima."); return; }
     if (homeBusy) return;
-    setHomeBusy(mode);
+    setHomeBusy(true);
     try {
-      const res = await api.createRoom({ name: name.trim(), withRobots: mode === "robots" });
+      const res = await api.createRoom({ name: name.trim() });
       if (!res.ok || !res.token) { setHomeError(res.error ?? "Não deu para criar a mesa. Tente de novo."); return; }
-      setInviteOnEnter(mode === "invite" ? res.code : null);
       adoptSession(res, name.trim());
     } catch (e) {
       setHomeError(`Não deu para criar a mesa agora: ${String(e)}`);
-    } finally { setHomeBusy(null); }
+    } finally { setHomeBusy(false); }
   };
   const enter = async () => {
     setHomeError("");
@@ -561,7 +496,6 @@ export function App() {
         else setHomeError(res.error ?? "Não deu para entrar.");
         return;
       }
-      setInviteOnEnter(null);
       adoptSession(res, name.trim());
     } catch (e) {
       setHomeError(`Não deu para entrar agora: ${String(e)}`);
@@ -576,11 +510,10 @@ export function App() {
       const res = await api.createRoom({ name: name.trim() });
       if (!res.ok || !res.token) { setHomeError(res.error ?? "Não deu para criar a mesa."); return; }
       const s = { code: res.code, token: res.token, name: name.trim() };
-      localStorage.setItem("mansao-session", JSON.stringify(s));
-      localStorage.setItem("mansao-ultima-mesa", JSON.stringify({ code: res.code, name: name.trim(), token: res.token }));
+      localStorage.setItem("mansao-session-v2", JSON.stringify(s));
+      localStorage.setItem("mansao-ultima-mesa-v2", JSON.stringify({ code: res.code, name: name.trim(), token: res.token }));
       setLastTable({ code: res.code, name: name.trim(), token: res.token });
       setNotFound(null);
-      setInviteOnEnter(null);
       setInvitedCode("");
       setTvCode(null);
       setHomeError("");
@@ -604,7 +537,7 @@ export function App() {
         return;
       }
       const s = { code: res.code, token: res.token, name: lastTable.name };
-      localStorage.setItem("mansao-session", JSON.stringify(s));
+      localStorage.setItem("mansao-session-v2", JSON.stringify(s));
       setName(lastTable.name);
       setJoinCode(res.code);
       setAtHome(false);
@@ -616,13 +549,12 @@ export function App() {
   const leave = () => {
     if (session) {
       const last = { code: session.code, name: session.name, token: session.token };
-      try { localStorage.setItem("mansao-ultima-mesa", JSON.stringify(last)); } catch { /* ignore */ }
+      try { localStorage.setItem("mansao-ultima-mesa-v2", JSON.stringify(last)); } catch { /* ignore */ }
       setLastTable(last);
       setName(session.name);
       setJoinCode(session.code);
     }
-    localStorage.removeItem("mansao-session");
-    setInviteOnEnter(null);
+    localStorage.removeItem("mansao-session-v2");
     setHomeExitConfirm(false);
     setAtHome(false);
     setSession(null);
@@ -662,23 +594,6 @@ export function App() {
             </div>
           </div>
 
-          {/* Which copy is running, one small line — the full warning
-              lives in the invite panel, before any link is copied. */}
-          {!invitedCode && homeMode === "jogar" && (
-            isPublicGame() ? (
-              <p role="status" className="mt-2 text-center text-[14px] text-[#7fc8a4]">
-                🔗 Jogo online: um link só, todo mundo na mesma mesa.
-              </p>
-            ) : (
-              <p role="status" className="mt-2 text-center text-[14px] leading-snug text-[var(--dim)]">
-                📱 Dentro do Muse. Para jogar com pessoas,{" "}
-                <a href={PUBLIC_GAME_URL} target="_blank" rel="noreferrer" className="font-bold text-[#7fc8a4] underline">
-                  crie a mesa pelo link público
-                </a>.
-              </p>
-            )
-          )}
-
           {invitedCode ? (
           /* Link da sala: só o nome e já está no jogo (Yuri).
              Sem código, sem cadastro, sem tela extra no meio. */
@@ -705,6 +620,11 @@ export function App() {
               className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 font-display text-base font-bold">
               ← Voltar
             </button>
+            {entering && (
+              <p role="status" className="text-center text-[15px] italic text-[var(--dim)]">
+                Procurando a mesa de quem te convidou… mantenha esta tela aberta.
+              </p>
+            )}
             {homeError && <p role="alert" className="rounded-lg bg-[#3a1512] px-3 py-2 text-[#f0b8b0]">{homeError}</p>}
           </form>
           ) : homeMode === "tv" ? (
@@ -734,25 +654,9 @@ export function App() {
                 placeholder="Ex.: Yuri" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3.5 text-lg" />
             </label>
 
-            {/* Só dois caminhos grandes (pedido do Yuri): convidar
-                pessoas ou completar com robôs. Um toque cada. */}
-            <button type="button" onClick={() => startHome("invite")} disabled={!!homeBusy}
-              className="mt-4 w-full rounded-2xl bg-[var(--accent)] px-4 py-5 text-center text-[var(--on-accent)] disabled:opacity-60">
-              <span className="block font-display text-[22px] font-black leading-tight">
-                {homeBusy === "invite" ? "✉️ Criando a mesa…" : "✉️ Convidar pessoas para jogar"}
-              </span>
-              <span className="mt-1 block text-[15px] leading-snug opacity-80">
-                Cria a mesa e abre o link para mandar no WhatsApp
-              </span>
-            </button>
-            <button type="button" onClick={() => startHome("robots")} disabled={!!homeBusy}
-              className="mt-3 w-full rounded-2xl border-2 border-[var(--emerald)] bg-[#12291d] px-4 py-5 text-center text-[#a8dfc2] disabled:opacity-60">
-              <span className="block font-display text-[22px] font-black leading-tight">
-                {homeBusy === "robots" ? "🤖 Completando com robôs…" : "🤖 Completar com robôs e jogar"}
-              </span>
-              <span className="mt-1 block text-[15px] leading-snug opacity-80">
-                Cria a mesa, completa até 4 e já começa a partida
-              </span>
+            <button type="button" onClick={createTable} disabled={homeBusy}
+              className="mt-3 w-full rounded-xl bg-[var(--accent)] px-4 py-3.5 font-display text-xl font-black text-[var(--on-accent)] disabled:opacity-60">
+              {homeBusy ? "🏰 Criando a mesa…" : "🏰 Criar mesa"}
             </button>
 
             {homeError && (
@@ -825,7 +729,7 @@ export function App() {
                 <li>Ande pela mansão, ache <strong>provas</strong>, esconda ou entregue ao Detetive.</li>
                 <li>Converse, blefe e use suas <strong>cartas</strong>.</li>
                 <li>No fim, a mesa vota — mas o Detetive prende quem tiver <strong>menos credibilidade ⭐</strong>.</li>
-                <li>Sozinho? Toque em <strong>🤖 Completar com robôs e jogar</strong> na tela inicial.</li>
+                <li>Para jogar com pessoas: <strong>crie a mesa</strong> e mande o <strong>link da sala</strong> — quem abrir só escreve o nome e entra. Faltou gente? Na sala de espera dá para <strong>adicionar robôs</strong>.</li>
               </ol>
               <div className="mt-4"><RulesText /></div>
               <div className="mt-3"><BackExitRow onBack={() => setHowOpen(false)} backLabel="← Voltar" /></div>
@@ -834,7 +738,8 @@ export function App() {
         )}
         {notFound && (
           <RoomNotFound code={notFound} name={name} setName={setName} creating={creating}
-            onCreate={createHere} onBack={() => setNotFound(null)} />
+            onCreate={createHere} onBack={() => setNotFound(null)}
+            onRetry={() => { setNotFound(null); void enter(); }} />
         )}
         {transmitOpen && (
           <TransmitPanel
@@ -881,8 +786,8 @@ export function App() {
   return (
     <Game key={session.code} st={st} code={session.code} doAct={doAct} busy={act.isPending} notice={notice}
       leave={leave} onBack={() => setAtHome(true)}
-      initialInviteOpen={inviteOnEnter === session.code}
-      onInviteClosed={() => setInviteOnEnter(null)} />
+      initialInviteOpen={false}
+      onInviteClosed={() => {}} />
   );
 }
 
@@ -1829,8 +1734,6 @@ function Lobby({ st, code, doAct, busy, onTransmit, onInvite, onBack, onExit }: 
   const missing = Math.max(0, 4 - count);
   const [linkCopied, setLinkCopied] = useState(false);
   const [copyError, setCopyError] = useState("");
-  const [ackWrongCopy, setAckWrongCopy] = useState(false);
-  const gated = !isPublicGame() && !ackWrongCopy;
   const link = roomLink(code);
   const copyRoomLink = async () => {
     setCopyError("");
@@ -1854,49 +1757,17 @@ function Lobby({ st, code, doAct, busy, onTransmit, onInvite, onBack, onExit }: 
           : <> — <strong className="text-[#7fc8a4]">já dá para iniciar a partida!</strong></>}
       </p>
 
-      {isPublicGame() && <div className="mt-2"><CopyBadge /></div>}
-
-      {/* Inside Muse this table does not exist on the public link:
-          warn BEFORE any copy button and give the direct way out.
-          Copying only unlocks after the warning is acknowledged, so
-          nobody receives a link that lands on "sala não encontrada". */}
-      {!isPublicGame() && (
-        <div className="mt-2 rounded-2xl border-2 border-[var(--blood)] bg-[#2c1714] px-4 py-3">
-          <p className="text-[17px] leading-snug">
-            ⚠️ <strong>Para as pessoas entrarem, crie a mesa pelo link público.</strong>{" "}
-            O link daqui dá <strong>“sala não encontrada”</strong> para quem abrir.
-          </p>
-          <a href={PUBLIC_GAME_URL} target="_blank" rel="noreferrer"
-            className="mt-2.5 block w-full rounded-xl bg-[var(--emerald)] px-4 py-4 text-center font-display text-lg font-black text-white">
-            🔗 Abrir link público e criar a mesa lá
-          </a>
-          {!ackWrongCopy && (
-            <button type="button" onClick={() => setAckWrongCopy(true)}
-              className="mt-1.5 w-full rounded-xl px-4 py-2 text-[15px] underline">
-              Entendi — mostrar o link mesmo assim
-            </button>
-          )}
-        </div>
-      )}
-
       {/* Three big, clear things, no scrolling needed: room link for
           people to join, add robot, start the match. */}
       <div className="mt-2 grid grid-cols-2 gap-2">
-        <button type="button" onClick={copyRoomLink} disabled={gated}
+        <button type="button" onClick={copyRoomLink}
           className="rounded-xl bg-[var(--accent)] px-3 py-4 font-display text-lg font-black text-[var(--on-accent)] disabled:opacity-40">
           🔗 Copiar link da sala
         </button>
-        {gated ? (
-          <button type="button" disabled
-            className="rounded-xl border border-[var(--emerald)] bg-[#12291d] px-3 py-4 font-display text-lg font-black text-[#7fc8a4] disabled:opacity-40">
-            💬 Mandar convite no WhatsApp
-          </button>
-        ) : (
-          <a href={`https://wa.me/?text=${encodeURIComponent(inviteTextFor(code))}`} target="_blank" rel="noreferrer"
-            className="rounded-xl border border-[var(--emerald)] bg-[#12291d] px-3 py-4 text-center font-display text-lg font-black text-[#7fc8a4]">
-            💬 Mandar convite no WhatsApp
-          </a>
-        )}
+        <a href={`https://wa.me/?text=${encodeURIComponent(inviteTextFor(code))}`} target="_blank" rel="noreferrer"
+          className="rounded-xl border border-[var(--emerald)] bg-[#12291d] px-3 py-4 text-center font-display text-lg font-black text-[#7fc8a4]">
+          💬 Mandar convite no WhatsApp
+        </a>
       </div>
       {linkCopied && <p role="status" className="mt-1.5 rounded-lg border border-[var(--emerald)] bg-[#12291d] px-3 py-2 text-center text-[16px]">✅ Link da sala copiado!</p>}
       {copyError && <p role="alert" className="mt-1.5 break-all rounded-lg bg-[#3a1512] px-3 py-2 text-[15px] text-[#f0b8b0]">{copyError}</p>}

@@ -183,7 +183,6 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     pool.publish(topic(session.code, "host"), JSON.stringify({
       v: version, ts: Date.now(), pub: session.pubJwk,
       phase: hostSt.phase, players: hostSt.players.length,
-      hostName: session.name,
     }), true);
   }
 
@@ -195,7 +194,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     save();
     publishHostMsg();
     pool.publish(topic(session.code, "tv"),
-      JSON.stringify({ v: version, state: spectatorView(hostSt) }), true);
+      JSON.stringify({ v: version, state: spectatorView(hostSt) }));
     for (const p of hostSt.players) {
       if (p.bot || p.id === session.pid) continue;
       const key = await keyForGuest(p.id);
@@ -209,7 +208,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
 
   function startHeartbeat() {
     if (heartbeat) clearInterval(heartbeat);
-    heartbeat = setInterval(publishHostMsg, 5000);
+    heartbeat = setInterval(publishHostMsg, 4000);
   }
 
   async function hostReply(reqId: string, key: CryptoKey, payload: S) {
@@ -237,7 +236,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
       lastFindReplyAt = now;
       publishHostMsg();
       pool.publish(topic(session.code, "tv"),
-        JSON.stringify({ v: version, state: spectatorView(hostSt) }), true);
+        JSON.stringify({ v: version, state: spectatorView(hostSt) }));
       return;
     }
     const reqId = String(env.reqId ?? "");
@@ -252,6 +251,19 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
         const name = String(body.name ?? "").trim().slice(0, 24);
         if (!name) {
           await hostReply(reqId, key, { ok: false, error: "Escreva seu nome para sentar à mesa.", version });
+          return;
+        }
+        // Nome que já está na mesa NUNCA entra só pelo nome: retomar
+        // um jogador exige a chave privada guardada no aparelho dele
+        // (token). Sem ela, é recusado — ninguém recebe a visão
+        // privada (identidade, cartas, provas) de outro jogador.
+        const existing = hostSt.players.find(
+          (p: S) => !p.bot && p.name.toLowerCase() === name.toLowerCase());
+        if (existing && (!body.token || String(body.token) !== existing.token)) {
+          await hostReply(reqId, key, {
+            ok: false, version,
+            error: "Esse nome já está na mesa. Para voltar ao seu personagem, use o aparelho em que você estava jogando, pelo botão “↩️ Voltar para a mesa”.",
+          });
           return;
         }
         const joined = joinState(hostSt, name, body.token ? String(body.token) : undefined);
@@ -356,7 +368,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
         JSON.stringify({ k: "find", reqId: randomHex(8) }));
       const remaining = deadline - Date.now();
       if (remaining <= 0) return fresh();
-      const got = await waitUntil(fresh, Math.min(1500, remaining));
+      const got = await waitUntil(fresh, Math.min(1200, remaining));
       if (got) return got;
     }
   }
@@ -397,7 +409,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
       if (session.role === "host" && session.hostState && priv) {
         hostSt = session.hostState;
         version = session.version ?? 0;
-        await pool.start();
+        void pool.start();
         pool.subscribe(topic(session.code, "req"));
         publishHostMsg();
         void publishAll();
@@ -406,14 +418,14 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
       }
       if (session.role === "guest" && priv) {
         myKey = await sharedKey(priv, session.hostPubJwk);
-        await pool.start();
+        void pool.start();
         pool.subscribe(topic(session.code, `st/${session.pid}`));
         void guestSync();
         return;
       }
       session = null;
     }
-    await pool.start();
+    void pool.start();
   }
 
   async function guestSend(kind: string, body: S, extra: S = {}): Promise<S | null> {
@@ -424,12 +436,12 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     pool.subscribe(topic(session.code, `res/${reqId}`));
     const answer = new Promise<S | null>((resolve) => {
       pendingRes.set(reqId, resolve);
-      setTimeout(() => { if (pendingRes.delete(reqId)) resolve(null); }, 15000);
+      setTimeout(() => { if (pendingRes.delete(reqId)) resolve(null); }, 25000);
     });
     pool.publish(topic(session.code, "req"), wire);
     const resend = setInterval(() => {
       if (pendingRes.has(reqId)) pool.publish(topic(session!.code, "req"), wire);
-    }, 3000);
+    }, 2500);
     const env = await answer;
     clearInterval(resend);
     if (!env) return null;
@@ -464,11 +476,16 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     if (!name) return { ok: false, error: "Escreva seu nome primeiro, aqui em cima.", code: "", token: null, state: null };
     // Código livre: procura um código sem anfitrião ativo anunciando.
     let code = newCode();
-    for (let attempt = 0; attempt < 6; attempt++) {
-      if (session?.role === "host" && session.code === code) { code = newCode(); continue; }
-      const found = await findHost(code, 2200);
-      if (!found) break;
-      code = newCode();
+    // Só confere colisão de código se já houver servidor conectado;
+    // sem rede a mesa abre na hora mesmo assim (código aleatório de
+    // 5 letras, colisão é raríssima) e o anúncio sai ao conectar.
+    if (pool.connectedCount > 0) {
+      for (let attempt = 0; attempt < 6; attempt++) {
+        if (session?.role === "host" && session.code === code) { code = newCode(); continue; }
+        const found = await findHost(code, 900);
+        if (!found) break;
+        code = newCode();
+      }
     }
     abandonOldRoom();
     const keys = await genKeys();
@@ -518,7 +535,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     // Acha o anfitrião da sala perguntando ao vivo no canal dela;
     // ele responde com a chave pública. Repetido por até 20s para
     // cobrir servidores que conectam devagar dos dois lados.
-    const found = await findHost(code, 25000);
+    const found = await findHost(code, 30000);
     if (!found?.pub) {
       return { ok: false, error: NOT_FOUND, code, token: null, state: null };
     }
@@ -530,12 +547,12 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     pool.subscribe(topic(code, `res/${reqId}`));
     const answer = new Promise<S | null>((resolve) => {
       pendingRes.set(reqId, resolve);
-      setTimeout(() => { if (pendingRes.delete(reqId)) resolve(null); }, 15000);
+      setTimeout(() => { if (pendingRes.delete(reqId)) resolve(null); }, 25000);
     });
     pool.publish(topic(code, "req"), wire);
     const resend = setInterval(() => {
       if (pendingRes.has(reqId)) pool.publish(topic(code, "req"), wire);
-    }, 3000);
+    }, 2500);
     const env = await answer;
     clearInterval(resend);
     if (!env) return { ok: false, error: NOT_FOUND, code, token: null, state: null };
@@ -604,7 +621,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
         JSON.stringify({ k: "tvfind", reqId: randomHex(8) }));
       const remaining = deadline - Date.now();
       if (remaining <= 0) break;
-      const state = await waitUntil(() => tvState, Math.min(1500, remaining));
+      const state = await waitUntil(() => tvState, Math.min(1200, remaining));
       if (state) return { ok: true, error: null, code, token: null, state };
     }
     return { ok: false, error: NOT_FOUND, code, token: null, state: null };
@@ -646,6 +663,10 @@ if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") wakeOnline();
   });
+}
+if (typeof window !== "undefined") {
+  window.addEventListener("online", () => wakeOnline());
+  window.addEventListener("focus", () => wakeOnline());
 }
 let wakeOnline: () => void = () => {};
 
