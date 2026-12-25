@@ -445,19 +445,13 @@ export function startMatch(st: S) {
       if (p.cred !== null) { p.cred = Math.max(0, p.cred - 3); }
     }
   }
-  // proofs: players-1, one per room, 1-2 behind secret doors
+  // proofs: players-1, one per room, livre dentro do cômodo
+  // (Yuri: sem porta como barreira — só os quadrados de dentro)
   st.proofs = [];
   const proofDefs = shuffle(Object.keys(PROOF_DEFS));
   const roomsForProofs = shuffle(ROOMS.map((_, i) => i)).slice(0, n - 1);
-  const doorRooms = DOORS.flatMap((d) => [d.a, d.b]);
-  let behind = 0;
   roomsForProofs.forEach((room: number, i: number) => {
-    let doorId: string | undefined;
-    if (behind < 2 && doorRooms.includes(room) && Math.random() < 0.6) {
-      doorId = DOORS.find((d) => d.a === room || d.b === room)?.id;
-      if (doorId) behind++;
-    }
-    newProof(st, proofDefs[i % proofDefs.length] as string, room, true, doorId);
+    newProof(st, proofDefs[i % proofDefs.length] as string, room, true);
   });
   // decks
   st.actionDeck = shuffle(Object.entries(ACTION_CARDS).flatMap(([def, c]) =>
@@ -1372,19 +1366,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         log(st, `Sala escura: ${p.name} não conseguiu pegar a prova nesta rodada.`, "bad");
         maybeEncounter(st, p); return null;
       }
-      if (pr.behindDoor) {
-        const door = DOORS.find((d) => d.id === pr.behindDoor);
-        const r1 = d6(), r2 = d6();
-        const combo = door?.combo ?? [];
-        const ok = (r1 === combo[0] && r2 === combo[1]) || (r1 === combo[1] && r2 === combo[0]);
-        setDice(st, "Porta secreta", [{ name: `${p.name} — dado 1`, value: r1 }, { name: `${p.name} — dado 2`, value: r2 }],
-          ok ? "Combinação certa! A porta secreta abriu." : `Precisava da combinação ${combo.join("-")}. A porta não abriu.`);
-        if (!ok) {
-          log(st, `${p.name} tentou a porta secreta (combinação ${combo.join("-")}) e tirou ${r1} e ${r2}. A prova continua atrás da porta.`, "bad");
-          maybeEncounter(st, p); return null;
-        }
-        log(st, `${p.name} tirou ${r1} e ${r2} e abriu a porta secreta!`, "good");
-      } else {
+      {
         const roll = d6();
         const def = PROOF_DEFS[pr.def];
         const ok = def?.test(roll) ?? false;
@@ -1742,7 +1724,7 @@ export function viewFor(st: S, me: S) {
   return {
     phase: st.phase, round: st.round, totalRounds: st.totalRounds,
     direction: st.direction, crimeRoom: st.crimeRoom, rooms: ROOMS,
-    doors: DOORS, tiles: TILES, hostId: st.hostId, detectiveId: st.detectiveId,
+    doors: [], tiles: TILES, hostId: st.hostId, detectiveId: st.detectiveId,
     originalDetectiveId: st.originalDetectiveId, suspendedId: suspendedId(st),
     detectiveChoice: st.detectiveChoice, starterId: st.starterId,
     roundStarterId: st.roundStarterId ?? null, drawerId: st.drawerId,
@@ -1772,7 +1754,7 @@ export function viewFor(st: S, me: S) {
     },
     proofsOnBoard: st.proofs
       .filter((pr: S) => pr.status === "hidden")
-      .map((pr: S) => ({ id: pr.id, room: pr.room, behindDoor: !!pr.behindDoor, doorCombo: pr.behindDoor ? DOORS.find((d) => d.id === pr.behindDoor)?.combo : null })),
+      .map((pr: S) => ({ id: pr.id, room: pr.room, behindDoor: false, doorCombo: null })),
     proofsDelivered: st.proofs
       .filter((pr: S) => pr.status === "detective")
       .map((pr: S) => ({ id: pr.id, name: PROOF_DEFS[pr.def]?.name })),

@@ -1355,7 +1355,6 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [showMoves, setShowMoves] = useState(false);
   const [selected, setSelected] = useState<S>(null);
-  const [doorInfo, setDoorInfo] = useState<S>(null);
   const [animTile, setAnimTile] = useState<number | null>(null);
   const [follow, setFollow] = useState(() => {
     try { return localStorage.getItem("mansao-seguir-personagem") !== "0"; } catch { return true; }
@@ -1402,7 +1401,15 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
   const focusScale = Math.max(1.15, Math.min(2.2, 2.2 * containScale));
 
   const myTurnDestino = !!st.me && st.phase === "turnos" && st.turnStep === "destino" && st.actorId === st.me.id;
-  useEffect(() => { setShowMoves(false); setSelected(null); }, [st.moveRoll, st.actorId, st.turnStep]);
+  // Depois do dado, as casas alcançáveis acendem SOZINHAS (Yuri não
+  // entendeu que tinha que tocar no peão e achou que não dava para
+  // acessar os cômodos). Tocar no peão só apaga/acende de novo.
+  useEffect(() => {
+    setSelected(null);
+    setShowMoves(!!st.me && st.phase === "turnos" && st.turnStep === "destino" && st.actorId === st.me.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [st.moveRoll, st.actorId, st.turnStep, st.phase]);
+  const myRoom = st.me ? st.players.find((x: S) => x.id === st.me.id)?.room : null;
 
   const tiles: S[] = st.tiles ?? [];
   const reach: S[] = myTurnDestino && showMoves ? (st.reachableTiles ?? []) : [];
@@ -1526,14 +1533,28 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
           {st.rooms.map((roomName: string, room: number) => {
             const c = roomCenter(room);
             const proofs = st.proofsOnBoard.filter((pr: S) => pr.room === room);
+            // Entrar no cômodo pelo nome: se alguma casa acesa fica
+            // dentro dele, tocar no nome escolhe a casa mais perto.
+            const enterHere = myTurnDestino && showMoves && room !== myRoom
+              ? reach.filter((r: S) => tiles[r.tile]?.room === room).sort((a: S, b: S) => a.dist - b.dist)[0]
+              : null;
             return (
-              <span key={room} className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2 text-center" style={{ left: `${c.x}%`, top: `${c.y}%` }}>
-                <span className="block rounded bg-black/55 px-1 font-display font-bold leading-tight tracking-wide text-[#efe3c8]" style={{ fontSize: Math.max(6, cellPx * 0.36) }}>
-                  {st.crimeRoom === room ? "🩸 " : ""}{roomName}
-                </span>
+              <span key={room} className="absolute z-10 -translate-x-1/2 -translate-y-1/2 text-center" style={{ left: `${c.x}%`, top: `${c.y}%` }}>
+                {enterHere ? (
+                  <button type="button" onClick={() => { if (!drag.current?.moved) setSelected(enterHere); }}
+                    aria-label={`Entrar em ${roomName}: ${enterHere.dist} passo(s) pelas casas marrons`}
+                    className="block min-h-0 rounded border-2 border-[#7be495] bg-black/55 px-1 font-display font-black leading-tight tracking-wide text-[#c8ffd8]"
+                    style={{ fontSize: Math.max(6, cellPx * 0.36), borderWidth: thin(2) }}>
+                    {roomName}
+                  </button>
+                ) : (
+                  <span className="pointer-events-none block rounded bg-black/55 px-1 font-display font-bold leading-tight tracking-wide text-[#efe3c8]" style={{ fontSize: Math.max(6, cellPx * 0.36) }}>
+                    {st.crimeRoom === room ? "🩸 " : ""}{roomName}
+                  </span>
+                )}
                 {proofs.map((pr: S) => (
                   <span key={pr.id} className="minimap-dot-pulse mt-0.5 block rounded border border-[#c9a227] bg-[#241a08]/90 px-1 font-bold leading-tight text-[#ffd94d]" style={{ fontSize: Math.max(6, cellPx * 0.34), borderWidth: thin(1.5) }}>
-                    {pr.behindDoor ? `🚪 pista ${pr.doorCombo?.join("-")}` : "🔎 pista"}
+                    🔎 pista
                   </span>
                 ))}
               </span>
@@ -1550,69 +1571,31 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
             const idx = sameRoom.findIndex((x: S) => x.id === pr.id);
             return (
               <span key={pr.id} role="img"
-                aria-label={pr.behindDoor
-                  ? `Pista escondida em ${st.rooms[pr.room]}, atrás de porta secreta de combinação ${pr.doorCombo?.join(" e ")}`
-                  : `Pista escondida em ${st.rooms[pr.room]} — investigue`}
-                className="clue-pulse pointer-events-none absolute z-20 flex aspect-square -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[#ffd94d] bg-[#241a08]/90"
-                style={{ left: `${c.x + 3.4 + idx * 3.2}%`, top: `${c.y - 1.6}%`, width: `${CELL_W}%`, fontSize: cellPx * 0.5, borderWidth: thin(2), ["--pulse-glow" as S]: `${thin(9)}px` }}>
+                aria-label={`Pista escondida em ${st.rooms[pr.room]} — investigue`}
+                className="clue-pulse pointer-events-none absolute z-20 flex aspect-square -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[#ffd94d] bg-transparent"
+                style={{ left: `${c.x + 3.4 + idx * 3.2}%`, top: `${c.y - 1.6}%`, width: `${CELL_W}%`, fontSize: cellPx * 0.5, borderWidth: thin(2), ["--pulse-glow" as S]: "0px" }}>
                 🔎
               </span>
             );
           })}
           <svg className="pointer-events-none absolute inset-0 z-10 h-full w-full" viewBox="0 0 100 141.4" preserveAspectRatio="none" aria-hidden>
-            {st.doors.map((d: S) => {
-              const a = roomCenter(d.a), b = roomCenter(d.b);
-              return (
-                <g key={d.id}>
-                  <line x1={a.x} y1={a.y * 1.414} x2={b.x} y2={b.y * 1.414} stroke="#c9a227" strokeWidth="0.5" strokeDasharray="1.6 1.3" opacity="0.55" />
-                </g>
-              );
-            })}
             {selected?.path?.length > 1 && (
               <polyline fill="none" stroke="#ffd94d" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round"
                 points={selected.path.map((t: number) => `${tiles[t]?.x},${(tiles[t]?.y ?? 0) * 1.414}`).join(" ")} />
             )}
           </svg>
-          {/* secret doors: pulsing door pins at both ends of the passage
-              plus the two-dice combination badge in the middle; tapping
-              any of them shows the door and its combination. */}
-          {st.doors.map((d: S) => {
-            const a = roomCenter(d.a), b = roomCenter(d.b);
-            const open = () => { if (!drag.current?.moved) setDoorInfo(d); };
-            const pin = (x: number, y: number, key: string, label: string) => (
-              <button key={key} type="button" aria-label={label} onClick={open}
-                className="door-pulse absolute z-20 flex aspect-square min-h-0 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[#c9a227] bg-[#14201a]/92"
-                style={{ left: `${x}%`, top: `${y}%`, width: `${CELL_W}%`, fontSize: cellPx * 0.46, borderWidth: thin(2), ["--pulse-glow" as S]: `${thin(8)}px` }}>
-                🚪
-              </button>
-            );
-            return (
-              <span key={d.id}>
-                {pin(a.x + (b.x - a.x) * 0.22, a.y + (b.y - a.y) * 0.22, `${d.id}-a`,
-                  `Porta secreta em ${st.rooms[d.a]}, passagem para ${st.rooms[d.b]}, combinação ${d.combo.join(" e ")} — toque para ver`)}
-                {pin(a.x + (b.x - a.x) * 0.78, a.y + (b.y - a.y) * 0.78, `${d.id}-b`,
-                  `Porta secreta em ${st.rooms[d.b]}, passagem para ${st.rooms[d.a]}, combinação ${d.combo.join(" e ")} — toque para ver`)}
-                <button type="button" onClick={open}
-                  aria-label={`Combinação ${d.combo.join(" e ")} da porta secreta entre ${st.rooms[d.a]} e ${st.rooms[d.b]} — toque para ver`}
-                  className="door-pulse absolute z-20 flex min-h-0 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[#c9a227] bg-[#14201a]/92 px-1.5 py-0.5 font-black text-[#ffd94d]"
-                  style={{ left: `${(a.x + b.x) / 2}%`, top: `${(a.y + b.y) / 2}%`, fontSize: Math.max(6, cellPx * 0.34), borderWidth: thin(2), ["--pulse-glow" as S]: `${thin(8)}px` }}>
-                  🚪 {d.combo.join("-")}
-                </button>
-              </span>
-            );
-          })}
           {/* my pawn's brown house, blinking in my colour (the current
               player's house on the TV), under the figurine so it never
               hides the pawn or blocks its tap. */}
           {markerPlayer && markerTile && (
             <span aria-hidden
-              className="tile-blink pointer-events-none absolute z-20 aspect-square -translate-x-1/2 -translate-y-1/2 rounded-[14%] border-solid bg-white/10"
+              className="tile-blink pointer-events-none absolute z-20 aspect-square -translate-x-1/2 -translate-y-1/2 rounded-[14%] border-solid bg-transparent"
               style={{
                 left: `${markerTile.x}%`, top: `${markerTile.y}%`, width: `${CELL_W}%`,
                 borderColor: markerPlayer.color, borderWidth: thin(2.6),
                 ["--blink" as S]: markerPlayer.color,
-                ["--blink-spread" as S]: `${thin(1.6)}px`,
-                ["--blink-glow" as S]: `${thin(11)}px`,
+                ["--blink-spread" as S]: "0px",
+                ["--blink-glow" as S]: "0px",
               }} />
           )}
           {/* brown houses */}
@@ -1620,12 +1603,18 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
             const r = reachByTile.get(t.id);
             const isSel = selected?.tile === t.id;
             if (!r && !isSel) return null;
+            // Só contorno (Yuri): quadrado transparente para enxergar
+            // o mapa. Contorno verde = casa dentro de outro cômodo,
+            // caminho livre pelos quadrados de dentro.
+            const entersRoom = myRoom !== null && myRoom !== undefined && t.room !== myRoom;
             return (
               <button key={t.id} type="button"
-                aria-label={`Casa marrom em ${st.rooms[t.room]}: ${r?.dist ?? 0} passo(s)`}
+                aria-label={entersRoom
+                  ? `Entrar em ${st.rooms[t.room]} por esta casa: ${r?.dist ?? 0} passo(s)`
+                  : `Casa marrom em ${st.rooms[t.room]}: ${r?.dist ?? 0} passo(s)`}
                 onClick={() => { if (!drag.current?.moved) setSelected(r); }}
-                className={`absolute z-40 flex aspect-square min-h-0 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-[14%] border-2 font-display font-black ${isSel ? "border-white bg-[#ffd94d] text-[#241a08]" : "border-[#ffd94d] bg-[#c9a227]/55 text-white"}`}
-                style={{ left: `${t.x}%`, top: `${t.y}%`, width: `${CELL_W}%`, fontSize: cellPx * 0.44, borderWidth: thin(2), boxShadow: isSel ? "none" : `0 0 ${thin(8)}px rgba(255,217,77,.8)` }}>
+                className={`absolute z-40 flex aspect-square min-h-0 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-[14%] border-solid bg-transparent font-display font-black ${isSel ? "border-white text-white" : entersRoom ? "border-[#7be495] text-[#c8ffd8]" : "border-[#ffd94d] text-[#ffe9a8]"}`}
+                style={{ left: `${t.x}%`, top: `${t.y}%`, width: `${CELL_W}%`, fontSize: cellPx * 0.44, borderWidth: thin(isSel ? 3.4 : 2.2), textShadow: "0 1px 3px rgba(0,0,0,.95), 0 0 6px rgba(0,0,0,.8)" }}>
                 {r?.dist === 0 ? "•" : r?.dist}
               </button>
             );
@@ -1684,10 +1673,6 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
               const c = roomCenter(pr.room);
               return <span key={pr.id} aria-hidden className="minimap-dot-pulse absolute h-[8px] w-[8px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#241a08] bg-[#ffd94d] shadow-[0_0_6px_#ffd94d]" style={{ left: `${c.x}%`, top: `${c.y}%` }} />;
             })}
-            {st.doors.map((d: S) => {
-              const a = roomCenter(d.a), b = roomCenter(d.b);
-              return <span key={d.id} aria-hidden className="minimap-dot-pulse absolute h-[7px] w-[7px] -translate-x-1/2 -translate-y-1/2 rounded-[2px] border border-[#ffd94d] bg-[#14201a]" style={{ left: `${(a.x + b.x) / 2}%`, top: `${(a.y + b.y) / 2}%` }} />;
-            })}
             {st.players.map((p: S) => {
               const t = tiles[pawnTile(p)];
               const isMarker = !!markerPlayer && p.id === markerPlayer.id;
@@ -1728,24 +1713,23 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
           </button>
         )}
       </div>
-      {myTurnDestino && !showMoves && (
-        <p className="mt-1.5 rounded-xl bg-[#241a08] px-3 py-2 text-center text-[16px] font-semibold text-[#ffd94d]" role="status">
-          🎲 Você tirou {st.moveRoll}. Toque no seu peão para ver todas as direções possíveis.
-        </p>
-      )}
-      {myTurnDestino && showMoves && !selected && (
-        <p className="mt-1.5 text-center text-[15px] italic text-[var(--dim)]" role="status">
-          Casas douradas = até {st.moveRoll} passo(s) em qualquer direção pelo caminho marrom. O número é o custo em passos. Toque numa casa para ver o caminho.
+      {myTurnDestino && !selected && (
+        <p className="mt-1.5 rounded-xl bg-[#241a08] px-3 py-2 text-center text-[15px] font-semibold leading-snug text-[#ffd94d]" role="status">
+          🎲 Você tirou {st.moveRoll}: as casas acesas são onde você alcança andando pelo caminho marrom.
+          Casa com <span className="text-[#7be495]">contorno verde</span> (ou tocar no nome verde do cômodo) fica dentro de outro cômodo — caminho livre, é só parar nela.
+          Toque numa casa e depois em <strong>Andar</strong>.
         </p>
       )}
       {selected && (
         <div className="mt-2 flex items-center gap-2 rounded-2xl border border-[#c9a227] bg-[#241a08] px-3 py-2.5">
           <p className="flex-1 text-[16px] leading-snug">
-            Ir para <strong>{st.rooms[tiles[selected.tile]?.room]}</strong> — {selected.dist} passo(s) pelo caminho dourado.
+            {tiles[selected.tile]?.room !== myRoom
+              ? <>Entrar em <strong>{st.rooms[tiles[selected.tile]?.room]}</strong> — {selected.dist} passo(s) pelo caminho marrom.</>
+              : <>Andar dentro de <strong>{st.rooms[tiles[selected.tile]?.room]}</strong> — {selected.dist} passo(s) pelo caminho marrom.</>}
           </p>
           <button type="button" onClick={confirmMove}
             className="rounded-xl bg-[var(--accent)] px-4 py-2.5 font-display font-black text-[var(--on-accent)]">
-            Andar
+            {tiles[selected.tile]?.room !== myRoom ? "Entrar e andar" : "Andar"}
           </button>
           <button type="button" onClick={() => setSelected(null)}
             className="rounded-xl border-2 border-[var(--accent)] bg-[#241a08] px-3 py-2.5 font-display font-black text-[var(--accent)]">
@@ -1753,23 +1737,11 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
           </button>
         </div>
       )}
-      {doorInfo && (
-        <div className="mt-2 flex items-center gap-2 rounded-2xl border border-[#c9a227] bg-[#14201a] px-3 py-2.5" role="status">
-          <p className="flex-1 text-[16px] leading-snug">
-            🚪 <strong>Porta secreta:</strong> {st.rooms[doorInfo.a]} ↔ {st.rooms[doorInfo.b]}.
-            Para abrir e pegar a prova atrás dela, tire a combinação{" "}
-            <strong className="text-[#ffd94d]">{doorInfo.combo.join(" e ")}</strong> nos dois dados.
-          </p>
-          <button type="button" onClick={() => setDoorInfo(null)} aria-label="Fechar informações da porta secreta"
-            className="rounded-xl border-2 border-[var(--accent)] bg-[#241a08] px-3 py-2.5 font-display font-black text-[var(--accent)]">
-            ← Voltar
-          </button>
-        </div>
-      )}
       {!myTurnDestino && (
         <p className="board-legend mt-1 text-center text-sm italic text-[var(--dim)]">
-          Quadrado piscando = onde {st.me ? "você está" : "está quem joga"} · 🔎 piscando = pista para investigar ·
-          🚪 piscando = porta secreta (toque para ver a combinação). Pinça ou +/− para zoom, arraste para mover.
+          Contorno piscando = onde {st.me ? "você está" : "está quem joga"} · 🔎 = pista para investigar ·
+          depois do dado, as casas alcançáveis ganham só contorno: dourado anda dentro do cômodo, verde fica dentro de outro cômodo.
+          Pinça ou +/− para zoom, arraste para mover.
         </p>
       )}
     </section>
@@ -1839,7 +1811,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
     if (st.phase === "turnos") {
       if (!myTurn) return `Vez de ${actor?.name}.`;
       if (st.turnStep === "mover") return "👉 Sua vez: role o dado.";
-      if (st.turnStep === "destino") return `👉 Tirou ${st.moveRoll}. Toque no seu peão e escolha a casa.`;
+      if (st.turnStep === "destino") return `👉 Tirou ${st.moveRoll}. Toque numa casa com contorno — verde fica em outro cômodo.`;
       if (st.turnStep === "investigar") return "👉 Prova escondida aqui! Investigue.";
       if (st.turnStep === "encontro") return "👉 Encontro! Role os dados.";
       return "👉 Use 1 carta da mão ou encerre a vez.";
@@ -2976,8 +2948,8 @@ function RulesText() {
       <p><strong>Rodadas e provas = jogadores menos o Detetive.</strong> Quem tira maior dado começa e escolhe o sentido; a cada rodada o começo anda, e quem começa puxa o Evento no início — cada suspeito puxa um Evento na partida.</p>
       <p><strong>Cartas de Credibilidade</strong> (+1/−1/+2/−2) moram no baralho de Evento: saiu uma, aplica em quem puxou e puxa outra até sair Evento de verdade. Se o Detetive puxar, ele escolhe dar para todos ou não.</p>
       <p><strong>Mão de 3 cartas:</strong> por rodada, no máximo 1 como Ação (só na sua vez) + 1 como Resposta (na discussão). Depois compra o que falta para 3; se não usou nenhuma, descarta 1 obrigatoriamente.</p>
-      <p><strong>Movimento no mapa oficial:</strong> os quadrados marrons desenhados na mansão são as casas, e cada jogador é uma estatueta/peão de xadrez de base quadrada na sua cor. O botão <strong>🎯 Focar no meu personagem</strong> leva a câmera direto ao seu peão, e <strong>Seguir na minha vez</strong> acompanha você automaticamente. Role o dado, toque no seu peão e o jogo acende todas as casas alcançáveis em todas as direções dentro do número tirado, cada uma com o custo em passos; toque numa casa para ver o caminho e confirme — o peão anda casa a casa. O cômodo onde ele parar é onde ele está para prova, encontro e votação.</p>
-      <p><strong>Provas:</strong> 1 por cômodo, virada para baixo, cada uma com seu valor de dado (+ tirar mais, − tirar menos). Atrás de porta secreta, precisa da combinação de dois números da porta. Achou: esconda num cômodo ou entregue ao Detetive na interrogação por +1.</p>
+      <p><strong>Movimento no mapa oficial:</strong> os quadrados marrons desenhados na mansão são as casas, e cada jogador é uma estatueta/peão de xadrez de base quadrada na sua cor. O botão <strong>🎯 Focar no meu personagem</strong> leva a câmera direto ao seu peão, e <strong>Seguir na minha vez</strong> acompanha você automaticamente. Role o dado e as casas alcançáveis acendem sozinhas em todas as direções dentro do número tirado, cada uma com o custo em passos. O destaque é só o contorno do quadrado, sem tampar o mapa: contorno dourado anda dentro do cômodo; contorno verde — ou tocar no nome verde do cômodo — fica dentro de outro cômodo. Não há porta para abrir: caminho livre pelos quadrados de dentro, é só parar numa casa do cômodo. Toque numa casa para ver o caminho e confirme em Andar/Entrar e andar — o peão anda casa a casa. O cômodo onde ele parar é onde ele está para prova, encontro e votação.</p>
+      <p><strong>Provas:</strong> 1 por cômodo, virada para baixo, cada uma com seu valor de dado (+ tirar mais, − tirar menos). Achou: esconda num cômodo ou entregue ao Detetive na interrogação por +1.</p>
       <p><strong>Encontro</strong> no mesmo cômodo: dado contra dado, maior ganha a influência; empate ninguém ganha; quem perde carregando prova entrega na hora.</p>
       <p><strong>Cena do crime:</strong> quem começa nela perde 3; ninguém acessa o local do assassinato mais de uma vez.</p>
       <p><strong>Interrogação</strong> após cada rodada: o Detetive, olhando para o suspeito sob a luminária, interroga <strong>um por um</strong> e faz a pergunta em voz alta. Para <strong>cada jogador interrogado</strong>, ele puxa <strong>1 carta nova do topo do baralho do Detetive embaralhado</strong> — sem escolher qual vem e sem reutilizar a mesma carta para todos; a carta vira na frente da mesa e o efeito vale naquele interrogado. Quando o baralho acaba, o descarte é reembaralhado. O interrogado responde na cena (a resposta entra na conversa e na biografia) e decide entregar uma prova por +1, esconder, ou só responder. Se quem interroga é o falso Detetive da Ordem do Coronel, é ele quem aparece na cena; o Detetive suspenso fica fora e não interroga ninguém.</p>
