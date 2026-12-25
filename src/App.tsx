@@ -1388,6 +1388,14 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
   }, []);
   const MAP_ASPECT = 2400 / 3394;
   const planeW = Math.max(frameSize.w, frameSize.h * MAP_ASPECT);
+  // Quadriculado alinhado (Yuri): a casa marrom do desenho tem
+  // 110px dos 2400 da imagem = 4,58% da largura da folha. Destaque,
+  // casas acesas, pinos e peão são medidos por essa casa — nunca
+  // maiores que ela — e borda/brilho/fonte encolhem com o zoom para
+  // não engordar quando aproxima (era o quadrado gigante do print).
+  const CELL_W = 4.58;
+  const cellPx = (planeW * CELL_W) / 100;
+  const thin = (px: number) => Math.max(0.7, Math.min(3, px / Math.max(scale, 0.4)));
   const planeH = planeW / MAP_ASPECT;
   // Escala 1 = cobrindo a área; a menor escala mostra a mansão toda.
   const containScale = Math.min(frameSize.w, frameSize.h * MAP_ASPECT) / planeW;
@@ -1520,11 +1528,11 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
             const proofs = st.proofsOnBoard.filter((pr: S) => pr.room === room);
             return (
               <span key={room} className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2 text-center" style={{ left: `${c.x}%`, top: `${c.y}%` }}>
-                <span className="block rounded bg-black/55 px-1 font-display text-[8px] font-bold leading-tight tracking-wide text-[#efe3c8] sm:text-[10px]">
+                <span className="block rounded bg-black/55 px-1 font-display font-bold leading-tight tracking-wide text-[#efe3c8]" style={{ fontSize: Math.max(6, cellPx * 0.36) }}>
                   {st.crimeRoom === room ? "🩸 " : ""}{roomName}
                 </span>
                 {proofs.map((pr: S) => (
-                  <span key={pr.id} className="minimap-dot-pulse mt-0.5 block rounded border border-[#c9a227] bg-[#241a08]/90 px-1 text-[9px] font-bold leading-tight text-[#ffd94d]">
+                  <span key={pr.id} className="minimap-dot-pulse mt-0.5 block rounded border border-[#c9a227] bg-[#241a08]/90 px-1 font-bold leading-tight text-[#ffd94d]" style={{ fontSize: Math.max(6, cellPx * 0.34), borderWidth: thin(1.5) }}>
                     {pr.behindDoor ? `🚪 pista ${pr.doorCombo?.join("-")}` : "🔎 pista"}
                   </span>
                 ))}
@@ -1545,8 +1553,8 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
                 aria-label={pr.behindDoor
                   ? `Pista escondida em ${st.rooms[pr.room]}, atrás de porta secreta de combinação ${pr.doorCombo?.join(" e ")}`
                   : `Pista escondida em ${st.rooms[pr.room]} — investigue`}
-                className="clue-pulse pointer-events-none absolute z-20 flex aspect-square w-[5.4%] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[#ffd94d] bg-[#241a08]/90 text-[11px] sm:text-[13px]"
-                style={{ left: `${c.x + 3.4 + idx * 3.2}%`, top: `${c.y - 1.6}%` }}>
+                className="clue-pulse pointer-events-none absolute z-20 flex aspect-square -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[#ffd94d] bg-[#241a08]/90"
+                style={{ left: `${c.x + 3.4 + idx * 3.2}%`, top: `${c.y - 1.6}%`, width: `${CELL_W}%`, fontSize: cellPx * 0.5, borderWidth: thin(2), ["--pulse-glow" as S]: `${thin(9)}px` }}>
                 🔎
               </span>
             );
@@ -1573,8 +1581,8 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
             const open = () => { if (!drag.current?.moved) setDoorInfo(d); };
             const pin = (x: number, y: number, key: string, label: string) => (
               <button key={key} type="button" aria-label={label} onClick={open}
-                className="door-pulse absolute z-20 flex aspect-square min-h-0 w-[5%] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[#c9a227] bg-[#14201a]/92 text-[10px] sm:text-xs"
-                style={{ left: `${x}%`, top: `${y}%` }}>
+                className="door-pulse absolute z-20 flex aspect-square min-h-0 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[#c9a227] bg-[#14201a]/92"
+                style={{ left: `${x}%`, top: `${y}%`, width: `${CELL_W}%`, fontSize: cellPx * 0.46, borderWidth: thin(2), ["--pulse-glow" as S]: `${thin(8)}px` }}>
                 🚪
               </button>
             );
@@ -1586,8 +1594,8 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
                   `Porta secreta em ${st.rooms[d.b]}, passagem para ${st.rooms[d.a]}, combinação ${d.combo.join(" e ")} — toque para ver`)}
                 <button type="button" onClick={open}
                   aria-label={`Combinação ${d.combo.join(" e ")} da porta secreta entre ${st.rooms[d.a]} e ${st.rooms[d.b]} — toque para ver`}
-                  className="door-pulse absolute z-20 flex min-h-0 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[#c9a227] bg-[#14201a]/92 px-1.5 py-0.5 text-[9px] font-black text-[#ffd94d]"
-                  style={{ left: `${(a.x + b.x) / 2}%`, top: `${(a.y + b.y) / 2}%` }}>
+                  className="door-pulse absolute z-20 flex min-h-0 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[#c9a227] bg-[#14201a]/92 px-1.5 py-0.5 font-black text-[#ffd94d]"
+                  style={{ left: `${(a.x + b.x) / 2}%`, top: `${(a.y + b.y) / 2}%`, fontSize: Math.max(6, cellPx * 0.34), borderWidth: thin(2), ["--pulse-glow" as S]: `${thin(8)}px` }}>
                   🚪 {d.combo.join("-")}
                 </button>
               </span>
@@ -1598,11 +1606,13 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
               hides the pawn or blocks its tap. */}
           {markerPlayer && markerTile && (
             <span aria-hidden
-              className="tile-blink pointer-events-none absolute z-20 aspect-square w-[5.6%] -translate-x-1/2 -translate-y-1/2 rounded-[18%] border-[3px] bg-white/10"
+              className="tile-blink pointer-events-none absolute z-20 aspect-square -translate-x-1/2 -translate-y-1/2 rounded-[14%] border-solid bg-white/10"
               style={{
-                left: `${markerTile.x}%`, top: `${markerTile.y}%`,
-                borderColor: markerPlayer.color,
+                left: `${markerTile.x}%`, top: `${markerTile.y}%`, width: `${CELL_W}%`,
+                borderColor: markerPlayer.color, borderWidth: thin(2.6),
                 ["--blink" as S]: markerPlayer.color,
+                ["--blink-spread" as S]: `${thin(1.6)}px`,
+                ["--blink-glow" as S]: `${thin(11)}px`,
               }} />
           )}
           {/* brown houses */}
@@ -1614,8 +1624,8 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
               <button key={t.id} type="button"
                 aria-label={`Casa marrom em ${st.rooms[t.room]}: ${r?.dist ?? 0} passo(s)`}
                 onClick={() => { if (!drag.current?.moved) setSelected(r); }}
-                className={`absolute z-40 flex aspect-square min-h-0 w-[4.6%] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-[18%] border-2 font-display text-[11px] font-black sm:text-xs ${isSel ? "border-white bg-[#ffd94d] text-[#241a08]" : "border-[#ffd94d] bg-[#c9a227]/55 text-white shadow-[0_0_10px_rgba(255,217,77,.8)]"}`}
-                style={{ left: `${t.x}%`, top: `${t.y}%` }}>
+                className={`absolute z-40 flex aspect-square min-h-0 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-[14%] border-2 font-display font-black ${isSel ? "border-white bg-[#ffd94d] text-[#241a08]" : "border-[#ffd94d] bg-[#c9a227]/55 text-white"}`}
+                style={{ left: `${t.x}%`, top: `${t.y}%`, width: `${CELL_W}%`, fontSize: cellPx * 0.44, borderWidth: thin(2), boxShadow: isSel ? "none" : `0 0 ${thin(8)}px rgba(255,217,77,.8)` }}>
                 {r?.dist === 0 ? "•" : r?.dist}
               </button>
             );
@@ -1628,23 +1638,26 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
             const pos = sameTile.findIndex((x: S) => x.id === p.id);
             const cols = Math.ceil(Math.sqrt(sameTile.length));
             const rows = Math.ceil(sameTile.length / cols);
-            const offX = sameTile.length > 1 ? ((pos % cols) - (cols - 1) / 2) * 1.9 : 0;
-            const offY = sameTile.length > 1 ? (Math.floor(pos / cols) - (rows - 1) / 2) * 1.35 : 0;
+            const offX = sameTile.length > 1 ? ((pos % cols) - (cols - 1) / 2) * 1.55 : 0;
+            const offY = sameTile.length > 1 ? (Math.floor(pos / cols) - (rows - 1) / 2) * 1.1 : 0;
             const mine = !!st.me && p.id === st.me.id;
-            const figW = sameTile.length > 4 ? "33%" : sameTile.length > 1 ? "38%" : "44%";
+            // Peão dentro da casa: a base fica no centro do quadrado
+            // marrom e a figura ocupa 2/3 da casa (menos quando divide).
+            const figW = sameTile.length > 4 ? "46%" : sameTile.length > 1 ? "54%" : "66%";
             return (
               <button key={p.id} type="button"
                 aria-label={mine && myTurnDestino ? `Seu peão em ${st.rooms[p.room]} — toque para ver todas as direções do dado ${st.moveRoll}` : `Peão de ${p.name}${p.personality ? `, ${p.personality},` : ""} em ${st.rooms[p.room]}`}
                 onClick={() => { if (mine && myTurnDestino && !drag.current?.moved) { setShowMoves(!showMoves); setSelected(null); } }}
-                className="absolute z-30 flex aspect-square min-h-0 w-[8%] -translate-x-1/2 -translate-y-[68%] items-end justify-center bg-transparent"
-                style={{ left: `${t.x + offX}%`, top: `${t.y + offY}%`, zIndex: 30 + idx }}>
-                <span className={`relative block transition-transform duration-300 ${mine && myTurnDestino && !showMoves ? "scale-125" : ""}`} style={{ width: figW }}>
+                className="absolute z-30 flex aspect-square min-h-0 -translate-x-1/2 -translate-y-1/2 items-end justify-center bg-transparent pb-[7%]"
+                style={{ left: `${t.x + offX}%`, top: `${t.y + offY}%`, width: `${CELL_W}%`, zIndex: 30 + idx }}>
+                <span aria-hidden className="absolute -inset-[75%]" />
+                <span className={`relative block transition-transform duration-300 ${mine && myTurnDestino && !showMoves ? "scale-110" : ""}`} style={{ width: figW }}>
                   {(st.actorId === p.id || (mine && myTurnDestino)) && (
                     <span aria-hidden className="absolute -inset-x-1 bottom-0 h-[22%] rounded-[50%] bg-[#ffd94d]/70 blur-[3px]" />
                   )}
                   <PawnFigure color={p.color} letter={p.name.slice(0, 1).toUpperCase()} className="relative block w-full" />
                   {p.jailed && <span aria-hidden className="absolute -right-2 -top-1 text-[10px]">⛓</span>}
-                  {mine && <span aria-hidden className="absolute -top-2.5 left-1/2 -translate-x-1/2 text-[9px] text-[#ffd94d] drop-shadow-[0_1px_1px_rgba(0,0,0,.9)]">▼</span>}
+                  {mine && <span aria-hidden className="absolute left-1/2 -translate-x-1/2 text-[#ffd94d] drop-shadow-[0_1px_1px_rgba(0,0,0,.9)]" style={{ top: -cellPx * 0.34, fontSize: cellPx * 0.4 }}>▼</span>}
                 </span>
               </button>
             );

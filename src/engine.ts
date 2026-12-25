@@ -29,13 +29,13 @@ const TILE_DEFS = [
   // Biblioteca (right column of brown squares)
   T(24.8, 25.3, 0), T(24.8, 28.6, 0), T(24.8, 31.9, 0),
   // Salão do Piano: top row, left cluster, centre platform
-  T(33, 22.2, 1), T(37.6, 22.2, 1), T(42.2, 22.2, 1), T(46.8, 22.2, 1),
-  T(51.4, 22.2, 1), T(56, 22.2, 1), T(60.6, 22.2, 1), T(65.2, 22.2, 1), T(69.8, 22.2, 1),
-  T(31.5, 28.6, 1), T(36.1, 28.6, 1), T(40.7, 28.6, 1),
-  T(50, 31.2, 1), T(50, 35.8, 1),
+  T(35.2, 22.2, 1), T(39.8, 22.2, 1), T(44.4, 22.2, 1), T(49, 22.2, 1),
+  T(53.6, 22.2, 1), T(58.2, 22.2, 1), T(62.8, 22.2, 1), T(67.4, 22.2, 1), T(72, 22.2, 1),
+  T(32.1, 28.6, 1), T(36.7, 28.6, 1), T(41.3, 28.6, 1),
+  T(50, 30.8, 1), T(50, 35.4, 1),
   // Escritório: two rows + corner square
-  T(76, 20.8, 2), T(80.6, 20.8, 2), T(85.2, 20.8, 2), T(89.8, 20.8, 2), T(94, 20.8, 2),
-  T(76, 24, 2), T(80.6, 24, 2), T(85.2, 24, 2), T(89.8, 24, 2), T(94, 24, 2),
+  T(76.3, 21.5, 2), T(80.9, 21.5, 2), T(85.5, 21.5, 2), T(90.1, 21.5, 2), T(94.3, 21.5, 2),
+  T(76.3, 24.8, 2), T(80.9, 24.8, 2), T(85.5, 24.8, 2), T(90.1, 24.8, 2), T(94.3, 24.8, 2),
   T(93.5, 34.3, 2),
   // Sala Vermelha (top row)
   T(23.8, 41.3, 3), T(28.4, 41.3, 3),
@@ -45,7 +45,7 @@ const TILE_DEFS = [
   T(60.6, 55.6, 4), T(65.2, 55.6, 4), T(69.8, 55.6, 4), T(74.4, 55.6, 4),
   T(79, 55.6, 4), T(83.6, 55.6, 4), T(88.2, 55.6, 4),
   // Quarto Principal (left column + foot of the bed)
-  T(72.3, 41.8, 5), T(72.3, 45, 5), T(72.3, 48.2, 5), T(72.3, 51.4, 5), T(76.9, 51.4, 5),
+  T(72.3, 41.3, 5), T(72.3, 44.5, 5), T(72.3, 47.7, 5), T(72.3, 50.9, 5), T(76.9, 47.7, 5),
   // Cozinha
   T(27.6, 63.8, 6), T(23, 67, 6), T(27.6, 67, 6),
   // Pátio da Fonte: brown path around the fountain + entrance
@@ -55,13 +55,13 @@ const TILE_DEFS = [
   T(37.6, 77.6, 7), T(42.2, 77.6, 7), T(46.8, 77.6, 7), T(51.4, 77.6, 7), T(56, 77.6, 7), T(60.6, 77.6, 7),
   T(50, 81.3, 7),
   // Banheiro
-  T(81.5, 62.2, 8), T(77.3, 65.2, 8), T(72.5, 68.5, 8),
+  T(79.4, 62.9, 8), T(75.6, 65.6, 8), T(71.9, 68.2, 8),
   // Sala de Estar
-  T(88.6, 63.3, 9),
+  T(88.1, 63.4, 9),
   // Sala de Jantar (right column + left square)
   T(23, 70.8, 10), T(27.6, 70.8, 10), T(27.6, 74, 10), T(27.6, 77.2, 10), T(9.6, 79.3, 10),
   // Estufa (dark squares)
-  T(74.8, 75.8, 11), T(80.4, 75.8, 11), T(86, 75.8, 11),
+  T(74.4, 76.2, 11), T(80, 76.2, 11), T(85.6, 76.2, 11),
 ];
 export const TILES: Tile[] = TILE_DEFS.map((t, id) => ({ id, ...t }));
 const DOORS = [
@@ -84,28 +84,28 @@ for (const a of TILES) for (const b of TILES) {
 const tileAt = (x: number, y: number) =>
   TILES.reduce((best, t) => (Math.hypot(t.x - x, (t.y - y) * 1.414) < Math.hypot(best.x - x, (best.y - y) * 1.414) ? t : best)).id;
 const BRIDGES: [number, number, number, number][] = [
-  [24.8, 28.6, 31.5, 28.6],   // Biblioteca -> Salão do Piano
+  [24.8, 28.6, 32.1, 28.6],   // Biblioteca -> Salão do Piano
   [24.8, 31.9, 23.8, 41.3],   // Biblioteca -> Sala Vermelha
-  [33, 22.2, 31.5, 28.6],     // piano top row -> left cluster
-  [40.7, 28.6, 50, 31.2],     // left cluster -> centre platform
-  [50, 31.2, 50, 35.8],
-  [50, 35.8, 48.6, 42.3],     // Salão do Piano -> Hall da Escada
-  [69.8, 22.2, 76, 20.8],     // Salão do Piano -> Escritório
-  [89.8, 24, 93.5, 34.3],     // inside Escritório
-  [93.5, 34.3, 76.9, 51.4],   // Escritório -> Quarto
+  [35.2, 22.2, 32.1, 28.6],     // piano top row -> left cluster
+  [41.3, 28.6, 50, 30.8],     // left cluster -> centre platform
+  [50, 30.8, 50, 35.4],
+  [50, 35.4, 48.6, 42.3],     // Salão do Piano -> Hall da Escada
+  [72, 22.2, 76.3, 21.5],     // Salão do Piano -> Escritório
+  [90.1, 24.8, 93.5, 34.3],     // inside Escritório
+  [93.5, 34.3, 76.9, 47.7],   // Escritório -> Quarto
   [28.4, 41.3, 48.6, 42.3],   // Sala Vermelha -> Hall
   [28.4, 41.3, 27.6, 63.8],   // Sala Vermelha -> Cozinha (west side)
   [48.6, 45.6, 50, 52.6],     // stairs -> centre corridor
   [50, 55.8, 51.4, 59.2],     // corridor -> patio path
   [50, 55.8, 60.6, 55.6],     // centre -> east corridor
-  [74.4, 55.6, 76.9, 51.4],   // east corridor -> Quarto
-  [74.4, 55.6, 81.5, 62.2],   // east corridor -> Banheiro
+  [74.4, 55.6, 72.3, 50.9],   // east corridor -> Quarto
+  [74.4, 55.6, 79.4, 62.9],   // east corridor -> Banheiro
   [27.6, 63.8, 37.6, 62.4],   // Cozinha -> patio path
   [27.6, 77.2, 37.6, 77.6],   // Sala de Jantar -> patio path
-  [60.6, 65.6, 72.5, 68.5],   // patio path -> Banheiro
-  [81.5, 62.2, 88.6, 63.3],   // Banheiro -> Sala de Estar
-  [77.3, 68.5, 80.4, 75.8],   // Banheiro -> Estufa
-  [88.6, 63.3, 86, 75.8],     // Sala de Estar -> Estufa
+  [60.6, 65.6, 71.9, 68.2],   // patio path -> Banheiro
+  [79.4, 62.9, 88.1, 63.4],   // Banheiro -> Sala de Estar
+  [75.6, 65.6, 80, 76.2],   // Banheiro -> Estufa
+  [88.1, 63.4, 85.6, 76.2],     // Sala de Estar -> Estufa
   [51.4, 77.6, 50, 81.3],     // patio -> entrance
   [9.6, 79.3, 23, 70.8],      // Sala de Jantar left square -> right column
 ];
