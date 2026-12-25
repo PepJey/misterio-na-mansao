@@ -230,3 +230,48 @@
     margin-inline: 0;
   }
 }
+
+/* ---- Já em horizontal desde o início (Yuri) ----
+   Tela inicial deitada: capa de um lado, nome/criar/entrar do
+   outro, tudo numa tela só. Sala de espera deitada: mais larga,
+   botões e código menores, jogadores em duas colunas — sem
+   rolagem longa. Em pé, nada muda. */
+@media (orientation: landscape) and (max-height: 620px) {
+  .home-hint { display: none; }
+  .home-main {
+    max-width: none;
+    height: 100dvh;
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(340px, 1.1fr);
+    column-gap: 1rem;
+    padding-inline: 1rem;
+    padding-bottom: 0.75rem;
+    align-items: stretch;
+  }
+  .home-hero { margin-inline: 0; border-radius: 1rem; min-height: 0; }
+  .home-hero > img { height: 100%; }
+  .home-main > form, .home-main > section {
+    min-height: 0;
+    overflow-y: auto;
+    align-self: center;
+    width: 100%;
+    max-width: 30rem;
+    margin-inline: auto;
+    padding-block: 0.5rem;
+  }
+  .game-main-lobby { max-width: 58rem; }
+  .lobby-banner > img { height: 4.25rem; }
+  .lobby-code { font-size: 2.5rem; line-height: 1.1; }
+  .lobby-section button, .lobby-section a { padding-block: 0.65rem; }
+  .lobby-players {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+  .lobby-players > li { margin-top: 0 !important; }
+}
+
+/* Botão horizontal da tela inicial: rótulo curto sempre, no canto,
+   sem cobrir o título da mansão. */
+.home-horizontal-btn .horizontal-label-full { display: none; }
+.home-horizontal-btn .horizontal-label-short { display: inline; }

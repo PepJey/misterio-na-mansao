@@ -104,13 +104,22 @@ async function copyText(text: string): Promise<boolean> {
 const isRoomNotFound = (msg?: string | null) =>
   !!msg && /não encontrada|nao encontrada|não achei essa mesa/i.test(msg);
 
-// Botão "🔄 Mudar para horizontal" (Yuri). Regra de ouro depois do
-// "bufou, ficou preto" no Android: tocar NUNCA pode deixar a tela
-// preta nem prender o jogo. Tela cheia + trava de orientação só
-// ficam se o telefone REALMENTE deitar em poucos segundos; se
-// falhar, demorar ou não virar, desfaz tudo (destrava, sai da tela
-// cheia, repinta a tela) e avisa simples para virar com a mão —
-// o jogo continua visível e jogável, em pé ou deitado.
+// Horizontal é o jeito de jogar (Yuri: "Deixe o jogo já em
+// horizontal então, porque bem melhor jogar assim"). Ao criar ou
+// entrar na mesa, o jogo tenta virar sozinho já nesse primeiro
+// toque (o navegador exige um toque para tela cheia/trava); se a
+// sessão já abre dentro da mesa, tenta no primeiro toque na tela.
+// O botão "🔄 Mudar para horizontal"/"Voltar ao normal" continua —
+// e quem volta ao normal na mão não é forçado de novo (a escolha
+// fica guardada no aparelho; tocar em "Mudar para horizontal"
+// religa o automático).
+// Regra de ouro depois do "bufou, ficou preto" no Android: tentar
+// virar NUNCA pode deixar a tela preta nem prender o jogo. Tela
+// cheia + trava de orientação só ficam se o telefone REALMENTE
+// deitar em poucos segundos; se falhar, demorar ou não virar,
+// desfaz tudo (destrava, sai da tela cheia, repinta a tela) e
+// avisa simples para virar com a mão — o jogo continua visível e
+// jogável, em pé ou deitado.
 const HORIZONTAL_FAIL_NOTICE =
   "Não virou sozinho neste aparelho — vire o telefone com a mão 📱↔️ que a tela se organiza. O jogo continua aqui, sem sair da mesa.";
 function useHorizontalMode() {
@@ -122,6 +131,19 @@ function useHorizontalMode() {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  // Automático já tentado nesta abertura (não insistir a cada toque
+  // se o aparelho recusou) e escolha manual de voltar ao normal.
+  const autoTriedRef = useRef(false);
+  const autoOff = () => {
+    try { return localStorage.getItem("mansao-horizontal-auto") === "off"; }
+    catch { return false; }
+  };
+  const setAutoOff = (off: boolean) => {
+    try {
+      if (off) localStorage.setItem("mansao-horizontal-auto", "off");
+      else localStorage.removeItem("mansao-horizontal-auto");
+    } catch { /* ignore */ }
+  };
 
   useEffect(() => {
     const update = () => {
@@ -202,14 +224,17 @@ function useHorizontalMode() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isFullscreen, isLandscape, busy]);
 
-  const toggle = async () => {
+  const toggle = async (auto = false) => {
     if (busyRef.current) return;
+    if (auto && landscapeNow()) return; // já deitado: nada a fazer
     busyRef.current = true;
     setBusy(true);
     const scrollY = window.scrollY;
     try {
       if (landscapeNow()) {
-        // Voltar ao normal.
+        // Voltar ao normal na mão: respeita a escolha, o automático
+        // não força de novo nos próximos toques/entradas.
+        setAutoOff(true);
         if (document.fullscreenElement) {
           await rollback(scrollY);
           setNotice(landscapeNow()
@@ -222,8 +247,10 @@ function useHorizontalMode() {
         }
         return;
       }
-      // Mudar para horizontal. Sem trava de orientação ou sem tela
-      // cheia neste aparelho, nem tenta: avisa e o jogo fica como está.
+      // Mudar para horizontal. Toque manual religa o automático.
+      if (!auto) setAutoOff(false);
+      // Sem trava de orientação ou sem tela cheia neste aparelho,
+      // nem tenta: avisa e o jogo fica como está.
       const el = document.documentElement as S;
       const request = el.requestFullscreen ?? el.webkitRequestFullscreen;
       const lock = (screen.orientation as S)?.lock;
@@ -263,14 +290,34 @@ function useHorizontalMode() {
     }
   };
 
-  return { isLandscape, isFullscreen, notice, setNotice, busy, toggle };
+  // Virar sozinho ao entrar/criar a mesa (primeiro toque do
+  // jogador). Só em aparelho de toque e tela de telefone/tablet —
+  // no computador a janela já é larga e nada acontece. `force` é o
+  // toque de entrar/criar (tenta mesmo se uma tentativa anterior
+  // nesta abertura falhou); sem force, uma tentativa por abertura.
+  // Qualquer falha cai no mesmo desfazer do botão: sem tela preta,
+  // aviso simples para virar com a mão, jogo visível.
+  const tryAutoLandscape = (force = false) => {
+    if (landscapeNow() || busyRef.current || autoOff()) return;
+    if (autoTriedRef.current && !force) return;
+    try {
+      const touch = window.matchMedia("(pointer: coarse)").matches
+        || "ontouchstart" in window;
+      const smallSide = Math.min(window.screen.width, window.screen.height);
+      if (!touch || smallSide > 1024) return;
+    } catch { return; }
+    autoTriedRef.current = true;
+    void toggle(true);
+  };
+
+  return { isLandscape, isFullscreen, notice, setNotice, busy, toggle, tryAutoLandscape };
 }
 
 function HorizontalButton({ horizontal, className, full }: S) {
   const { isLandscape, busy, toggle } = horizontal;
   const label = busy ? "Aguarde…" : isLandscape ? "Voltar ao normal" : "Mudar para horizontal";
   return (
-    <button type="button" onClick={toggle} disabled={busy}
+    <button type="button" onClick={() => void toggle()} disabled={busy}
       aria-label={label} aria-pressed={isLandscape} className={className}>
       {full ? `🔄 ${label}` : (
         <>🔄 <span className="horizontal-label-full">{label}</span>
@@ -628,6 +675,9 @@ function loadLastTable(): { code: string; name: string; token?: string } | null 
 
 export function App() {
   const queryClient = useQueryClient();
+  // Uma instância só para tela inicial + mesa: o aviso de "vire com
+  // a mão" e o botão são os mesmos nas duas.
+  const horizontal = useHorizontalMode();
   const [invitedCode, setInvitedCode] = useState(invitedRoomCode);
   const [lastTable, setLastTable] = useState(loadLastTable);
   const [atHome, setAtHome] = useState(false);
@@ -701,6 +751,7 @@ export function App() {
     setHomeError("");
     if (!name.trim()) { setHomeError("Escreva seu nome primeiro, aqui em cima."); return; }
     if (homeBusy) return;
+    horizontal.tryAutoLandscape(true); // já entra deitado (Yuri)
     setHomeBusy(true);
     try {
       const res = await api.createRoom({ name: name.trim() });
@@ -715,6 +766,7 @@ export function App() {
     if (!name.trim()) { setHomeError("Escreva seu nome para sentar à mesa."); return; }
     if (!joinCode.trim()) { setHomeError("Escreva o código da mesa do convite."); return; }
     if (entering) return;
+    horizontal.tryAutoLandscape(true); // já entra deitado (Yuri)
     setEntering(true);
     try {
       const last = loadLastTable();
@@ -735,6 +787,7 @@ export function App() {
   // in this copy of the game, with the name already on screen.
   const createHere = async () => {
     if (!name.trim()) { setHomeError("Escreva seu nome para criar a mesa."); return; }
+    horizontal.tryAutoLandscape(true);
     setCreating(true);
     try {
       const res = await api.createRoom({ name: name.trim() });
@@ -758,6 +811,7 @@ export function App() {
   // reconhece o nome e devolve o mesmo jogador, mesmo no meio da partida.
   const resumeLastTable = async () => {
     if (!lastTable) return;
+    horizontal.tryAutoLandscape(true);
     setHomeError("");
     try {
       const res = await api.joinRoom({ code: lastTable.code, name: lastTable.name, token: lastTable.token });
@@ -790,6 +844,22 @@ export function App() {
     setSession(null);
   };
 
+  // Abriu já dentro da mesa (sessão guardada): o navegador exige um
+  // toque para virar, então tenta deitar no primeiro toque na tela
+  // — menos em Voltar/Sair, que são para sair, não para deitar.
+  useEffect(() => {
+    if (!session || atHome || tvCode) return;
+    const onFirstTap = (e: PointerEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t?.closest?.("[data-no-auto-horizontal]")) return;
+      window.removeEventListener("pointerdown", onFirstTap);
+      horizontal.tryAutoLandscape();
+    };
+    window.addEventListener("pointerdown", onFirstTap);
+    return () => window.removeEventListener("pointerdown", onFirstTap);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, atHome, tvCode]);
+
   if (tvCode) {
     const tvSt: S = tvQuery.data?.state ?? null;
     if (tvQuery.data && !tvQuery.data.ok) {
@@ -813,14 +883,17 @@ export function App() {
     return (
       <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
         <SafeAreaTopScrim backgroundColor="var(--bg)" />
-        <main className="mx-auto max-w-md px-4 pb-safe-offset-10">
-          <div className="relative -mx-4 overflow-hidden">
-            <img src={mansaoImg} alt="Salão gótico da mansão à luz de velas, com escadaria e mesa de investigação" className="h-28 w-full object-cover" />
+        <main className="home-main mx-auto max-w-md px-4 pb-safe-offset-10">
+          <div className="home-hero relative -mx-4 overflow-hidden">
+            <img src={mansaoImg} alt="Salão gótico da mansão à luz de velas, com escadaria e mesa de investigação" className="h-44 w-full object-cover" />
+            <HorizontalButton horizontal={horizontal}
+              className="horizontal-btn home-horizontal-btn absolute left-2 top-2 rounded-lg bg-[var(--accent)] px-3 py-1.5 font-display text-sm font-black text-[var(--on-accent)] shadow disabled:opacity-50" />
             <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg)] via-transparent to-transparent" />
             <div className="absolute inset-x-0 bottom-2 text-center">
               <p className="candle text-2xl" aria-hidden>🕯️</p>
               <h1 className="font-display text-3xl font-black tracking-wide text-[#efe3c8] drop-shadow">Mistério na Mansão</h1>
               <p className="text-base italic text-[var(--dim)]">Um de vocês é o Assassino. Descubra quem.</p>
+              <p className="home-hint text-[13px] font-semibold text-[var(--accent)]">📱↔️ Melhor deitado — ao criar ou entrar na mesa, o jogo vira sozinho.</p>
             </div>
           </div>
 
@@ -909,7 +982,7 @@ export function App() {
 
             {session && atHome && (
               <div className="mt-3 flex gap-2">
-                <button type="button" onClick={() => setAtHome(false)}
+                <button type="button" onClick={() => { horizontal.tryAutoLandscape(true); setAtHome(false); }}
                   className="flex-1 rounded-xl border border-[var(--accent)] bg-[#241a08] px-3 py-2.5 font-display text-sm font-black text-[var(--accent)]">
                   ▶️ Continuar na mesa {session.code}
                 </button>
@@ -944,6 +1017,13 @@ export function App() {
           )}
 
         </main>
+        {horizontal.notice && (
+          <p role="status" className="fixed inset-x-3 bottom-safe-offset-4 z-40 mx-auto flex max-w-md items-center gap-2 rounded-xl border border-[var(--accent)] bg-[#241a08] px-3 py-2.5 text-[15px] font-semibold leading-snug shadow-lg">
+            <span className="flex-1">{horizontal.notice}</span>
+            <button type="button" aria-label="Fechar aviso" onClick={() => horizontal.setNotice("")}
+              className="h-9 w-9 shrink-0 rounded-full border border-[var(--border)] text-lg">×</button>
+          </p>
+        )}
         {howOpen && (
           <div className="fixed inset-0 z-40 flex items-end bg-black/70" role="dialog" aria-label="Como jogar" onClick={() => setHowOpen(false)}>
             <div className="max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-safe-offset-4 text-[var(--text)]"
@@ -1014,7 +1094,7 @@ export function App() {
   }
 
   return (
-    <Game key={session.code} st={st} code={session.code} doAct={doAct} busy={act.isPending} notice={notice}
+    <Game key={session.code} st={st} code={session.code} doAct={doAct} busy={act.isPending} notice={notice} horizontal={horizontal}
       leave={leave} onBack={() => setAtHome(true)}
       initialInviteOpen={false}
       onInviteClosed={() => {}} />
@@ -1773,7 +1853,7 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
 }
 
 // ------------------------------------------------------------------ game
-function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen, onInviteClosed }: S) {
+function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen, onInviteClosed, horizontal }: S) {
   const [drawer, setDrawer] = useState<null | "menu" | "mesa" | "biografia" | "regras">(null);
   const [rotateHintOff, setRotateHintOff] = useState(false);
   // Mesa na TV (Yuri): o tabuleiro público já está na TV, então no
@@ -1787,7 +1867,6 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
     setTvMode(next);
     try { localStorage.setItem("mansao-modo-tv", next ? "1" : "0"); } catch { /* ignore */ }
   };
-  const horizontal = useHorizontalMode();
   const [selectedCard, setSelectedCard] = useState<S>(null);
   const [targetId, setTargetId] = useState("");
   const [target2Id, setTarget2Id] = useState("");
@@ -1879,9 +1958,9 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
             <button type="button" onClick={() => setDrawer("menu")} aria-label="Abrir o menu da mesa"
               className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 font-display text-sm font-black">☰<span className="max-[480px]:hidden"> Menu</span></button>
           )}
-          <button type="button" onClick={onBack}
+          <button type="button" onClick={onBack} data-no-auto-horizontal="1"
             className="rounded-lg border-2 border-[var(--accent)] bg-[#241a08] px-3 py-1.5 font-display text-sm font-black text-[var(--accent)]">← Voltar</button>
-          <button type="button" onClick={requestExit} aria-label="Sair da mesa"
+          <button type="button" onClick={requestExit} aria-label="Sair da mesa" data-no-auto-horizontal="1"
             className="rounded-lg border-2 border-[var(--blood)] bg-[#2c1714] px-3 py-1.5 font-display text-sm font-black text-[#f0b8b0]">Sair</button>
         </header>
         {horizontal.notice && (
@@ -2080,12 +2159,12 @@ function Lobby({ st, code, doAct, busy, onTransmit, onInvite }: S) {
     setCopyError(`Não consegui copiar sozinho — o link da TV é: ${tvLink(code)}`);
   };
   return (
-    <section aria-label="Sala de espera">
-      <div className="relative overflow-hidden rounded-2xl border border-[var(--border)]">
+    <section aria-label="Sala de espera" className="lobby-section">
+      <div className="lobby-banner relative overflow-hidden rounded-2xl border border-[var(--border)]">
         <img src={mapaImg} alt="Mapa oficial da mansão, com os quadrados marrons que são as casas" className="h-24 w-full object-cover object-[50%_38%]" />
         <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/45 text-center">
           <p className="font-display text-sm font-bold tracking-[.25em] text-[#efe3c8]">CÓDIGO DA MESA</p>
-          <p className="font-display text-6xl font-black tracking-[.25em] text-[var(--accent)]">{code}</p>
+          <p className="lobby-code font-display text-6xl font-black tracking-[.25em] text-[var(--accent)]">{code}</p>
         </div>
       </div>
 
@@ -2157,7 +2236,7 @@ function Lobby({ st, code, doAct, busy, onTransmit, onInvite }: S) {
       <h2 className="mt-4 font-display text-base font-bold tracking-wider text-[var(--accent)]">
         NA MESA ({count}/8) — mínimo 4
       </h2>
-      <ul className="mt-2 space-y-2">
+      <ul className="lobby-players mt-2 space-y-2">
         {st.players.map((p: S) => (
           <li key={p.id} className="flex items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5">
             <PawnFigure color={p.color} letter={p.name.slice(0, 1).toUpperCase()} className="h-11 shrink-0" />
