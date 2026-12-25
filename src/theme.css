@@ -687,3 +687,22 @@ html, body { overflow-x: clip; }
 .landscape-compact .tv-lobby .text-8xl { font-size: 2.6rem; line-height: 1.05; }
 .landscape-compact .tv-lobby .text-2xl { font-size: 1.05rem; }
 .landscape-compact .tv-lobby .text-xl { font-size: 0.95rem; }
+
+/* Interrogação deitada: a cena é a tela — mapa sai da frente,
+   cena enche a coluna e rola só dentro dela se precisar. */
+.landscape-layout .area-board:has(.interrogation-scene) { overflow: hidden; }
+.landscape-layout .area-board:has(.interrogation-scene) .board-section { display: none; }
+.landscape-layout .interrogation-scene {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.landscape-layout .tv-board-col:has(.interrogation-scene) .board-section { display: none; }
+.landscape-compact .interrogation-scene > div:last-child .grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.landscape-compact .interrogation-scene > div:last-child .grid button {
+  padding-inline: 0.4rem;
+  font-size: 13.5px;
+}
