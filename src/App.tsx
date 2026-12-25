@@ -130,6 +130,15 @@ function useHorizontalMode() {
     mq("(orientation: portrait)") && (mq("(max-width: 820px)") || mq("(pointer: coarse)"));
   const [realLandscape, setRealLandscape] = useState(realLandscapeNow);
   const [portraitPhone, setPortraitPhone] = useState(portraitPhoneNow);
+  // Tamanho real da janela, medido em px: a casca girada usa estes
+  // números (não só 100dvh/100dvw), então ela enche a tela exata do
+  // aparelho — sem metade preta e sem arrastar para os lados, mesmo
+  // com a barra do navegador aparecendo/sumindo (print do Yuri:
+  // sala de espera cortada, metade preta, arrastando pra lá e pra cá).
+  const [viewport, setViewport] = useState(() => ({
+    w: typeof window !== "undefined" ? window.innerWidth : 0,
+    h: typeof window !== "undefined" ? window.innerHeight : 0,
+  }));
   // "Voltar ao normal" vale só nesta abertura: não fica guardado,
   // para o jogo sempre nascer travado deitado.
   const [off, setOff] = useState(false);
@@ -137,11 +146,20 @@ function useHorizontalMode() {
   // Deitado na tela mesmo com o telefone em pé.
   const forced = portraitPhone && !off;
   const isLandscape = realLandscape || forced;
+  // Deitado com pouca altura (telefone girado ou girado na tela):
+  // todas as telas usam o desenho compacto que cabe numa tela só.
+  const compact = forced || (realLandscape && viewport.h > 0 && viewport.h <= 620);
 
   useEffect(() => {
     const update = () => {
       setRealLandscape(realLandscapeNow());
       setPortraitPhone(portraitPhoneNow());
+      const vv = window.visualViewport;
+      const w = Math.round(vv?.width ?? window.innerWidth);
+      const h = Math.round(vv?.height ?? window.innerHeight);
+      setViewport((v) => (v.w === w && v.h === h ? v : { w, h }));
+      document.documentElement.style.setProperty("--vp-w", `${w}px`);
+      document.documentElement.style.setProperty("--vp-h", `${h}px`);
     };
     update();
     const queries = [
@@ -153,10 +171,12 @@ function useHorizontalMode() {
     queries.forEach((q) => q.addEventListener?.("change", update));
     window.addEventListener("orientationchange", update);
     window.addEventListener("resize", update);
+    window.visualViewport?.addEventListener("resize", update);
     return () => {
       queries.forEach((q) => q.removeEventListener?.("change", update));
       window.removeEventListener("orientationchange", update);
       window.removeEventListener("resize", update);
+      window.visualViewport?.removeEventListener("resize", update);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -201,7 +221,7 @@ function useHorizontalMode() {
   const tryAutoLandscape = (_force = false) => { /* já deitado */ };
 
   return {
-    isLandscape, forced, isFullscreen: false, notice, setNotice,
+    isLandscape, forced, compact, isFullscreen: false, notice, setNotice,
     busy: false, toggle, tryAutoLandscape,
   };
 }
@@ -572,8 +592,18 @@ function loadLastTable(): { code: string; name: string; token?: string } | null 
 // giro sai e o layout deitado normal assume na mesma posição.
 export function App() {
   const horizontal = useHorizontalMode();
+  // Horizontal no jogo TODO (Yuri): toda tela — inicial, sala de
+  // espera, partida, Evento, dado, interrogação, votação, conversa,
+  // biografia, regras, menu e TV — usa o desenho deitado quando o
+  // jogo está deitado (girado na tela ou telefone virado), cabendo
+  // na tela sem arrastar para os lados.
+  const shellClass = [
+    horizontal.forced ? "forced-landscape-shell" : "",
+    horizontal.isLandscape ? "landscape-layout" : "",
+    horizontal.compact ? "landscape-compact" : "",
+  ].filter(Boolean).join(" ");
   return (
-    <div className={horizontal.forced ? "forced-landscape-shell" : undefined}>
+    <div className={shellClass || undefined}>
       <AppScreens horizontal={horizontal} />
     </div>
   );
@@ -1365,7 +1395,7 @@ function DiceOverlay({ dice, onClose, onExit }: { dice: S; onClose: () => void; 
           {!rolling && <span className="max-w-sm text-center text-lg italic text-[#efe3c8]">{dice.text}</span>}
         </div>
       </div>
-      <div className="flex shrink-0 flex-col items-center gap-2 pb-safe-offset-4 pt-2">
+      <div className="overlay-footer flex shrink-0 flex-col items-center gap-2 pb-safe-offset-4 pt-2">
         <button type="button" aria-label="Fechar dados" onClick={onClose}
           className="w-full max-w-sm rounded-xl bg-[var(--accent)] px-6 py-3.5 font-display text-lg font-black text-[var(--on-accent)]">
           ← Entendi, voltar à mesa
@@ -1929,7 +1959,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
         <header className="game-header flex flex-wrap items-center gap-2 py-2.5">
           <span className="rounded-lg border border-[var(--accent)] px-2.5 py-1 font-display text-sm font-bold tracking-[.2em] text-[var(--accent)] hide-narrow" aria-label={`Código da sala ${code}`}>{code}</span>
           {st.phase !== "lobby" && st.phase !== "fim" && (
-            <span className="rounded-lg bg-[var(--surface)] px-2 py-1 text-[13px]">
+            <span className="round-chip rounded-lg bg-[var(--surface)] px-2 py-1 text-[13px]">
               Rodada {st.round}/{st.totalRounds}{st.extraRound ? " (extra)" : ""} · 🔎 {st.proofsFound}/{st.proofsTotal}
             </span>
           )}
@@ -2028,9 +2058,9 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
       )}
 
       {drawer && (
-        <div className="fixed inset-0 z-30 flex items-end bg-black/60" role="dialog" aria-label={drawer === "menu" ? "Menu da mesa" : drawer === "mesa" ? "Conversa da mesa" : drawer === "biografia" ? "Biografia da partida" : "Regras"}
+        <div className="fixed inset-0 z-50 flex items-end bg-black/60" role="dialog" aria-label={drawer === "menu" ? "Menu da mesa" : drawer === "mesa" ? "Conversa da mesa" : drawer === "biografia" ? "Biografia da partida" : "Regras"}
           onClick={() => setDrawer(null)}>
-          <div className="mx-auto flex max-h-[92dvh] w-full max-w-2xl flex-col rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-safe-offset-4"
+          <div className="drawer-panel mx-auto flex max-h-[92dvh] w-full max-w-2xl flex-col rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-safe-offset-4"
             onClick={(e) => e.stopPropagation()}>
             <div className="mb-2 flex items-center gap-2">
               <h2 className="font-display text-lg font-bold">
@@ -2040,7 +2070,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
               <button type="button" aria-label="Fechar painel" onClick={() => setDrawer(null)} className="h-10 w-10 rounded-full border border-[var(--border)] text-xl">×</button>
             </div>
             {drawer === "menu" && (
-              <div className="grid grid-cols-2 gap-2">
+              <div className="drawer-menu grid grid-cols-2 gap-2">
                 <button type="button" onClick={() => setDrawer("mesa")}
                   className="rounded-xl bg-[var(--emerald)] px-3 py-3.5 font-display text-base font-black text-white">💬 Conversa da mesa</button>
                 <button type="button" onClick={() => setDrawer("biografia")}
@@ -2142,6 +2172,7 @@ function Lobby({ st, code, doAct, busy, onTransmit, onInvite }: S) {
   };
   return (
     <section aria-label="Sala de espera" className="lobby-section">
+     <div className="lobby-col-main">
       <div className="lobby-banner relative overflow-hidden rounded-2xl border border-[var(--border)]">
         <img src={mapaImg} alt="Mapa oficial da mansão, com os quadrados marrons que são as casas" className="h-24 w-full object-cover object-[50%_38%]" />
         <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/45 text-center">
@@ -2150,7 +2181,7 @@ function Lobby({ st, code, doAct, busy, onTransmit, onInvite }: S) {
         </div>
       </div>
 
-      <p className="mt-2.5 text-center text-lg leading-snug" role="status">
+      <p className="lobby-status mt-2.5 text-center text-lg leading-snug" role="status">
         <strong>{count} na mesa</strong>
         {missing > 0
           ? <> — <strong className="text-[#f0b8b0]">faltam {missing} para começar</strong> (mínimo 4)</>
@@ -2171,7 +2202,7 @@ function Lobby({ st, code, doAct, busy, onTransmit, onInvite }: S) {
       </div>
       {linkCopied && <p role="status" className="mt-1.5 rounded-lg border border-[var(--emerald)] bg-[#12291d] px-3 py-2 text-center text-[16px]">✅ Link da sala copiado!</p>}
       <button type="button" onClick={copyTvLink}
-        className="mt-2 w-full rounded-xl border-2 border-[var(--accent)] bg-[#241a08] px-3 py-3.5 font-display text-lg font-black text-[var(--accent)] disabled:opacity-40">
+        className="lobby-tv-btn mt-2 w-full rounded-xl border-2 border-[var(--accent)] bg-[#241a08] px-3 py-3.5 font-display text-lg font-black text-[var(--accent)] disabled:opacity-40">
         📺 Copiar link da TV como mesa
       </button>
       {tvCopied && <p role="status" className="mt-1.5 rounded-lg border border-[var(--emerald)] bg-[#12291d] px-3 py-2 text-center text-[16px]">✅ Link da TV copiado! Abra ele no navegador da TV e a mesa aparece — sem cartas, só o público.</p>}
@@ -2214,7 +2245,8 @@ function Lobby({ st, code, doAct, busy, onTransmit, onInvite }: S) {
           📺 Transmitir na TV
         </button>
       </div>
-
+     </div>
+     <div className="lobby-col-side">
       <h2 className="lobby-players-title mt-4 font-display text-base font-bold tracking-wider text-[var(--accent)]">
         NA MESA ({count}/8) — mínimo 4
       </h2>
@@ -2240,10 +2272,11 @@ function Lobby({ st, code, doAct, busy, onTransmit, onInvite }: S) {
       </ul>
 
       {me.host && count >= 4 && (
-        <p className="mt-3 text-center text-[15px] italic text-[var(--dim)]">
+        <p className="lobby-note mt-3 text-center text-[15px] italic text-[var(--dim)]">
           {count} jogadores = {count - 1} rodadas e {count - 1} provas.
         </p>
       )}
+     </div>
     </section>
   );
 }
@@ -2384,6 +2417,9 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
   useEffect(() => { setAnswer(""); }, [inter?.seq]);
   const sceneRef = useRef<HTMLElement>(null);
   useEffect(() => {
+    // Deitado, a cena já está na tela: rolar a página arrastaria o
+    // jogo todo para o lado. Só em pé a cena é trazida para a vista.
+    if (sceneRef.current?.closest(".landscape-layout")) return;
     sceneRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [inter?.seq]);
   const btn = "rounded-2xl bg-[var(--accent)] px-4 py-4 font-display text-lg font-black text-[var(--on-accent)] disabled:opacity-40";
@@ -2392,7 +2428,7 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
     doAct("interrogationAnswer", { choice, text: answer.trim() || undefined, ...extra });
 
   return (
-    <section ref={sceneRef} aria-label="Cena de interrogação" className="mt-3 scroll-mt-3 overflow-hidden rounded-3xl border-2 border-[#c9a227] bg-gradient-to-b from-[#1a1409] via-[#101a13] to-[#0b100d] shadow-[0_10px_36px_rgba(0,0,0,.55)]">
+    <section ref={sceneRef} aria-label="Cena de interrogação" className="interrogation-scene mt-3 scroll-mt-3 overflow-hidden rounded-3xl border-2 border-[#c9a227] bg-gradient-to-b from-[#1a1409] via-[#101a13] to-[#0b100d] shadow-[0_10px_36px_rgba(0,0,0,.55)]">
       <div className="flex flex-wrap items-center gap-2 border-b border-[#c9a227]/40 px-3 py-2">
         <h2 className={`font-display font-black tracking-wide text-[#ffd94d] ${tv ? "text-3xl" : "text-lg"}`}>🕵️ SALA DE INTERROGAÇÃO</h2>
         <span className={`rounded-full bg-[#241a08] px-2.5 py-0.5 font-display font-bold text-[#efe3c8] ${tv ? "text-lg" : "text-sm"}`}>
@@ -2726,7 +2762,7 @@ function Hand({ st, identityOpen, setIdentityOpen, onCard, doAct }: S) {
       <h3 className="mt-2.5 font-display text-[13px] font-bold tracking-wider text-[var(--accent)]">
         SUA MÃO — {me.hand.length} CARTA(S) {discarding && "· toque numa para descartar"}
       </h3>
-      <div className="mt-1 flex gap-1.5 overflow-x-auto pb-1.5">
+      <div className="hand-cards mt-1 flex gap-1.5 overflow-x-auto pb-1.5">
         {me.hand.map((card: S) => {
           const blocked = me.canPlay[card.uid];
           return (
@@ -2766,9 +2802,9 @@ function CardSheet({ st, card, close, onExit, targetId, setTargetId, target2Id, 
   const canResposta = !blocked && card.kind === "acao-resposta" && ((st.phase === "discussao" && st.actorId === me.id) || st.phase === "votacao");
   const targetOk = (!needTarget || targetId) && (!needTwo || (targetId && target2Id && targetId !== target2Id));
   return (
-    <div className="fixed inset-0 z-30 flex items-end bg-black/65" role="dialog" aria-label={`Carta ${card.name}`}>
-      <div className="max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-safe-offset-4">
-        <div className="mx-auto max-w-sm rounded-2xl border-2 border-[#8a6d1f] bg-gradient-to-b from-[#f5ecd2] to-[#e3d3a8] p-4 text-center text-[#241a08] shadow-xl">
+    <div className="fixed inset-0 z-50 flex items-end bg-black/65" role="dialog" aria-label={`Carta ${card.name}`}>
+      <div className="card-sheet-panel max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-safe-offset-4">
+        <div className="card-sheet-card mx-auto max-w-sm rounded-2xl border-2 border-[#8a6d1f] bg-gradient-to-b from-[#f5ecd2] to-[#e3d3a8] p-4 text-center text-[#241a08] shadow-xl">
           <p className="text-2xl" aria-hidden>{card.kind === "acao-resposta" ? "⚔️🛡️" : "⚔️"}</p>
           <h3 className="font-display text-2xl font-black">{card.name}</h3>
           <p className="mt-1 text-[17px] leading-snug">{card.text}</p>
@@ -2862,7 +2898,7 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit }: S) {
           {dice && !rolling && <p className="max-w-sm text-center text-[17px] italic text-[#efe3c8]">{dice.text}</p>}
         </div>
       </div>
-      <div className="flex shrink-0 flex-col items-center gap-2 pb-safe-offset-4 pt-2">
+      <div className="overlay-footer flex shrink-0 flex-col items-center gap-2 pb-safe-offset-4 pt-2">
         {canAck ? (
           <button type="button" onClick={onAck} className="w-full max-w-sm rounded-xl bg-[var(--accent)] px-6 py-4 font-display text-lg font-black text-[var(--on-accent)]">
             ▶ Todos viram — começar a rodada
@@ -2895,10 +2931,10 @@ function TvScreen({ st, code, leave }: S) {
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
-      <main className="mx-auto grid max-w-[1600px] gap-4 px-4 pb-6 pt-3 lg:grid-cols-[minmax(0,7fr)_minmax(320px,5fr)]">
-        <div>
+      <main className="tv-main mx-auto grid max-w-[1600px] gap-4 px-4 pb-6 pt-3 lg:grid-cols-[minmax(0,7fr)_minmax(320px,5fr)]">
+        <div className="tv-board-col">
           {st.phase === "lobby" ? (
-            <div className="relative overflow-hidden rounded-2xl border border-[var(--border)]">
+            <div className="tv-lobby relative overflow-hidden rounded-2xl border border-[var(--border)]">
               <img src={mapaImg} alt="Mapa oficial da mansão" className="max-h-[80vh] w-full object-cover object-[50%_38%]" />
               <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/50 text-center">
                 <p className="font-display text-xl font-bold tracking-[.25em] text-[#efe3c8]">CÓDIGO DA MESA</p>
@@ -2916,7 +2952,7 @@ function TvScreen({ st, code, leave }: S) {
             </>
           )}
         </div>
-        <aside className="space-y-4">
+        <aside className="tv-aside space-y-4">
           <header className="flex items-center gap-3">
             <span className="rounded-lg border border-[var(--accent)] px-3 py-1 font-display text-xl font-bold tracking-[.2em] text-[var(--accent)]">{code}</span>
             <span className="font-display text-xl font-bold">📺 Tela da mesa</span>

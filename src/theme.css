@@ -289,9 +289,12 @@ html.forced-landscape-active, html.forced-landscape-active body {
   /* Dentro da área segura: a borda esquerda local é o topo da tela
      (cabeçalho do app) e a direita local é o rodapé (barra do
      celular) — nenhum botão fica embaixo da barra. */
-  --forced-w: calc(100dvh - var(--header-height, 0px)
+  /* Medido em px pelo jogo (--vp-w/--vp-h, janela real com a barra
+     do navegador): enche a tela exata, sem metade preta. dvh/dvw
+     ficam só de reserva. */
+  --forced-w: calc(var(--vp-h, 100dvh) - var(--header-height, 0px)
     - max(var(--bottom-padding, 0px), env(safe-area-inset-bottom, 0px)));
-  --forced-h: calc(100dvw - env(safe-area-inset-left, 0px)
+  --forced-h: calc(var(--vp-w, 100dvw) - env(safe-area-inset-left, 0px)
     - env(safe-area-inset-right, 0px));
   position: fixed;
   top: var(--header-height, 0px);
@@ -300,8 +303,10 @@ html.forced-landscape-active, html.forced-landscape-active body {
   height: var(--forced-h);
   transform-origin: top left;
   transform: rotate(90deg) translateY(-100%);
-  overflow: auto;
-  overscroll-behavior: contain;
+  /* Nada de arrastar o jogo todo para lá e para cá (Yuri): a casca
+     não rola; cada tela cabe nela e só painel interno rola. */
+  overflow: hidden;
+  overscroll-behavior: none;
   background: var(--bg);
 }
 /* Já deitado: nada de aviso para virar, rótulos inteiros (a largura
@@ -447,3 +452,238 @@ html.forced-landscape-active, html.forced-landscape-active body {
 }
 .forced-landscape-shell .lobby-host-actions > * { margin-top: 0 !important; }
 .forced-landscape-shell .lobby-players-title { display: none; }
+
+/* ================================================================
+   Horizontal no jogo TODO (Yuri, com print da sala cortada):
+   "aplique o horizontal no jogo todo, tem parte que não estão" +
+   "eu consigo andar pra lá e pra cá".
+   Toda tela desenhada deitada e cabendo na tela: inicial, sala de
+   espera, partida, Evento, dado, interrogação, votação, conversa,
+   biografia, regras, menu e TV. Nada arrasta para os lados; a
+   rolagem só existe dentro do painel que precisa dela.
+   .landscape-layout = jogo deitado (girado na tela, telefone
+   virado ou tela larga). .landscape-compact = deitado com pouca
+   altura (telefone). --land-h = altura útil deitada. */
+:root { --land-h: 100vh; --land-h: 100dvh; }
+html, body { overflow-x: clip; }
+.forced-landscape-shell { --land-h: var(--forced-h); }
+.landscape-layout .min-h-screen { min-height: var(--land-h); }
+.landscape-layout .rotate-hint, .landscape-layout .home-hint { display: none !important; }
+
+/* ---- Tela inicial deitada: capa | nome/criar/entrar ---- */
+.landscape-layout .home-main {
+  max-width: 64rem;
+  height: var(--land-h);
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(320px, 1.05fr);
+  column-gap: 1rem;
+  padding-inline: 1rem;
+  padding-bottom: 0.75rem;
+  align-items: stretch;
+}
+.landscape-layout .home-hero { margin-inline: 0; border-radius: 1rem; min-height: 0; }
+.landscape-layout .home-hero > img { height: 100%; }
+.landscape-layout .home-main > form,
+.landscape-layout .home-main > section {
+  min-height: 0;
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  align-self: center;
+  width: 100%;
+  max-width: 30rem;
+  margin-inline: auto;
+  padding-block: 0.5rem;
+}
+
+/* ---- Sala de espera deitada: ações | jogadores, uma tela só ---- */
+.landscape-layout .game-main-lobby {
+  height: var(--land-h);
+  max-width: 64rem;
+  display: flex;
+  flex-direction: column;
+  padding-inline: 0.75rem;
+  padding-bottom: 0.5rem;
+}
+.landscape-layout .lobby-section {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  column-gap: 0.875rem;
+}
+.landscape-layout .lobby-col-main,
+.landscape-layout .lobby-col-side {
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+.landscape-layout .lobby-col-side { display: flex; flex-direction: column; }
+.landscape-layout .lobby-players { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.landscape-layout .lobby-banner > img { height: 5.5rem; }
+.landscape-layout .lobby-code { font-size: 2.6rem; line-height: 1.05; }
+.landscape-layout .lobby-players {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 0.375rem;
+}
+.landscape-layout .lobby-players > li { margin-top: 0 !important; }
+
+/* ---- Partida deitada (vale também tablet virado) ---- */
+.landscape-layout .game-main {
+  max-width: none;
+  height: var(--land-h);
+  display: flex;
+  flex-direction: column;
+  padding-inline: 0.75rem;
+  padding-bottom: 0.5rem;
+}
+.landscape-layout .game-header { padding-block: 0.375rem; flex-wrap: nowrap; }
+.landscape-layout .game-header > * { flex-shrink: 0; }
+.landscape-layout .round-chip { white-space: nowrap; }
+.landscape-layout .game-grid {
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1.12fr) minmax(330px, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas: "board action" "board side";
+  column-gap: 0.75rem;
+}
+.landscape-layout .area-board { min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+/* Interrogação: cena + mapa rolam dentro da coluna esquerda. */
+.landscape-layout .area-board:has(.interrogation-scene) { overflow-y: auto; overscroll-behavior: contain; }
+.landscape-layout .area-board:has(.interrogation-scene) .board-section { flex: none; }
+.landscape-layout .area-board:has(.interrogation-scene) .board-frame {
+  flex: none;
+  height: calc(var(--land-h) * 0.72);
+}
+.landscape-layout .board-section { flex: 1; min-height: 0; min-width: 0; }
+.landscape-layout .board-section > * { flex-shrink: 0; }
+.landscape-layout .area-action { max-height: calc(var(--land-h) * 0.48); overflow-y: auto; overscroll-behavior: contain; }
+.landscape-layout .area-side { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 2px; padding-bottom: 0.5rem; }
+.landscape-layout .game-grid-tv {
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 1.15fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "action side";
+}
+.landscape-layout .board-frame {
+  width: 100% !important;
+  aspect-ratio: auto !important;
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-inline: 0;
+}
+.landscape-layout .board-minimap, .landscape-layout .board-legend { display: none; }
+.landscape-layout .board-controls { margin-top: 0.375rem; }
+.landscape-layout .board-controls button { padding-block: 0.375rem; }
+.landscape-layout .hand-cards { flex-wrap: wrap; overflow-x: visible; }
+
+/* ---- Painéis deitados: Evento, dado, carta, conversa,
+   biografia, regras, menu, convite, TV, voz, sair ---- */
+.landscape-layout [class*="max-h-["] {
+  max-height: calc(var(--land-h) * 0.96) !important;
+  max-width: min(46rem, 100%);
+  margin-inline: auto;
+  border-radius: 1.25rem;
+  overscroll-behavior: contain;
+}
+.landscape-layout .drawer-panel {
+  height: calc(var(--land-h) * 0.96);
+  max-width: min(54rem, 100%);
+}
+.landscape-layout .drawer-menu {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  align-content: start;
+}
+.landscape-layout .overlay-footer { flex-direction: row; justify-content: center; }
+.landscape-layout .overlay-footer > button { flex: 1 1 0; max-width: 20rem; }
+
+/* ---- TV deitada: mapa | mesa pública, uma tela só ---- */
+.landscape-layout .tv-main {
+  height: var(--land-h);
+  grid-template-columns: minmax(0, 1.15fr) minmax(300px, 0.85fr);
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+}
+.landscape-layout .tv-board-col {
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.landscape-layout .tv-board-col .board-section { flex: 1; min-height: 0; }
+.landscape-layout .tv-lobby { flex: 1; min-height: 0; }
+.landscape-layout .tv-lobby > img { height: 100%; max-height: none; }
+.landscape-layout .tv-aside {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+
+/* ---- Deitado com pouca altura (telefone): tudo compacto ---- */
+.landscape-compact .home-hero h1 { font-size: 1.55rem; }
+.landscape-compact .home-main > form,
+.landscape-compact .home-main > section { font-size: 15px; }
+.landscape-compact .home-main button { padding-block: 0.55rem; }
+.landscape-compact .home-main input { padding-block: 0.55rem; }
+
+.landscape-compact .lobby-banner > img { height: 3rem; }
+.landscape-compact .lobby-code { font-size: 1.7rem; }
+.landscape-compact .lobby-status { margin-top: 0.35rem; font-size: 15px; }
+.landscape-compact .lobby-section button,
+.landscape-compact .lobby-section a {
+  padding-block: 0.45rem;
+  font-size: 15px;
+}
+.landscape-compact .lobby-link-actions,
+.landscape-compact .lobby-tv-btn,
+.landscape-compact .lobby-host-actions,
+.landscape-compact .lobby-more-actions { margin-top: 0.4rem; }
+.landscape-compact .lobby-host-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+.landscape-compact .lobby-host-actions > * { margin-top: 0 !important; }
+.landscape-compact .lobby-host-actions button { font-size: 13.5px; line-height: 1.15; padding-inline: 0.35rem; }
+.landscape-compact .lobby-players-title { margin-top: 0; font-size: 13px; }
+.landscape-compact .lobby-players { margin-top: 0.35rem; }
+.landscape-compact .lobby-players > li { padding-block: 0.3rem; padding-inline: 0.5rem; }
+.landscape-compact .lobby-players svg { height: 1.7rem; }
+.landscape-compact .lobby-players span { font-size: 15px; }
+.landscape-compact .lobby-note { margin-top: 0.35rem; font-size: 13px; }
+
+.landscape-compact .game-header button { padding-block: 0.3rem; font-size: 13px; }
+.landscape-compact .area-action button { padding-block: 0.55rem; }
+.landscape-compact .interrogation-scene { margin-top: 0; }
+.landscape-compact .interrogation-scene svg { max-width: 92px; height: auto; }
+.landscape-compact .interrogation-scene h2 { font-size: 1rem; }
+.landscape-compact .interrogation-scene button { padding-block: 0.55rem; font-size: 15px; }
+
+.landscape-compact .drawer-menu { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.landscape-compact .drawer-menu button { padding-block: 0.6rem; font-size: 14.5px; }
+.landscape-compact [role="dialog"] .text-6xl { font-size: 2.1rem; line-height: 1.05; }
+.landscape-compact [role="dialog"] .text-8xl { font-size: 2.6rem; line-height: 1.05; }
+.landscape-compact .card-sheet-card { max-width: 20rem; padding: 0.75rem; }
+.landscape-compact .card-sheet-card h3 { font-size: 1.3rem; }
+.landscape-compact .overlay-footer { padding-bottom: 0.5rem; }
+.landscape-compact .overlay-footer > button { padding-block: 0.6rem; font-size: 16px; }
+
+.landscape-compact .tv-aside { font-size: 15px; }
+.landscape-compact .tv-aside .text-2xl { font-size: 1.05rem; line-height: 1.3; }
+.landscape-compact .tv-aside .text-xl { font-size: 1rem; line-height: 1.3; }
+.landscape-compact .tv-aside .text-lg { font-size: 0.95rem; line-height: 1.3; }
+.landscape-compact .tv-aside svg { height: 2rem; }
+.landscape-compact .tv-aside > * { margin-top: 0.5rem; }
+.landscape-compact .tv-lobby .text-8xl { font-size: 2.6rem; line-height: 1.05; }
+.landscape-compact .tv-lobby .text-2xl { font-size: 1.05rem; }
+.landscape-compact .tv-lobby .text-xl { font-size: 0.95rem; }
