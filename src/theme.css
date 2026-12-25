@@ -1,0 +1,115 @@
+@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;900&family=EB+Garamond:ital,wght@0,500;0,600;1,500&display=swap');
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px; --text-xs--line-height: 16px;
+  --text-sm: 14px; --text-sm--line-height: 20px;
+  --text-base: 16px; --text-base--line-height: 24px;
+  --text-lg: 18px; --text-lg--line-height: 28px;
+  --text-xl: 20px; --text-xl--line-height: 28px;
+  --text-2xl: 24px; --text-2xl--line-height: 32px;
+  --text-3xl: 30px; --text-3xl--line-height: 36px;
+  --text-4xl: 36px; --text-4xl--line-height: 40px;
+  --font-display: "Cinzel", "Times New Roman", serif;
+  --font-body: "EB Garamond", Georgia, serif;
+}
+
+:root {
+  color-scheme: dark;
+  --bg: #0b100d;
+  --surface: #14201a;
+  --surface2: #1b2b21;
+  --text: #efe3c8;
+  --dim: #b8a888;
+  --border: #3d4a35;
+  --accent: #c9a227;
+  --on-accent: #1a1405;
+  --emerald: #2e7d5b;
+  --blood: #9e2b25;
+  --radius: 14px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #10160f; --surface: #18241b; --surface2: #1f2f23;
+    --text: #f3e9d2; --dim: #c2b294; --border: #46543c;
+  }
+}
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2.25rem; }
+  body { font-family: var(--font-body); background: var(--bg); }
+}
+.font-display { font-family: var(--font-display); }
+
+@keyframes dice-tumble {
+  0% { transform: rotate(0deg) translateY(0) scale(1); }
+  25% { transform: rotate(120deg) translateY(-14px) scale(1.12); }
+  55% { transform: rotate(240deg) translateY(4px) scale(.94); }
+  80% { transform: rotate(330deg) translateY(-6px) scale(1.05); }
+  100% { transform: rotate(360deg) translateY(0) scale(1); }
+}
+.dice-rolling { animation: dice-tumble .9s ease-in-out; }
+@keyframes card-flip-in {
+  0% { transform: perspective(900px) rotateY(90deg) scale(.8); opacity: 0; }
+  100% { transform: perspective(900px) rotateY(0deg) scale(1); opacity: 1; }
+}
+.card-flip-in { animation: card-flip-in .55s ease-out; }
+@keyframes candle-flicker {
+  0%, 100% { opacity: .85; } 50% { opacity: 1; }
+}
+.candle { animation: candle-flicker 2.4s ease-in-out infinite; }
+/* Blinking board markers: my pawn's brown house, clue spots and secret
+   doors. Gentle pulse only — never a party light, never hiding the
+   brown houses, the figurine pawns or the lit reachable houses.
+   Keyframes carry the -50%,-50% centring so they compose with the
+   Tailwind translate classes used for positioning. */
+@keyframes tile-blink {
+  0%, 100% { opacity: 1; transform: translate(-50%, -50%);
+    box-shadow: 0 0 0 2px var(--blink, #ffd94d), 0 0 16px 5px var(--blink, #ffd94d); }
+  50% { opacity: .5; transform: translate(-50%, -50%);
+    box-shadow: 0 0 0 1px var(--blink, #ffd94d), 0 0 5px 1px var(--blink, #ffd94d); }
+}
+.tile-blink { animation: tile-blink 1.6s ease-in-out infinite; }
+@keyframes clue-pulse {
+  0%, 100% { opacity: 1; transform: translate(-50%, -50%);
+    box-shadow: 0 0 12px 3px rgba(255, 217, 77, .85); }
+  50% { opacity: .72; transform: translate(-50%, -50%);
+    box-shadow: 0 0 4px 1px rgba(255, 217, 77, .4); }
+}
+.clue-pulse { animation: clue-pulse 2.2s ease-in-out infinite; }
+@keyframes door-pulse {
+  0%, 100% { opacity: 1; transform: translate(-50%, -50%);
+    box-shadow: 0 0 11px 3px rgba(201, 162, 39, .8); }
+  50% { opacity: .7; transform: translate(-50%, -50%);
+    box-shadow: 0 0 4px 1px rgba(201, 162, 39, .35); }
+}
+.door-pulse { animation: door-pulse 2s ease-in-out infinite; }
+@keyframes minimap-blink {
+  0%, 100% { opacity: 1; box-shadow: 0 0 0 2px #ffd94d, 0 0 8px 3px #ffd94d; }
+  50% { opacity: .45; box-shadow: 0 0 0 1px #ffd94d, 0 0 2px 0 #ffd94d; }
+}
+.minimap-blink { animation: minimap-blink 1.4s ease-in-out infinite; }
+@keyframes minimap-dot-pulse {
+  0%, 100% { opacity: 1; } 50% { opacity: .4; }
+}
+.minimap-dot-pulse { animation: minimap-dot-pulse 2.2s ease-in-out infinite; }
+/* Detective deck being shuffled before the next interrogated player
+   draws from the top: the stacked card backs riffle and settle. */
+@keyframes deck-shuffle {
+  0% { transform: rotate(0deg) translateY(0); }
+  20% { transform: rotate(-5deg) translateY(-5px); }
+  40% { transform: rotate(4deg) translateY(2px); }
+  60% { transform: rotate(-3deg) translateY(-3px); }
+  80% { transform: rotate(2deg) translateY(1px); }
+  100% { transform: rotate(0deg) translateY(0); }
+}
+.deck-shuffle { animation: deck-shuffle .8s ease-in-out; }
+@media (prefers-reduced-motion: reduce) {
+  .dice-rolling, .card-flip-in, .candle, .deck-shuffle,
+  .tile-blink, .clue-pulse, .door-pulse, .minimap-blink, .minimap-dot-pulse { animation: none; }
+}

@@ -1,0 +1,657 @@
+// Camada online do Mistério na Mansão — um link só, salas de verdade.
+//
+// Como funciona, sem conta nova e sem servidor pago:
+// - Quem toca em "Convidar pessoas" cria a mesa e o aparelho dele vira
+//   o anfitrião: roda o motor de regras (engine.ts), guarda a partida
+//   e responde às ações dos outros jogadores.
+// - Quem abre o link da sala entra na MESMA mesa pela internet: as
+//   mensagens viajam por servidores públicos gratuitos de mensagens
+//   (mqtt.ts, vários ao mesmo tempo para não depender de um só).
+// - Cada jogador tem uma chave própria (ECDH + AES-GCM no navegador):
+//   o anfitrião manda para cada um só a visão dele do jogo — cartas,
+//   identidade e provas dos outros nunca são enviadas, e o que viaja
+//   vai criptografado, ilegível para quem só observa o canal.
+// - A tela da TV recebe só a visão pública da mesa.
+// - A mesa existe enquanto o anfitrião estiver com o jogo aberto
+//   (o estado fica salvo no aparelho dele: fechar e reabrir retoma a
+//   mesma mesa, com o mesmo código).
+//
+// A interface é a mesma das ações do servidor da versão do Muse
+// (createRoom/joinRoom/getState/watchRoom/act), então a tela do jogo
+// (App.tsx) é a mesma nas duas versões.
+
+import {
+  freshLobby, startMatch, addRobot, runBots, viewFor, spectatorView,
+  joinState, actState, log, playerById,
+} from "./engine";
+import { MqttPool, type MqttMsg } from "./mqtt";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type S = any;
+
+export type Resp = {
+  ok: boolean;
+  error: string | null;
+  code: string;
+  token: string | null;
+  state: S | null;
+};
+
+type StorageLike = {
+  getItem(k: string): string | null;
+  setItem(k: string, v: string): void;
+  removeItem(k: string): void;
+};
+
+const STORE_KEY = "mansao-online-v1";
+const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+const topic = (code: string, part: string) => `mm1/${code}/${part}`;
+const NOT_FOUND =
+  "Sala não encontrada. Confira o código — e quem criou a mesa precisa estar com o jogo aberto neste link para a sala existir.";
+
+function randomHex(bytes: number): string {
+  const a = new Uint8Array(bytes);
+  crypto.getRandomValues(a);
+  return [...a].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function newCode(): string {
+  return Array.from({ length: 5 }, () =>
+    CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)]).join("");
+}
+const b64 = (buf: ArrayBuffer | Uint8Array) => {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s);
+};
+const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+// ------------------------------------------------------------- crypto
+type PubJwk = { x: string; y: string };
+async function genKeys(): Promise<{ priv: CryptoKey; pubJwk: PubJwk; privJwk: JsonWebKey }> {
+  const pair = await crypto.subtle.generateKey(
+    { name: "ECDH", namedCurve: "P-256" }, true, ["deriveKey"]);
+  const pub = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  const privJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  return { priv: pair.privateKey, pubJwk: { x: pub.x as string, y: pub.y as string }, privJwk };
+}
+async function importPriv(jwk: JsonWebKey): Promise<CryptoKey> {
+  return crypto.subtle.importKey("jwk", jwk, { name: "ECDH", namedCurve: "P-256" }, true, ["deriveKey"]);
+}
+async function sharedKey(priv: CryptoKey, pubJwk: PubJwk): Promise<CryptoKey> {
+  const pub = await crypto.subtle.importKey(
+    "jwk", { kty: "EC", crv: "P-256", x: pubJwk.x, y: pubJwk.y },
+    { name: "ECDH", namedCurve: "P-256" }, false, []);
+  return crypto.subtle.deriveKey(
+    { name: "ECDH", public: pub }, priv,
+    { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+async function encryptJson(key: CryptoKey, obj: S): Promise<{ iv: string; ct: string }> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify(obj)));
+  return { iv: b64(iv), ct: b64(ct) };
+}
+async function decryptJson(key: CryptoKey, iv: string, ct: string): Promise<S> {
+  const pt = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: unb64(iv) }, key, unb64(ct));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+
+type Session = {
+  role: "host" | "guest";
+  code: string;
+  pid: string;
+  token: string;
+  name: string;
+  privJwk: JsonWebKey;
+  pubJwk: PubJwk;
+  hostPubJwk: PubJwk;
+  hostState?: S;
+  version?: number;
+  guestPubs?: Record<string, PubJwk>;
+};
+
+export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) => S) {
+  const pool = new MqttPool(wsFactory);
+  let session: Session | null = null;
+  let priv: CryptoKey | null = null;
+  let hostSt: S = null; // estado completo (só no anfitrião)
+  let version = 0;
+  const guestKeys = new Map<string, CryptoKey>(); // pid -> chave (anfitrião)
+  const processed = new Map<string, string>(); // reqId -> resposta (anfitrião)
+  let myKey: CryptoKey | null = null; // chave com o anfitrião (convidado)
+  let latestState: S = null;
+  let latestVersion = -1;
+  let hostMsg: S = null; // último anúncio do anfitrião da sala procurada
+  let hostMsgCode = "";
+  const hostMsgs = new Map<string, S>(); // código -> último anúncio ouvido
+  let lastFindReplyAt = 0;
+  let lastGuestSyncAt = 0;
+  let lastTvFindAt = 0;
+  let republishTimer: ReturnType<typeof setTimeout> | null = null;
+  let tvCode = "";
+  let tvState: S = null;
+  let tvVersion = -1;
+  let heartbeat: ReturnType<typeof setInterval> | null = null;
+  let started = false;
+  const pendingRes = new Map<string, (v: S) => void>();
+  const waiters = new Set<() => void>();
+  const notify = () => { for (const w of [...waiters]) w(); };
+
+  function waitUntil<T>(check: () => T | null, timeoutMs: number): Promise<T | null> {
+    const now = check();
+    if (now !== null && now !== undefined) return Promise.resolve(now);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => { waiters.delete(onNotify); resolve(check()); }, timeoutMs);
+      const onNotify = () => {
+        const v = check();
+        if (v !== null && v !== undefined) {
+          clearTimeout(timer);
+          waiters.delete(onNotify);
+          resolve(v);
+        }
+      };
+      waiters.add(onNotify);
+    });
+  }
+
+  function save() {
+    if (!session) return;
+    try { storage.setItem(STORE_KEY, JSON.stringify(session)); } catch { /* cheio: segue sem salvar */ }
+  }
+  function load(): Session | null {
+    try {
+      const raw = storage.getItem(STORE_KEY);
+      return raw ? (JSON.parse(raw) as Session) : null;
+    } catch { return null; }
+  }
+
+  // ---------------------------------------------------------- anfitrião
+  async function keyForGuest(pid: string): Promise<CryptoKey | null> {
+    const cached = guestKeys.get(pid);
+    if (cached) return cached;
+    const pub = session?.guestPubs?.[pid];
+    if (!pub || !priv) return null;
+    const key = await sharedKey(priv, pub);
+    guestKeys.set(pid, key);
+    return key;
+  }
+
+  function publishHostMsg() {
+    if (!session || session.role !== "host" || !hostSt) return;
+    pool.publish(topic(session.code, "host"), JSON.stringify({
+      v: version, ts: Date.now(), pub: session.pubJwk,
+      phase: hostSt.phase, players: hostSt.players.length,
+      hostName: session.name,
+    }), true);
+  }
+
+  async function publishAll() {
+    if (!session || session.role !== "host" || !hostSt) return;
+    version += 1;
+    session.version = version;
+    session.hostState = hostSt;
+    save();
+    publishHostMsg();
+    pool.publish(topic(session.code, "tv"),
+      JSON.stringify({ v: version, state: spectatorView(hostSt) }), true);
+    for (const p of hostSt.players) {
+      if (p.bot || p.id === session.pid) continue;
+      const key = await keyForGuest(p.id);
+      if (!key) continue;
+      const sealed = await encryptJson(key, viewFor(hostSt, p));
+      pool.publish(topic(session.code, `st/${p.id}`),
+        JSON.stringify({ v: version, ...sealed }), true);
+    }
+    notify();
+  }
+
+  function startHeartbeat() {
+    if (heartbeat) clearInterval(heartbeat);
+    heartbeat = setInterval(publishHostMsg, 5000);
+  }
+
+  async function hostReply(reqId: string, key: CryptoKey, payload: S) {
+    const sealed = await encryptJson(key, payload);
+    const wire = JSON.stringify({ k: "res", reqId, ...sealed });
+    processed.set(reqId, wire);
+    if (processed.size > 300) {
+      const first = processed.keys().next().value as string;
+      processed.delete(first);
+    }
+    pool.publish(topic(session?.code ?? "", `res/${reqId}`), wire);
+  }
+
+  async function onHostRequest(env: S) {
+    if (!session || session.role !== "host" || !hostSt || !priv) return;
+    // Descoberta da sala: quem abre o link pergunta "cadê o
+    // anfitrião desta sala?" e o anfitrião responde na hora com o
+    // anúncio (chave pública). NÃO dá para depender de mensagem
+    // retida: o servidor público principal aceita publicar retido
+    // mas não entrega o retido para quem assina depois — era isso
+    // que gerava "sala não encontrada" para a segunda pessoa.
+    if (env.k === "find" || env.k === "tvfind") {
+      const now = Date.now();
+      if (now - lastFindReplyAt < 700) return;
+      lastFindReplyAt = now;
+      publishHostMsg();
+      pool.publish(topic(session.code, "tv"),
+        JSON.stringify({ v: version, state: spectatorView(hostSt) }), true);
+      return;
+    }
+    const reqId = String(env.reqId ?? "");
+    if (!reqId) return;
+    const dup = processed.get(reqId);
+    if (dup) { pool.publish(topic(session.code, `res/${reqId}`), dup); return; }
+    try {
+      if (env.k === "join") {
+        const pub = env.pub as PubJwk;
+        const key = await sharedKey(priv, pub);
+        const body = await decryptJson(key, env.iv, env.ct);
+        const name = String(body.name ?? "").trim().slice(0, 24);
+        if (!name) {
+          await hostReply(reqId, key, { ok: false, error: "Escreva seu nome para sentar à mesa.", version });
+          return;
+        }
+        const joined = joinState(hostSt, name, body.token ? String(body.token) : undefined);
+        if (!joined.ok || !joined.player) {
+          await hostReply(reqId, key, { ok: false, error: joined.error, version });
+          return;
+        }
+        const p = joined.player;
+        const isNew = !session.guestPubs?.[p.id];
+        if (isNew && !body.token) p.token = randomHex(18);
+        session.guestPubs = { ...(session.guestPubs ?? {}), [p.id]: pub };
+        guestKeys.set(p.id, key);
+        await publishAll();
+        await hostReply(reqId, key, {
+          ok: true, error: null, version, pid: p.id, token: p.token,
+          state: viewFor(hostSt, p),
+        });
+        return;
+      }
+      if (env.k === "act" || env.k === "sync") {
+        const pid = String(env.pid ?? "");
+        const key = await keyForGuest(pid);
+        const me = playerById(hostSt, pid);
+        if (!key || !me) return;
+        const body = await decryptJson(key, env.iv, env.ct);
+        if (body.token !== me.token) return;
+        if (env.k === "sync") {
+          await publishAll();
+          await hostReply(reqId, key, { ok: true, error: null, version });
+          return;
+        }
+        const error = actState(hostSt, me, body.args ?? {});
+        if (!error) await publishAll();
+        await hostReply(reqId, key, { ok: !error, error, version });
+      }
+    } catch { /* mensagem ilegível/forjada: ignora */ }
+  }
+
+  // ---------------------------------------------------------- mensagens
+  pool.onMessage = (m: MqttMsg) => { void onMessage(m); };
+  async function onMessage(m: MqttMsg) {
+    const parts = m.topic.split("/");
+    if (parts[0] !== "mm1" || parts.length < 3) return;
+    const code = parts[1] as string;
+    const part = parts.slice(2).join("/");
+    let env: S;
+    try { env = JSON.parse(m.payload); } catch { return; }
+    if (part === "host") {
+      if (env && env.pub) hostMsgs.set(code, env);
+      if (code === hostMsgCode) { hostMsg = env; notify(); }
+      return;
+    }
+    if (part === "tv") {
+      if (code === tvCode && typeof env.v === "number" && env.v > tvVersion) {
+        tvVersion = env.v;
+        tvState = env.state;
+        notify();
+      }
+      return;
+    }
+    if (part === "req") {
+      if (session?.role === "host" && code === session.code) await onHostRequest(env);
+      return;
+    }
+    if (part.startsWith("res/")) {
+      const reqId = part.slice(4);
+      const resolve = pendingRes.get(reqId);
+      if (resolve) { pendingRes.delete(reqId); resolve(env); }
+      return;
+    }
+    if (part.startsWith("st/")) {
+      if (session?.role !== "guest" || code !== session.code) return;
+      if (part !== `st/${session.pid}`) return;
+      if (typeof env.v !== "number" || env.v <= latestVersion) return;
+      if (!myKey) return;
+      try {
+        const state = await decryptJson(myKey, env.iv, env.ct);
+        if (env.v > latestVersion) {
+          latestVersion = env.v;
+          latestState = state;
+          notify();
+        }
+      } catch { /* ignora */ }
+    }
+  }
+
+  // Procura o anfitrião de uma sala perguntando ao vivo no canal
+  // da sala (e ouvindo o anúncio), repetindo até achar ou desistir.
+  async function findHost(code: string, timeoutMs: number): Promise<S | null> {
+    hostMsgCode = code;
+    hostMsg = hostMsgs.get(code) ?? null;
+    pool.subscribe(topic(code, "host"));
+    const fresh = () => {
+      const m = hostMsgs.get(code);
+      return m && m.pub && Date.now() - (m.ts ?? 0) < 90000 ? m : null;
+    };
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const found = fresh();
+      if (found) return found;
+      pool.publish(topic(code, "req"),
+        JSON.stringify({ k: "find", reqId: randomHex(8) }));
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return fresh();
+      const got = await waitUntil(fresh, Math.min(1500, remaining));
+      if (got) return got;
+    }
+  }
+
+  // Servidor novo (re)conectou: republica anúncio/estado nele e
+  // quem é convidado/TV pede sincronização de novo. Agrupado para
+  // os vários servidores que conectam quase juntos virarem um só.
+  pool.onBrokerConnect = () => {
+    if (republishTimer) return;
+    republishTimer = setTimeout(() => {
+      republishTimer = null;
+      if (session?.role === "host" && hostSt) { void publishAll(); return; }
+      if (session?.role === "guest") { void guestSync(); return; }
+      if (tvCode) {
+        pool.publish(topic(tvCode, "req"),
+          JSON.stringify({ k: "tvfind", reqId: randomHex(8) }));
+      }
+    }, 600);
+  };
+
+  wakeOnline = () => {
+    pool.wake();
+    if (session?.role === "host" && hostSt) {
+      publishHostMsg();
+      void publishAll();
+    } else if (session?.role === "guest") {
+      void guestSync();
+    }
+  };
+
+  // ---------------------------------------------------------- arranque
+  async function ensureStarted() {
+    if (started) return;
+    started = true;
+    session = load();
+    if (session) {
+      try { priv = await importPriv(session.privJwk); } catch { priv = null; }
+      if (session.role === "host" && session.hostState && priv) {
+        hostSt = session.hostState;
+        version = session.version ?? 0;
+        await pool.start();
+        pool.subscribe(topic(session.code, "req"));
+        publishHostMsg();
+        void publishAll();
+        startHeartbeat();
+        return;
+      }
+      if (session.role === "guest" && priv) {
+        myKey = await sharedKey(priv, session.hostPubJwk);
+        await pool.start();
+        pool.subscribe(topic(session.code, `st/${session.pid}`));
+        void guestSync();
+        return;
+      }
+      session = null;
+    }
+    await pool.start();
+  }
+
+  async function guestSend(kind: string, body: S, extra: S = {}): Promise<S | null> {
+    if (!session || !myKey) return null;
+    const reqId = randomHex(16);
+    const sealed = await encryptJson(myKey, body);
+    const wire = JSON.stringify({ k: kind, reqId, pid: session.pid, ...extra, ...sealed });
+    pool.subscribe(topic(session.code, `res/${reqId}`));
+    const answer = new Promise<S | null>((resolve) => {
+      pendingRes.set(reqId, resolve);
+      setTimeout(() => { if (pendingRes.delete(reqId)) resolve(null); }, 15000);
+    });
+    pool.publish(topic(session.code, "req"), wire);
+    const resend = setInterval(() => {
+      if (pendingRes.has(reqId)) pool.publish(topic(session!.code, "req"), wire);
+    }, 3000);
+    const env = await answer;
+    clearInterval(resend);
+    if (!env) return null;
+    try { return await decryptJson(myKey, env.iv, env.ct); } catch { return null; }
+  }
+
+  async function guestSync() {
+    if (!session) return;
+    lastGuestSyncAt = Date.now();
+    await guestSend("sync", { token: session.token });
+  }
+
+  function abandonOldRoom() {
+    if (!session) return;
+    // Apaga os anúncios retidos da mesa antiga para ninguém cair nela.
+    pool.publish(topic(session.code, "host"), "", true);
+    pool.publish(topic(session.code, "tv"), "", true);
+    if (heartbeat) clearInterval(heartbeat);
+    heartbeat = null;
+    hostSt = null;
+    latestState = null;
+    latestVersion = -1;
+    myKey = null;
+    guestKeys.clear();
+    processed.clear();
+  }
+
+  // ---------------------------------------------------------- interface
+  async function createRoom(args: { name: string; withRobots?: boolean }): Promise<Resp> {
+    await ensureStarted();
+    const name = args.name.trim().slice(0, 24);
+    if (!name) return { ok: false, error: "Escreva seu nome primeiro, aqui em cima.", code: "", token: null, state: null };
+    // Código livre: procura um código sem anfitrião ativo anunciando.
+    let code = newCode();
+    for (let attempt = 0; attempt < 6; attempt++) {
+      if (session?.role === "host" && session.code === code) { code = newCode(); continue; }
+      const found = await findHost(code, 2200);
+      if (!found) break;
+      code = newCode();
+    }
+    abandonOldRoom();
+    const keys = await genKeys();
+    priv = keys.priv;
+    const st = freshLobby(name);
+    st.chat = [];
+    const host = st.players[0] as S;
+    host.token = randomHex(18);
+    log(st, `${name} abriu a mesa na mansão. Compartilhe o código ${code} com os amigos.`);
+    if (args.withRobots) {
+      while (st.players.length < 4) addRobot(st);
+      startMatch(st);
+      runBots(st);
+    }
+    hostSt = st;
+    version = 0;
+    session = {
+      role: "host", code, pid: host.id, token: host.token, name,
+      privJwk: keys.privJwk, pubJwk: keys.pubJwk, hostPubJwk: keys.pubJwk,
+      hostState: st, version: 0, guestPubs: {},
+    };
+    save();
+    pool.subscribe(topic(code, "req"));
+    await publishAll();
+    startHeartbeat();
+    return { ok: true, error: null, code, token: host.token, state: viewFor(st, host) };
+  }
+
+  async function joinRoom(args: { code: string; name: string; token?: string }): Promise<Resp> {
+    await ensureStarted();
+    const code = args.code.trim().toUpperCase();
+    const name = args.name.trim().slice(0, 24);
+    if (!name) return { ok: false, error: "Escreva seu nome para sentar à mesa.", code, token: null, state: null };
+    if (session?.role === "host" && session.code === code) {
+      return { ok: true, error: null, code, token: session.token, state: viewFor(hostSt, playerById(hostSt, session.pid)) };
+    }
+    // Voltando à mesma mesa deste aparelho: retoma a sessão guardada.
+    if (session?.role === "guest" && session.code === code
+      && session.name.toLowerCase() === name.toLowerCase()
+      && (!args.token || args.token === session.token)) {
+      pool.subscribe(topic(code, `st/${session.pid}`));
+      void guestSync();
+      const state = await waitUntil(() => latestState, 6000);
+      if (state) return { ok: true, error: null, code, token: session.token, state };
+      // Sem resposta: tenta entrar de novo pelo caminho normal abaixo.
+    }
+    // Acha o anfitrião da sala perguntando ao vivo no canal dela;
+    // ele responde com a chave pública. Repetido por até 20s para
+    // cobrir servidores que conectam devagar dos dois lados.
+    const found = await findHost(code, 25000);
+    if (!found?.pub) {
+      return { ok: false, error: NOT_FOUND, code, token: null, state: null };
+    }
+    const keys = await genKeys();
+    const key = await sharedKey(keys.priv, found.pub as PubJwk);
+    const reqId = randomHex(16);
+    const sealed = await encryptJson(key, { name, token: args.token ?? null });
+    const wire = JSON.stringify({ k: "join", reqId, pub: keys.pubJwk, ...sealed });
+    pool.subscribe(topic(code, `res/${reqId}`));
+    const answer = new Promise<S | null>((resolve) => {
+      pendingRes.set(reqId, resolve);
+      setTimeout(() => { if (pendingRes.delete(reqId)) resolve(null); }, 15000);
+    });
+    pool.publish(topic(code, "req"), wire);
+    const resend = setInterval(() => {
+      if (pendingRes.has(reqId)) pool.publish(topic(code, "req"), wire);
+    }, 3000);
+    const env = await answer;
+    clearInterval(resend);
+    if (!env) return { ok: false, error: NOT_FOUND, code, token: null, state: null };
+    let res: S;
+    try { res = await decryptJson(key, env.iv, env.ct); } catch {
+      return { ok: false, error: NOT_FOUND, code, token: null, state: null };
+    }
+    if (!res.ok) return { ok: false, error: res.error ?? "Não deu para entrar.", code, token: null, state: null };
+    abandonOldRoom();
+    priv = keys.priv;
+    myKey = key;
+    session = {
+      role: "guest", code, pid: res.pid, token: res.token, name,
+      privJwk: keys.privJwk, pubJwk: keys.pubJwk, hostPubJwk: found.pub as PubJwk,
+    };
+    latestState = res.state;
+    latestVersion = res.version ?? 0;
+    save();
+    pool.subscribe(topic(code, `st/${res.pid}`));
+    return { ok: true, error: null, code, token: res.token, state: res.state };
+  }
+
+  async function getState(args: { code: string; token: string }): Promise<Resp> {
+    await ensureStarted();
+    const code = args.code.trim().toUpperCase();
+    if (!session || session.code !== code || session.token !== args.token) {
+      return { ok: false, error: "Você não está nesta sala. Entre de novo com o código.", code, token: null, state: null };
+    }
+    if (session.role === "host") {
+      const me = playerById(hostSt, session.pid);
+      return { ok: true, error: null, code, token: session.token, state: viewFor(hostSt, me) };
+    }
+    if (latestState) {
+      // Se alguma atualização se perdeu (servidor caiu no meio),
+      // pede o estado de novo de tempos em tempos, sem travar a tela.
+      if (Date.now() - lastGuestSyncAt > 10000) void guestSync();
+      return { ok: true, error: null, code, token: session.token, state: latestState };
+    }
+    pool.subscribe(topic(code, `st/${session.pid}`));
+    void guestSync();
+    const state = await waitUntil(() => latestState, 8000);
+    if (state) return { ok: true, error: null, code, token: session.token, state };
+    return { ok: false, error: NOT_FOUND, code, token: null, state: null };
+  }
+
+  async function watchRoom(args: { code: string }): Promise<Resp> {
+    await ensureStarted();
+    const code = args.code.trim().toUpperCase();
+    if (session?.role === "host" && session.code === code && hostSt) {
+      return { ok: true, error: null, code, token: null, state: spectatorView(hostSt) };
+    }
+    if (tvCode !== code) { tvCode = code; tvState = null; tvVersion = -1; }
+    pool.subscribe(topic(code, "tv"));
+    if (tvState) {
+      if (Date.now() - lastTvFindAt > 10000) {
+        lastTvFindAt = Date.now();
+        pool.publish(topic(code, "req"),
+          JSON.stringify({ k: "tvfind", reqId: randomHex(8) }));
+      }
+      return { ok: true, error: null, code, token: null, state: tvState };
+    }
+    const deadline = Date.now() + 25000;
+    for (;;) {
+      lastTvFindAt = Date.now();
+      pool.publish(topic(code, "req"),
+        JSON.stringify({ k: "tvfind", reqId: randomHex(8) }));
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      const state = await waitUntil(() => tvState, Math.min(1500, remaining));
+      if (state) return { ok: true, error: null, code, token: null, state };
+    }
+    return { ok: false, error: NOT_FOUND, code, token: null, state: null };
+  }
+
+  async function act(args: S): Promise<Resp> {
+    await ensureStarted();
+    const code = String(args.code ?? "").trim().toUpperCase();
+    if (!session || session.code !== code || session.token !== args.token) {
+      return { ok: false, error: "Você não está nesta sala.", code, token: null, state: latestState };
+    }
+    const { code: _c, token: _t, ...action } = args;
+    if (session.role === "host") {
+      const me = playerById(hostSt, session.pid);
+      const error = actState(hostSt, me, action);
+      if (!error) await publishAll();
+      return { ok: !error, error, code, token: session.token, state: viewFor(hostSt, me) };
+    }
+    const res = await guestSend("act", { token: session.token, args: action });
+    if (!res) {
+      return {
+        ok: false, code, token: session.token, state: latestState,
+        error: "A mesa não respondeu. Confira se quem criou a mesa está com o jogo aberto e tente de novo.",
+      };
+    }
+    if (res.ok && typeof res.version === "number" && latestVersion < res.version) {
+      await waitUntil(() => (latestVersion >= res.version ? latestState : null), 3000);
+    }
+    return { ok: !!res.ok, error: res.error ?? null, code, token: session.token, state: latestState };
+  }
+
+  return { createRoom, joinRoom, getState, watchRoom, act };
+}
+
+// Aba voltou a ficar visível (celular desbloqueado): reconecta os
+// servidores na hora e o anfitrião republica a mesa, para quem
+// está esperando entrar não ficar preso numa conexão morta.
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") wakeOnline();
+  });
+}
+let wakeOnline: () => void = () => {};
+
+// Instância do navegador (localStorage do aparelho).
+export const api = createOnlineApi(
+  typeof localStorage !== "undefined"
+    ? localStorage
+    : { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+);

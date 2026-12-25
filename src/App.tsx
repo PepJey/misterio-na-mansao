@@ -1,0 +1,2788 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "./onlineApi";
+import { mansaoImg, mapaImg, detetiveImg } from "./assets";
+
+// Limites dos campos (os mesmos da versão do Muse).
+const FIELDS = {
+  createRoom: { name: { maxLength: 24, required: true } },
+  joinRoom: { code: { maxLength: 8, required: true } },
+  act: { text: { maxLength: 400 }, reason: { maxLength: 280 } },
+};
+function SafeAreaTopScrim(_: { backgroundColor?: string }) { return null; }
+import {
+  classifyVoice, selectNarratorVoice, voiceKey, NARRATOR_TEST_PHRASE,
+  splitNarration, deliveryFor,
+  type VoiceLike,
+} from "./narratorVoice";
+import { noirMusic, duckMusicForSpeech, resetSpeechDuck } from "./noirMusic";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type S = any;
+
+const PHASE_LABEL: Record<string, string> = {
+  lobby: "Mesa aberta", direcao: "Quem começa escolhe o sentido", evento: "Carta de Evento",
+  turnos: "Investigação — vez de agir", discussao: "Discussão da mesa",
+  interrogacao: "Interrogação com o Detetive", descarte: "Renovar a mão",
+  votacaoEvento: "Evento da votação final", votacao: "Votação final", fim: "Caso encerrado",
+};
+const ROLE_LABEL: Record<string, string> = {
+  detetive: "🕵️ Detetive (mestre da mesa)", assassino: "🔪 Assassino", inocente: "🕯️ Inocente",
+};
+
+// A physical board piece: chess-pawn figurine standing on a square
+// base, in the player's colour, with a soft shadow on the board.
+function PawnFigure({ color, letter, className, style }: S) {
+  return (
+    <svg viewBox="0 0 40 48" aria-hidden className={className} style={style}
+      filter="drop-shadow(0 2px 2px rgba(0,0,0,.55))">
+      <ellipse cx="20" cy="44.5" rx="13" ry="3.2" fill="rgba(0,0,0,.45)" />
+      <polygon points="7,38 33,38 29,33.5 11,33.5" fill={color} stroke="#efe3c8" strokeWidth="1.1" />
+      <polygon points="7,38 33,38 29,33.5 11,33.5" fill="rgba(255,255,255,.28)" />
+      <rect x="7" y="38" width="26" height="6" rx="1.4" fill={color} stroke="#efe3c8" strokeWidth="1.1" />
+      <rect x="7" y="41.5" width="26" height="2.5" fill="rgba(0,0,0,.28)" />
+      <path d="M15.5,33.5 L24.5,33.5 L22.6,24 L17.4,24 Z" fill={color} stroke="#efe3c8" strokeWidth="1.1" />
+      <path d="M20,33.5 L24.5,33.5 L22.6,24 L20,24 Z" fill="rgba(0,0,0,.22)" />
+      <rect x="13.2" y="20.6" width="13.6" height="4.2" rx="2.1" fill={color} stroke="#efe3c8" strokeWidth="1.1" />
+      <circle cx="20" cy="13.5" r="7.6" fill={color} stroke="#efe3c8" strokeWidth="1.2" />
+      <circle cx="17" cy="10.6" r="2.3" fill="rgba(255,255,255,.6)" />
+      {letter && (
+        <text x="20" y="43.1" textAnchor="middle" fontSize="5.6" fontWeight="900" fill="#fff"
+          style={{ paintOrder: "stroke", stroke: "rgba(0,0,0,.55)", strokeWidth: 1.6 }}>{letter}</text>
+      )}
+    </svg>
+  );
+}
+const personalityLabel = (p: S) =>
+  p?.personality ? `${p.personalityInfo?.icon ? `${p.personalityInfo.icon} ` : ""}${p.personality}` : "";
+
+// On (re)joining a room mid-match, only an Event still awaiting its
+// confirmation pops up. An old Event from an earlier round must not
+// reopen over the current phase (it trapped the phone behind a stale
+// card while the game had already moved on to the interrogation).
+const initialSeenEventSeq = (st: S) => {
+  const pending = (st.phase === "evento" && st.eventDrawn) || (st.phase === "votacaoEvento" && st.voteEvent);
+  return pending ? 0 : (st.lastEvent?.seq ?? 0);
+};
+
+function loadSession(): { code: string; token: string; name: string } | null {
+  try {
+    const raw = localStorage.getItem("mansao-session");
+    return raw ? JSON.parse(raw) : null;
+  } catch { return null; }
+}
+
+// Link direto da sala: o endereço deste jogo online com o código da
+// mesa em ?sala=. Quem abrir cai direto na entrada desta mesa — é só
+// escrever o nome. Um link só: quem cria e quem entra pelo link caem
+// na mesma sala, pela internet.
+const PUBLIC_GAME_URL = "https://pepjey.github.io/misterio-na-mansao/";
+const gameUrl = () => {
+  try { return window.location.origin + window.location.pathname; }
+  catch { return PUBLIC_GAME_URL; }
+};
+const roomLink = (code: string) => `${gameUrl()}?sala=${encodeURIComponent(code)}`;
+const inviteTextFor = (code: string) =>
+  `Vem jogar Mistério na Mansão comigo! 🕵️ Entra pelo link da sala: ${roomLink(code)} ` +
+  `— é só escrever seu nome e entrar (código da mesa: ${code}). Sem cadastro. ` +
+  `Um de nós é o Assassino secreto... e o Detetive prende quem tiver menos credibilidade!`;
+function invitedRoomCode(): string {
+  try {
+    const sala = new URLSearchParams(window.location.search).get("sala") ?? "";
+    return sala.trim().toUpperCase().slice(0, 8);
+  } catch { return ""; }
+}
+// Esta é a versão online do jogo (link único na internet): o link da
+// sala sempre cai na mesma mesa de quem criou.
+const isPublicGame = () => true;
+async function copyText(text: string): Promise<boolean> {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch { return false; }
+}
+const isRoomNotFound = (msg?: string | null) =>
+  !!msg && /não encontrada|nao encontrada|não achei essa mesa/i.test(msg);
+
+// Which copy of the game is running, said plainly: inside Muse the
+// rooms are separate from the public link's rooms, so a room link
+// copied here gives "sala não encontrada" to whoever opens it there.
+function CopyBadge() {
+  return (
+    <p role="status" className="rounded-xl border border-[var(--emerald)] bg-[#12291d] px-3 py-2.5 text-center text-[16px] leading-snug">
+      🔗 <strong>Jogo online:</strong> pode mandar o link da sala para as pessoas — todo mundo cai na mesma mesa.
+    </p>
+  );
+}
+
+// "Sala não encontrada" never ends in a dry error: explain in plain
+// Portuguese what probably happened (room created in the other copy,
+// wrong code, old room) and give an exit on the spot — create a new
+// table right here, open the public link (inside Muse), or go back.
+function RoomNotFound({ code, name, setName, onCreate, onBack, creating }: S) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-end bg-black/75 sm:items-center sm:justify-center" role="dialog" aria-modal="true" aria-label="Sala não encontrada">
+      <div className="max-h-[94dvh] w-full overflow-y-auto rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-5 pb-safe-offset-5 text-[var(--text)] sm:max-w-md sm:rounded-3xl sm:border-2">
+        <h2 className="font-display text-3xl font-black">🕯️ Sala não encontrada</h2>
+        <p className="mt-3 text-[18px] leading-snug">
+          Não achei a mesa{" "}
+          <strong className="font-display tracking-[.2em] text-[var(--accent)]">{code}</strong>{" "}
+          aqui. Isso acontece quando:
+        </p>
+        <ul className="mt-2 list-disc space-y-1.5 pl-6 text-[17px] leading-snug">
+          <li>quem criou a mesa <strong>fechou o jogo</strong> — a sala fica online no aparelho de quem criou, enquanto ele estiver com o jogo aberto;</li>
+          <li>o <strong>código foi digitado errado</strong>;</li>
+          <li>ou a mesa é antiga e não existe mais.</li>
+        </ul>
+        <p className="mt-3 text-[18px] leading-snug">
+          Sem problema: <strong>crie uma mesa nova aqui</strong> e mande o link novo para as pessoas —
+          ou volte e confira o código.
+        </p>
+        <div className="mt-3"><CopyBadge /></div>
+        <label className="mt-4 block">
+          <span className="font-display text-sm font-bold tracking-wider text-[var(--accent)]">SEU NOME NA MESA</span>
+          <input aria-label="Seu nome na mesa" value={name} onChange={(e) => setName(e.target.value)} {...FIELDS.createRoom.name}
+            placeholder="Ex.: Yuri" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-4 py-3 text-lg" />
+        </label>
+        {!name.trim() && (
+          <p role="alert" className="mt-2 rounded-lg bg-[#3a1512] px-3 py-2 text-[#f0b8b0]">
+            Escreva seu nome para criar a mesa.
+          </p>
+        )}
+        <div className="mt-4 space-y-2">
+          <button type="button" onClick={onCreate} disabled={creating}
+            className="w-full rounded-2xl bg-[var(--accent)] px-4 py-5 font-display text-2xl font-black text-[var(--on-accent)] disabled:opacity-50">
+            {creating ? "🏰 Criando a mesa…" : "🏰 Criar uma mesa nova aqui"}
+          </button>
+          {!isPublicGame() && (
+            <a href={PUBLIC_GAME_URL} target="_blank" rel="noreferrer"
+              className="block w-full rounded-xl border-2 border-[var(--emerald)] bg-[#12291d] px-4 py-3.5 text-center font-display text-lg font-black text-[#7fc8a4]">
+              🔗 Abrir link público e criar a mesa lá
+            </a>
+          )}
+          <button type="button" onClick={onBack}
+            className="w-full rounded-xl border-2 border-[var(--accent)] bg-[#241a08] px-4 py-3.5 font-display text-lg font-black text-[var(--accent)]">
+            ← Voltar
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// "← Voltar" + "Sair" em TODAS as abas e painéis (pedido do Yuri):
+// Voltar retorna à tela anterior sem perder a partida; Sair sai da mesa
+// (com confirmação) e dá para voltar depois com o código + mesmo nome,
+// retomando personagem, cartas e credibilidade.
+function BackExitRow({ onBack, onExit, backLabel = "← Voltar" }: S) {
+  return (
+    <div className="flex gap-2">
+      <button type="button" onClick={onBack}
+        className="flex-1 rounded-xl border-2 border-[var(--accent)] bg-[#241a08] px-4 py-3 font-display text-lg font-black text-[var(--accent)]">
+        {backLabel}
+      </button>
+      {onExit && (
+        <button type="button" onClick={onExit} aria-label="Sair da mesa"
+          className="flex-1 rounded-xl border-2 border-[var(--blood)] bg-[#2c1714] px-4 py-3 font-display text-lg font-black text-[#f0b8b0]">
+          Sair
+        </button>
+      )}
+    </div>
+  );
+}
+function ExitConfirm({ code, onCancel, onConfirm }: S) {
+  return (
+    <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/75 px-3 pt-3 pb-safe-offset-3 sm:items-center"
+      role="dialog" aria-modal="true" aria-label="Sair da mesa?" onClick={onCancel}>
+      <div className="w-full max-w-md rounded-3xl border-2 border-[var(--blood)] bg-[var(--surface)] p-5 text-[var(--text)]"
+        onClick={(e) => e.stopPropagation()}>
+        <h2 className="font-display text-2xl font-black">Sair da mesa?</h2>
+        <p className="mt-2 text-[18px] leading-snug">
+          Você pode voltar para a mesa{" "}
+          <strong className="font-display tracking-[.2em] text-[var(--accent)]">{code}</strong>{" "}
+          neste aparelho, com o botão <strong>“↩️ Voltar para a mesa”</strong> da tela inicial —
+          seu personagem, suas cartas e sua credibilidade ficam guardados do jeito que estão,
+          e a partida continua para os outros.
+        </p>
+        <div className="mt-4 space-y-2">
+          <button type="button" onClick={onCancel}
+            className="w-full rounded-xl bg-[var(--accent)] px-4 py-3.5 font-display text-lg font-black text-[var(--on-accent)]">
+            ← Voltar ao jogo
+          </button>
+          <button type="button" onClick={onConfirm}
+            className="w-full rounded-xl border-2 border-[var(--blood)] bg-[#2c1714] px-4 py-3.5 font-display text-lg font-black text-[#f0b8b0]">
+            Sair da mesa
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// "Transmitir tabuleiro na TV" — always visible, never buried in a menu:
+// home screen, lobby and during the match. The panel shows the room
+// code huge plus the short steps. There is no public link/QR for the
+// table screen (the game lives inside Muse), and no cast button is
+// promised that the device may not support — code + steps is the path.
+function TransmitPanel({ code, onClose, onOpenTv, onExit }: S) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-40 flex items-end bg-black/70" role="dialog" aria-label="Transmitir tabuleiro na TV" onClick={onClose}>
+      <div className="max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-safe-offset-4 text-[var(--text)]"
+        onClick={(e) => e.stopPropagation()}>
+        <div className="mb-2 flex items-center gap-2">
+          <h2 className="font-display text-xl font-black">📺 Transmitir tabuleiro na TV</h2>
+          <span className="flex-1" />
+          <button type="button" aria-label="Fechar painel de transmissão" onClick={onClose}
+            className="h-10 w-10 rounded-full border border-[var(--border)] text-xl">×</button>
+        </div>
+
+        {code ? (
+          <div className="rounded-2xl border border-[var(--accent)] bg-[var(--bg)] px-4 py-3 text-center">
+            <p className="font-display text-sm font-bold tracking-[.25em] text-[var(--dim)]">CÓDIGO DA MESA</p>
+            <p className="font-display text-6xl font-black tracking-[.25em] text-[var(--accent)]" aria-label={`Código da mesa ${code}`}>{code}</p>
+            <p className="text-base italic text-[var(--dim)]">É esse código que você digita na TV.</p>
+          </div>
+        ) : (
+          <p className="rounded-2xl border border-[var(--border)] bg-[var(--bg)] px-4 py-3 text-[17px] leading-snug">
+            Primeiro <strong>crie uma mesa</strong> (ou entre numa) para receber o <strong>código da sala</strong>.
+            Com o código na mão, é só seguir os passos abaixo na TV.
+          </p>
+        )}
+
+        <ol className="mt-4 list-decimal space-y-2 pl-6 text-[18px] leading-snug">
+          <li>Abra o jogo na <strong>TV</strong> (no navegador da TV) — ou espelhe a tela de outro aparelho para ela.</li>
+          <li>Na tela inicial, escolha <strong>“📺 Tela da mesa na TV”</strong>.</li>
+          <li>Digite o <strong>código da mesa</strong>{code ? <> — <strong className="font-display tracking-[.2em] text-[var(--accent)]">{code}</strong></> : ""} e toque em <strong>“Abrir na TV”</strong>.</li>
+        </ol>
+        <p className="mt-3 text-[17px] leading-snug">
+          Pronto: a TV vira o tabuleiro da mesa — mapa com os peões, Evento, dados, credibilidade e conversa,
+          atualizando sozinha enquanto vocês jogam pelo celular.
+        </p>
+
+        <div className="mt-4 space-y-2">
+          <p className="rounded-xl border border-[var(--emerald)] bg-[#12291d] px-3 py-2.5 text-[17px] leading-snug">
+            ✅ <strong>Tela da mesa na TV:</strong> só aparece o que é público. <strong>As cartas e a identidade de cada um ficam só no celular.</strong>
+          </p>
+          <p className="rounded-xl border border-[var(--blood)] bg-[#2c1714] px-3 py-2.5 text-[17px] leading-snug">
+            ⚠️ <strong>Espelhar a tela do seu celular</strong> (Smart View / Transmitir) mostra <strong>tudo</strong> que está na sua tela —
+            inclusive <strong>suas cartas e sua identidade secreta</strong> — para todo mundo ver. Para jogar, prefira a Tela da mesa com o código.
+          </p>
+        </div>
+
+        <div className="sticky bottom-0 -mx-4 mt-4 bg-[var(--surface)] px-4 pb-1 pt-2">
+          {code && onOpenTv && (
+            <button type="button" onClick={onOpenTv}
+              className="mb-2 w-full rounded-xl bg-[var(--accent)] px-4 py-3.5 font-display text-lg font-bold text-[var(--on-accent)]">
+              📺 Abrir a tela da mesa neste aparelho
+            </button>
+          )}
+          <BackExitRow onBack={onClose} onExit={onExit} backLabel="← Voltar ao jogo" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// "Convidar pessoas para jogar" — organized invite panel: direct room
+// link (code embedded) to copy or send on WhatsApp, room code huge,
+// how many are at the table and how many are missing for the minimum
+// of 4. Whoever opens the link lands on this table's entry and only
+// types a name — no signup.
+function InvitePanel({ code, playerCount, onClose, onExit }: S) {
+  const [copied, setCopied] = useState(false);
+  // Inside Muse the room link points at the public copy, where this
+  // table does not exist: copying is gated behind reading the warning
+  // and the direct way out (create the table on the public link).
+  const [ackWrongCopy, setAckWrongCopy] = useState(false);
+  const gated = !isPublicGame() && !ackWrongCopy;
+  const [copyError, setCopyError] = useState("");
+  const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
+  const missing = Math.max(0, 4 - (playerCount ?? 0));
+  const inviteText = inviteTextFor(code);
+  const link = roomLink(code);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const copyLink = async () => {
+    setCopyError("");
+    if (await copyText(link)) { setLinkCopied(true); return; }
+    const el = document.getElementById("room-link") as HTMLInputElement | null;
+    if (el) { el.focus(); el.select(); }
+    setCopyError("Não consegui copiar sozinho — o link ficou selecionado: segure o dedo nele e toque em Copiar.");
+  };
+  const copyInvite = async () => {
+    setCopyError("");
+    if (await copyText(inviteText)) {
+      setCopied(true);
+    } else {
+      // Clipboard blocked (older webview): select the text so a long
+      // press can copy it by hand.
+      const el = document.getElementById("invite-text") as HTMLTextAreaElement | null;
+      if (el) { el.focus(); el.select(); }
+      setCopyError("Não consegui copiar sozinho — o texto ficou selecionado: segure o dedo nele e toque em Copiar.");
+    }
+  };
+  const shareInvite = async () => {
+    try {
+      await navigator.share({ title: "Mistério na Mansão", text: inviteText });
+    } catch { /* user closed the share sheet — nothing to do */ }
+  };
+  return (
+    <div className="fixed inset-0 z-40 flex items-end bg-black/70" role="dialog" aria-label="Convidar pessoas para jogar" onClick={onClose}>
+      <div className="max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-safe-offset-4 text-[var(--text)]"
+        onClick={(e) => e.stopPropagation()}>
+        <div className="mb-2 flex items-center gap-2">
+          <h2 className="font-display text-xl font-black">✉️ Convidar pessoas para jogar</h2>
+          <span className="flex-1" />
+          <button type="button" aria-label="Fechar painel de convite" onClick={onClose}
+            className="h-10 w-10 rounded-full border border-[var(--border)] text-xl">×</button>
+        </div>
+
+        {!code ? (
+          <>
+            <p className="rounded-2xl border border-[var(--border)] bg-[var(--bg)] px-4 py-3 text-[17px] leading-snug">
+              Primeiro <strong>crie uma mesa</strong> para receber o <strong>código da sala</strong> —
+              ou digite o código de uma mesa já aberta aqui na tela inicial.
+              Com o código, este painel monta o convite pronto para mandar aos amigos.
+              A partida precisa de <strong>pelo menos 4 jogadores</strong> para começar.
+            </p>
+            <div className="mt-3"><BackExitRow onBack={onClose} onExit={onExit} backLabel="← Voltar" /></div>
+          </>
+        ) : (<>
+        <div className="rounded-2xl border border-[var(--accent)] bg-[var(--bg)] px-4 py-3 text-center">
+          <p className="font-display text-sm font-bold tracking-[.25em] text-[var(--dim)]">CÓDIGO DA MESA</p>
+          <p className="font-display text-6xl font-black tracking-[.25em] text-[var(--accent)]" aria-label={`Código da mesa ${code}`}>{code}</p>
+          <p className="text-[17px] leading-snug" role="status">
+            <strong>{playerCount} na mesa</strong>
+            {missing > 0
+              ? <> — <strong className="text-[#f0b8b0]">faltam {missing} para começar</strong> (mínimo 4 jogadores)</>
+              : <> — <strong className="text-[#7fc8a4]">já dá para começar a partida!</strong></>}
+          </p>
+        </div>
+
+        {!isPublicGame() ? (
+          <div className="mt-4 rounded-2xl border-2 border-[var(--blood)] bg-[#2c1714] px-4 py-3">
+            <p className="text-[18px] leading-snug">
+              ⚠️ <strong>Esta mesa foi criada dentro do Muse.</strong> Se você mandar o link da sala daqui,
+              quem abrir vai ver <strong>“sala não encontrada”</strong> — dentro do Muse e no link público
+              as mesas são separadas.
+            </p>
+            <p className="mt-2 text-[17px] leading-snug">
+              Para as pessoas entrarem, a mesa tem que ser <strong>criada pelo link público</strong>:
+              abra o link público, crie a mesa lá e copie o link da sala de lá.
+            </p>
+            <a href={PUBLIC_GAME_URL} target="_blank" rel="noreferrer"
+              className="mt-3 block w-full rounded-xl bg-[var(--emerald)] px-4 py-4 text-center font-display text-lg font-black text-white">
+              🔗 Abrir link público e criar a mesa lá
+            </a>
+            {!ackWrongCopy && (
+              <button type="button" onClick={() => setAckWrongCopy(true)}
+                className="mt-2 w-full rounded-xl border border-[var(--border)] bg-transparent px-4 py-2.5 text-[16px] underline">
+                Entendi — mostrar o link mesmo assim
+              </button>
+            )}
+          </div>
+        ) : (<>
+          <p className="mt-4 text-[17px] leading-snug">
+            Mande o <strong>link da sala</strong> para as pessoas: quem abrir cai direto nesta mesa,
+            só escreve o nome e entra — sem cadastro.
+          </p>
+          <p className="mt-2 rounded-xl border border-[var(--accent)] bg-[#241a08] px-3 py-2.5 text-[16px] leading-snug">
+            📱 <strong>Mantenha o jogo aberto neste aparelho</strong> enquanto jogam: a mesa fica online por aqui.
+            Se fechar, é só abrir de novo que a mesma mesa volta, com o mesmo código.
+          </p>
+        </>)}
+        <label className="mt-2 block">
+          <span className="font-display text-sm font-bold tracking-wider text-[var(--accent)]">LINK DA SALA</span>
+          <input id="room-link" aria-label="Link da sala" readOnly value={link}
+            onFocus={(e) => e.target.select()}
+            className="mt-1 w-full rounded-xl border border-[var(--accent)] bg-[var(--bg)] px-3 py-2.5 text-[15px] leading-snug text-[var(--accent)]" />
+        </label>
+        {linkCopied && <p role="status" className="mt-2 rounded-lg border border-[var(--emerald)] bg-[#12291d] px-3 py-2 text-[16px]">✅ Link da sala copiado! Agora é só colar onde quiser mandar.</p>}
+        <label className="mt-2 block">
+          <span className="font-display text-sm font-bold tracking-wider text-[var(--accent)]">TEXTO DO CONVITE</span>
+          <textarea id="invite-text" aria-label="Texto do convite" readOnly value={inviteText} rows={4}
+            className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[16px] leading-snug" />
+        </label>
+        {copied && <p role="status" className="mt-2 rounded-lg border border-[var(--emerald)] bg-[#12291d] px-3 py-2 text-[16px]">✅ Convite copiado! Agora é só colar onde quiser mandar.</p>}
+        {copyError && <p role="alert" className="mt-2 rounded-lg bg-[#3a1512] px-3 py-2 text-[16px] text-[#f0b8b0]">{copyError}</p>}
+
+        <div className="mt-3 space-y-2">
+          {gated && (
+            <p role="status" className="rounded-lg border border-[var(--accent)] bg-[#241a08] px-3 py-2 text-center text-[16px] leading-snug">
+              Os botões de copiar liberam depois do aviso acima — para ninguém receber um link que dá “sala não encontrada”.
+            </p>
+          )}
+          <button type="button" onClick={copyLink} disabled={gated}
+            className="w-full rounded-xl bg-[var(--accent)] px-4 py-3.5 font-display text-lg font-black text-[var(--on-accent)] disabled:opacity-40">
+            🔗 Copiar link da sala
+          </button>
+          <button type="button" onClick={copyInvite} disabled={gated}
+            className="w-full rounded-xl border-2 border-[var(--accent)] bg-[#241a08] px-4 py-3.5 font-display text-lg font-black text-[var(--accent)] disabled:opacity-40">
+            📋 Copiar convite
+          </button>
+          {canShare && (
+            <button type="button" onClick={shareInvite} disabled={gated}
+              className="w-full rounded-xl border-2 border-[var(--accent)] bg-[#241a08] px-4 py-3.5 font-display text-lg font-black text-[var(--accent)] disabled:opacity-40">
+              📤 Compartilhar convite
+            </button>
+          )}
+          {gated ? (
+            <button type="button" disabled
+              className="w-full rounded-xl border border-[var(--emerald)] bg-[#12291d] px-4 py-3.5 font-display text-lg font-black text-[#7fc8a4] disabled:opacity-40">
+              💬 Mandar convite no WhatsApp
+            </button>
+          ) : (
+            <a href={`https://wa.me/?text=${encodeURIComponent(inviteText)}`} target="_blank" rel="noreferrer"
+              className="block w-full rounded-xl border border-[var(--emerald)] bg-[#12291d] px-4 py-3.5 text-center font-display text-lg font-black text-[#7fc8a4]">
+              💬 Mandar convite no WhatsApp
+            </a>
+          )}
+          <BackExitRow onBack={onClose} onExit={onExit} backLabel="← Voltar à mesa" />
+        </div>
+        </>)}
+      </div>
+    </div>
+  );
+}
+
+function loadLastTable(): { code: string; name: string; token?: string } | null {
+  try {
+    const raw = localStorage.getItem("mansao-ultima-mesa");
+    return raw ? JSON.parse(raw) : null;
+  } catch { return null; }
+}
+
+export function App() {
+  const queryClient = useQueryClient();
+  const [invitedCode, setInvitedCode] = useState(invitedRoomCode);
+  const [lastTable, setLastTable] = useState(loadLastTable);
+  const [atHome, setAtHome] = useState(false);
+  const [homeExitConfirm, setHomeExitConfirm] = useState(false);
+  const [session, setSession] = useState(() => {
+    const saved = loadSession();
+    // Opened through a room link for a different table: land on that
+    // table's entry instead of resuming the old session.
+    return saved && invitedCode && saved.code !== invitedCode ? null : saved;
+  });
+  const [name, setName] = useState(session?.name ?? loadSession()?.name ?? loadLastTable()?.name ?? "");
+  const [joinCode, setJoinCode] = useState(invitedCode || loadLastTable()?.code || "");
+  const [homeError, setHomeError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [tvCode, setTvCode] = useState<string | null>(null);
+  const [homeMode, setHomeMode] = useState<"jogar" | "tv">("jogar");
+  const [transmitOpen, setTransmitOpen] = useState(false);
+  // Home has only two big paths (Yuri): invite people, or fill with
+  // robots and play. Inviting creates the table and opens the invite
+  // panel as soon as the lobby loads; robots create + fill + start.
+  const [inviteOnEnter, setInviteOnEnter] = useState<string | null>(null);
+  const [homeBusy, setHomeBusy] = useState<null | "invite" | "robots">(null);
+  const [notFound, setNotFound] = useState<string | null>(null);
+  const [howOpen, setHowOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [entering, setEntering] = useState(false);
+  const tvQuery = useQuery({
+    queryKey: ["mansao-tv", tvCode],
+    queryFn: () => api.watchRoom({ code: tvCode! }),
+    enabled: !!tvCode,
+    refetchInterval: 2500,
+  });
+
+  const stateQuery = useQuery({
+    queryKey: ["mansao", session?.code, session?.token],
+    queryFn: () => api.getState({ code: session!.code, token: session!.token }),
+    enabled: !!session,
+    refetchInterval: 2500,
+  });
+  const st: S = stateQuery.data?.state ?? null;
+
+  const act = useMutation({
+    mutationFn: (args: S) => api.act({ code: session!.code, token: session!.token, ...args }),
+    onSuccess: (res) => {
+      if (!res.ok && res.error) setNotice(res.error);
+      else setNotice("");
+      // Apply the returned state at once (robot added, match started)
+      // instead of waiting for the next poll.
+      if (session) queryClient.setQueryData(["mansao", session.code, session.token], res);
+      queryClient.invalidateQueries({ queryKey: ["mansao"] });
+    },
+    onError: (e) => setNotice(`Não deu para fazer isso agora: ${String(e)}`),
+  });
+  const doAct = (type: string, extra: S = {}) => act.mutate({ type, ...extra });
+
+  const adoptSession = (res: S, playerName: string) => {
+    const s = { code: res.code, token: res.token, name: playerName };
+    localStorage.setItem("mansao-session", JSON.stringify(s));
+    localStorage.setItem("mansao-ultima-mesa", JSON.stringify({ code: res.code, name: playerName, token: res.token }));
+    setLastTable({ code: res.code, name: playerName, token: res.token });
+    setJoinCode(res.code);
+    setAtHome(false);
+    // Show the returned state at once (lobby for the invite, match
+    // already started with robots) instead of a loading screen.
+    if (res.state) queryClient.setQueryData(["mansao", res.code, res.token], res);
+    setSession(s);
+  };
+  // The two big home buttons, one tap each:
+  // invite → create the table and open the invite (link/code/WhatsApp);
+  // robots → create, fill to the minimum of 4 and start the match.
+  const startHome = async (mode: "invite" | "robots") => {
+    setHomeError("");
+    if (!name.trim()) { setHomeError("Escreva seu nome primeiro, aqui em cima."); return; }
+    if (homeBusy) return;
+    setHomeBusy(mode);
+    try {
+      const res = await api.createRoom({ name: name.trim(), withRobots: mode === "robots" });
+      if (!res.ok || !res.token) { setHomeError(res.error ?? "Não deu para criar a mesa. Tente de novo."); return; }
+      setInviteOnEnter(mode === "invite" ? res.code : null);
+      adoptSession(res, name.trim());
+    } catch (e) {
+      setHomeError(`Não deu para criar a mesa agora: ${String(e)}`);
+    } finally { setHomeBusy(null); }
+  };
+  const enter = async () => {
+    setHomeError("");
+    if (!name.trim()) { setHomeError("Escreva seu nome para sentar à mesa."); return; }
+    if (!joinCode.trim()) { setHomeError("Escreva o código da mesa do convite."); return; }
+    if (entering) return;
+    setEntering(true);
+    try {
+      const last = loadLastTable();
+      const resumeToken = last && last.code === joinCode.trim().toUpperCase()
+        && last.name.toLowerCase() === name.trim().toLowerCase() ? last.token : undefined;
+      const res = await api.joinRoom({ code: joinCode.trim().toUpperCase(), name: name.trim(), token: resumeToken });
+      if (!res.ok || !res.token) {
+        if (isRoomNotFound(res.error)) setNotFound(joinCode.trim().toUpperCase());
+        else setHomeError(res.error ?? "Não deu para entrar.");
+        return;
+      }
+      setInviteOnEnter(null);
+      adoptSession(res, name.trim());
+    } catch (e) {
+      setHomeError(`Não deu para entrar agora: ${String(e)}`);
+    } finally { setEntering(false); }
+  };
+  // Exit from "sala não encontrada": create a fresh table right here,
+  // in this copy of the game, with the name already on screen.
+  const createHere = async () => {
+    if (!name.trim()) { setHomeError("Escreva seu nome para criar a mesa."); return; }
+    setCreating(true);
+    try {
+      const res = await api.createRoom({ name: name.trim() });
+      if (!res.ok || !res.token) { setHomeError(res.error ?? "Não deu para criar a mesa."); return; }
+      const s = { code: res.code, token: res.token, name: name.trim() };
+      localStorage.setItem("mansao-session", JSON.stringify(s));
+      localStorage.setItem("mansao-ultima-mesa", JSON.stringify({ code: res.code, name: name.trim(), token: res.token }));
+      setLastTable({ code: res.code, name: name.trim(), token: res.token });
+      setNotFound(null);
+      setInviteOnEnter(null);
+      setInvitedCode("");
+      setTvCode(null);
+      setHomeError("");
+      setAtHome(false);
+      setSession(s);
+    } catch (e) {
+      setHomeError(`Não deu para criar a mesa agora: ${String(e)}`);
+    } finally { setCreating(false); }
+  };
+  // Voltar para a mesma mesa depois de sair: código + mesmo nome retomam
+  // o personagem (cartas, credibilidade) onde estava — o servidor
+  // reconhece o nome e devolve o mesmo jogador, mesmo no meio da partida.
+  const resumeLastTable = async () => {
+    if (!lastTable) return;
+    setHomeError("");
+    try {
+      const res = await api.joinRoom({ code: lastTable.code, name: lastTable.name, token: lastTable.token });
+      if (!res.ok || !res.token) {
+        if (isRoomNotFound(res.error)) setNotFound(lastTable.code);
+        else setHomeError(res.error ?? "Não deu para voltar à mesa.");
+        return;
+      }
+      const s = { code: res.code, token: res.token, name: lastTable.name };
+      localStorage.setItem("mansao-session", JSON.stringify(s));
+      setName(lastTable.name);
+      setJoinCode(res.code);
+      setAtHome(false);
+      setSession(s);
+    } catch (e) {
+      setHomeError(`Não deu para voltar à mesa agora: ${String(e)}`);
+    }
+  };
+  const leave = () => {
+    if (session) {
+      const last = { code: session.code, name: session.name, token: session.token };
+      try { localStorage.setItem("mansao-ultima-mesa", JSON.stringify(last)); } catch { /* ignore */ }
+      setLastTable(last);
+      setName(session.name);
+      setJoinCode(session.code);
+    }
+    localStorage.removeItem("mansao-session");
+    setInviteOnEnter(null);
+    setHomeExitConfirm(false);
+    setAtHome(false);
+    setSession(null);
+  };
+
+  if (tvCode) {
+    const tvSt: S = tvQuery.data?.state ?? null;
+    if (tvQuery.data && !tvQuery.data.ok) {
+      return (
+        <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+          <RoomNotFound code={tvCode} name={name} setName={setName} creating={creating}
+            onCreate={createHere} onBack={() => setTvCode(null)} />
+        </div>
+      );
+    }
+    if (!tvSt) return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[var(--bg)] px-6 text-center text-[var(--text)]">
+        <p className="font-display text-2xl">🕯️ Abrindo a tela da mesa…</p>
+        <button type="button" onClick={() => setTvCode(null)} className="rounded-xl border-2 border-[var(--accent)] bg-[#241a08] px-6 py-3 font-display text-lg font-black text-[var(--accent)]">← Voltar</button>
+      </div>
+    );
+    return <TvScreen st={tvSt} code={tvCode} leave={() => setTvCode(null)} />;
+  }
+
+  if (!session || atHome) {
+    return (
+      <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+        <SafeAreaTopScrim backgroundColor="var(--bg)" />
+        <main className="mx-auto max-w-md px-4 pb-safe-offset-10">
+          <div className="relative -mx-4 overflow-hidden">
+            <img src={mansaoImg} alt="Salão gótico da mansão à luz de velas, com escadaria e mesa de investigação" className="h-28 w-full object-cover" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg)] via-transparent to-transparent" />
+            <div className="absolute inset-x-0 bottom-2 text-center">
+              <p className="candle text-2xl" aria-hidden>🕯️</p>
+              <h1 className="font-display text-3xl font-black tracking-wide text-[#efe3c8] drop-shadow">Mistério na Mansão</h1>
+              <p className="text-base italic text-[var(--dim)]">Um de vocês é o Assassino. Descubra quem.</p>
+            </div>
+          </div>
+
+          {/* Which copy is running, one small line — the full warning
+              lives in the invite panel, before any link is copied. */}
+          {!invitedCode && homeMode === "jogar" && (
+            isPublicGame() ? (
+              <p role="status" className="mt-2 text-center text-[14px] text-[#7fc8a4]">
+                🔗 Jogo online: um link só, todo mundo na mesma mesa.
+              </p>
+            ) : (
+              <p role="status" className="mt-2 text-center text-[14px] leading-snug text-[var(--dim)]">
+                📱 Dentro do Muse. Para jogar com pessoas,{" "}
+                <a href={PUBLIC_GAME_URL} target="_blank" rel="noreferrer" className="font-bold text-[#7fc8a4] underline">
+                  crie a mesa pelo link público
+                </a>.
+              </p>
+            )
+          )}
+
+          {invitedCode ? (
+          /* Link da sala: só o nome e já está no jogo (Yuri).
+             Sem código, sem cadastro, sem tela extra no meio. */
+          <form aria-label="Entrar no jogo" className="mt-4 space-y-4"
+            onSubmit={(e) => { e.preventDefault(); void enter(); }}>
+            <div className="rounded-2xl border-2 border-[var(--accent)] bg-[#241a08] px-4 py-4 text-center">
+              <p className="font-display text-2xl font-black leading-tight">🕵️ Você foi convidado para jogar</p>
+              <p className="mt-1 text-base italic text-[var(--dim)]">Coloca seu nome e já está no jogo, na mesa de quem te convidou.</p>
+            </div>
+            <label className="block">
+              <span className="font-display text-sm font-bold tracking-wider text-[var(--accent)]">SEU NOME</span>
+              <input aria-label="Seu nome" value={name} onChange={(e) => setName(e.target.value)} {...FIELDS.createRoom.name}
+                autoFocus autoComplete="name" enterKeyHint="go"
+                placeholder="Ex.: Maria" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-4 text-xl" />
+            </label>
+            <button type="submit" disabled={entering}
+              className="w-full rounded-2xl bg-[var(--accent)] px-4 py-5 font-display text-2xl font-black text-[var(--on-accent)] disabled:opacity-60">
+              {entering ? "🕯️ Entrando na mesa…" : "▶️ Entrar no jogo"}
+            </button>
+            <p className="text-center text-[15px] italic text-[var(--dim)]">
+              Saiu e voltou? Entre com o <strong>mesmo nome</strong> que seu bonequinho continua lá.
+            </p>
+            <button type="button" onClick={() => setInvitedCode("")}
+              className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 font-display text-base font-bold">
+              ← Voltar
+            </button>
+            {homeError && <p role="alert" className="rounded-lg bg-[#3a1512] px-3 py-2 text-[#f0b8b0]">{homeError}</p>}
+          </form>
+          ) : homeMode === "tv" ? (
+            <section aria-label="Tela da mesa na TV" className="mt-4 space-y-4">
+              <p className="text-[17px] leading-snug">
+                Digite o código da mesa. Na TV só aparece o público — <strong>as cartas ficam no celular</strong>.
+              </p>
+              <div className="flex gap-2">
+                <input aria-label="Código da sala para a TV" value={joinCode} onChange={(e) => setJoinCode(e.target.value.toUpperCase())} {...FIELDS.joinRoom.code}
+                  placeholder="CÓDIGO" className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-center font-display text-lg font-bold tracking-[.3em]" />
+                <button type="button" onClick={() => { if (joinCode.trim()) setTvCode(joinCode.trim().toUpperCase()); else setHomeError("Escreva o código da mesa."); }}
+                  className="rounded-xl bg-[var(--accent)] px-5 py-3 font-display font-bold text-[var(--on-accent)]">
+                  Abrir na TV
+                </button>
+              </div>
+              {homeError && <p role="alert" className="rounded-lg bg-[#3a1512] px-3 py-2 text-[#f0b8b0]">{homeError}</p>}
+              <button type="button" onClick={() => setHomeMode("jogar")}
+                className="w-full rounded-xl border-2 border-[var(--accent)] bg-[#241a08] px-4 py-3 font-display text-lg font-black text-[var(--accent)]">
+                ← Voltar
+              </button>
+            </section>
+          ) : (
+          <section aria-label="Jogar" className="mt-3">
+            <label className="block">
+              <span className="font-display text-sm font-bold tracking-wider text-[var(--accent)]">SEU NOME</span>
+              <input aria-label="Seu nome na mesa" value={name} onChange={(e) => setName(e.target.value)} {...FIELDS.createRoom.name}
+                placeholder="Ex.: Yuri" className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3.5 text-lg" />
+            </label>
+
+            {/* Só dois caminhos grandes (pedido do Yuri): convidar
+                pessoas ou completar com robôs. Um toque cada. */}
+            <button type="button" onClick={() => startHome("invite")} disabled={!!homeBusy}
+              className="mt-4 w-full rounded-2xl bg-[var(--accent)] px-4 py-5 text-center text-[var(--on-accent)] disabled:opacity-60">
+              <span className="block font-display text-[22px] font-black leading-tight">
+                {homeBusy === "invite" ? "✉️ Criando a mesa…" : "✉️ Convidar pessoas para jogar"}
+              </span>
+              <span className="mt-1 block text-[15px] leading-snug opacity-80">
+                Cria a mesa e abre o link para mandar no WhatsApp
+              </span>
+            </button>
+            <button type="button" onClick={() => startHome("robots")} disabled={!!homeBusy}
+              className="mt-3 w-full rounded-2xl border-2 border-[var(--emerald)] bg-[#12291d] px-4 py-5 text-center text-[#a8dfc2] disabled:opacity-60">
+              <span className="block font-display text-[22px] font-black leading-tight">
+                {homeBusy === "robots" ? "🤖 Completando com robôs…" : "🤖 Completar com robôs e jogar"}
+              </span>
+              <span className="mt-1 block text-[15px] leading-snug opacity-80">
+                Cria a mesa, completa até 4 e já começa a partida
+              </span>
+            </button>
+
+            {homeError && (
+              <p role="alert" className="mt-3 rounded-xl bg-[#3a1512] px-3 py-2.5 text-center text-[#f0b8b0]">{homeError}</p>
+            )}
+
+            {/* Embaixo, pequeno: quem recebeu convite entra com o
+                código; voltar para a mesa, TV e Como jogar. */}
+            <div className="mt-7 flex items-center gap-3 text-[14px] text-[var(--dim)]">
+              <span className="h-px flex-1 bg-[var(--border)]" />recebeu um convite?<span className="h-px flex-1 bg-[var(--border)]" />
+            </div>
+            <div className="mt-2.5 flex gap-2">
+              <input aria-label="Código da sala" value={joinCode} onChange={(e) => setJoinCode(e.target.value.toUpperCase())} {...FIELDS.joinRoom.code}
+                placeholder="CÓDIGO" className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-center font-display text-base font-bold tracking-[.3em]" />
+              <button type="button" onClick={enter}
+                className="rounded-xl border border-[var(--accent)] bg-[#241a08] px-5 py-2.5 font-display text-base font-black text-[var(--accent)]">
+                Entrar
+              </button>
+            </div>
+
+            {session && atHome && (
+              <div className="mt-3 flex gap-2">
+                <button type="button" onClick={() => setAtHome(false)}
+                  className="flex-1 rounded-xl border border-[var(--accent)] bg-[#241a08] px-3 py-2.5 font-display text-sm font-black text-[var(--accent)]">
+                  ▶️ Continuar na mesa {session.code}
+                </button>
+                <button type="button" onClick={() => setHomeExitConfirm(true)}
+                  className="rounded-xl border border-[var(--blood)] bg-[#2c1714] px-4 py-2.5 font-display text-sm font-black text-[#f0b8b0]">
+                  Sair
+                </button>
+              </div>
+            )}
+            {!session && lastTable && (
+              <button type="button" onClick={resumeLastTable}
+                className="mt-3 w-full rounded-xl border border-[var(--accent)] bg-[#241a08] px-3 py-2.5 font-display text-sm font-black text-[var(--accent)]">
+                ↩️ Voltar para a mesa {lastTable.code} como {lastTable.name}
+              </button>
+            )}
+
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => setTransmitOpen(true)}
+                className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2 py-2.5 font-display text-sm font-bold">
+                📺 Transmitir na TV
+              </button>
+              <button type="button" onClick={() => setHowOpen(true)}
+                className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2 py-2.5 font-display text-sm font-bold">
+                ❓ Como jogar
+              </button>
+            </div>
+            <button type="button" onClick={() => setHomeMode("tv")}
+              className="mt-2 w-full text-center text-[14px] text-[var(--dim)] underline">
+              Abrir a tela da mesa na TV neste aparelho
+            </button>
+          </section>
+          )}
+
+        </main>
+        {howOpen && (
+          <div className="fixed inset-0 z-40 flex items-end bg-black/70" role="dialog" aria-label="Como jogar" onClick={() => setHowOpen(false)}>
+            <div className="max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-safe-offset-4 text-[var(--text)]"
+              onClick={(e) => e.stopPropagation()}>
+              <div className="mb-2 flex items-center gap-2">
+                <h2 className="font-display text-xl font-black">❓ Como jogar</h2>
+                <span className="flex-1" />
+                <button type="button" aria-label="Fechar como jogar" onClick={() => setHowOpen(false)}
+                  className="h-10 w-10 rounded-full border border-[var(--border)] text-xl">×</button>
+              </div>
+              <ol className="list-decimal space-y-1.5 pl-6 text-[17px] leading-snug">
+                <li>Um é o <strong>Detetive</strong>. Entre os outros, um é o <strong>Assassino</strong> secreto.</li>
+                <li>Ande pela mansão, ache <strong>provas</strong>, esconda ou entregue ao Detetive.</li>
+                <li>Converse, blefe e use suas <strong>cartas</strong>.</li>
+                <li>No fim, a mesa vota — mas o Detetive prende quem tiver <strong>menos credibilidade ⭐</strong>.</li>
+                <li>Sozinho? Toque em <strong>🤖 Completar com robôs e jogar</strong> na tela inicial.</li>
+              </ol>
+              <div className="mt-4"><RulesText /></div>
+              <div className="mt-3"><BackExitRow onBack={() => setHowOpen(false)} backLabel="← Voltar" /></div>
+            </div>
+          </div>
+        )}
+        {notFound && (
+          <RoomNotFound code={notFound} name={name} setName={setName} creating={creating}
+            onCreate={createHere} onBack={() => setNotFound(null)} />
+        )}
+        {transmitOpen && (
+          <TransmitPanel
+            code={joinCode.trim() ? joinCode.trim().toUpperCase() : null}
+            onClose={() => setTransmitOpen(false)}
+            onOpenTv={joinCode.trim() ? () => { setTransmitOpen(false); setTvCode(joinCode.trim().toUpperCase()); } : null}
+            onExit={session ? () => { setTransmitOpen(false); setHomeExitConfirm(true); } : undefined}
+          />
+        )}
+        {homeExitConfirm && session && (
+          <ExitConfirm code={session.code} onCancel={() => setHomeExitConfirm(false)} onConfirm={leave} />
+        )}
+      </div>
+    );
+  }
+
+  if (stateQuery.isPending || !st) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[var(--bg)] px-6 text-center text-[var(--text)]">
+        <p className="font-display text-lg">🕯️ Abrindo a mansão…</p>
+        <div className="w-full max-w-sm">
+          <BackExitRow onBack={() => setAtHome(true)} onExit={leave} backLabel="← Voltar" />
+        </div>
+      </div>
+    );
+  }
+  if (stateQuery.data && !stateQuery.data.ok) {
+    if (isRoomNotFound(stateQuery.data.error)) {
+      return (
+        <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+          <RoomNotFound code={session.code} name={name} setName={setName} creating={creating}
+            onCreate={createHere} onBack={leave} />
+        </div>
+      );
+    }
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[var(--bg)] px-6 text-center text-[var(--text)]">
+        <p className="text-lg">{stateQuery.data.error}</p>
+        <button type="button" onClick={leave} className="rounded-xl bg-[var(--accent)] px-5 py-3 font-display font-bold text-[var(--on-accent)]">← Voltar ao início</button>
+      </div>
+    );
+  }
+
+  return (
+    <Game key={session.code} st={st} code={session.code} doAct={doAct} busy={act.isPending} notice={notice}
+      leave={leave} onBack={() => setAtHome(true)}
+      initialInviteOpen={inviteOnEnter === session.code}
+      onInviteClosed={() => setInviteOnEnter(null)} />
+  );
+}
+
+
+// ------------------------------------------------------------------ narration
+// Spoken narration in a deep, calm, serious male voice — Nanami /
+// Dumbledore style (style only, never a clone of a dubber). The voice
+// selector in narratorVoice.ts never auto-picks a known-female voice
+// (the old fallback grabbed the female Google voice on Android); with
+// no male pt voice on the device it drops the pitch hard and the voice
+// panel warns about it. Only public biography entries are narrated —
+// never identities, hands or hidden proofs.
+function narrationText(text: string): string {
+  return text
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, "")
+    .replace(/\s*[·—]\s*/g, ", ")
+    .replace(/(\d)\s*-\s*(\d)/g, "$1 e $2")
+    .replace(/([.!?])\s+/g, "$1 ... ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
+}
+function useNarration(st: S) {
+  const [on, setOn] = useState(() => { try { return localStorage.getItem("mansao-narracao") === "1"; } catch { return false; } });
+  const [voices, setVoices] = useState<VoiceLike[]>([]);
+  const [savedKey, setSavedKey] = useState<string | null>(() => {
+    try { return localStorage.getItem("mansao-voz-narrador"); } catch { return null; }
+  });
+  const lastSeq = useRef<number | null>(null);
+  const voicesRef = useRef<VoiceLike[]>([]);
+  const savedRef = useRef<string | null>(savedKey);
+  savedRef.current = savedKey;
+
+  // Device voices load asynchronously (voiceschanged), especially on
+  // Android; keep listening and retry briefly so the male voice is
+  // found before the first line is spoken.
+  useEffect(() => {
+    if (!("speechSynthesis" in window)) return;
+    const load = () => {
+      const list = window.speechSynthesis.getVoices().map((v) => ({
+        name: v.name, lang: v.lang, localService: v.localService, default: v.default,
+      }));
+      if (list.length) { voicesRef.current = list; setVoices(list); }
+    };
+    load();
+    window.speechSynthesis.addEventListener?.("voiceschanged", load);
+    const timers = [300, 900, 2000].map((ms) => setTimeout(load, ms));
+    return () => {
+      window.speechSynthesis.removeEventListener?.("voiceschanged", load);
+      timers.forEach(clearTimeout);
+    };
+  }, []);
+
+  const selection = selectNarratorVoice(voices, savedKey);
+
+  const speakNow = (text: string) => {
+    try {
+      const clean = narrationText(text);
+      if (!clean || !("speechSynthesis" in window)) return;
+      const sel = selectNarratorVoice(voicesRef.current, savedRef.current);
+      const real = sel.voice
+        ? window.speechSynthesis.getVoices()
+            .find((v) => v.name === sel.voice!.name && v.lang === sel.voice!.lang)
+        : undefined;
+      // Human delivery: short chained phrases with natural pauses
+      // between them, tone shifting with the moment (suspense at the
+      // Event, tension at an arrest, solemnity at the final story) —
+      // never one giant robotic read.
+      const delivery = deliveryFor(clean, { pitch: sel.pitch, rate: sel.rate });
+      for (const phrase of splitNarration(clean)) {
+        const u = new SpeechSynthesisUtterance(phrase);
+        u.lang = sel.voice?.lang?.toLowerCase().startsWith("pt") ? sel.voice.lang : "pt-BR";
+        if (real) u.voice = real;
+        u.pitch = delivery.pitch;
+        u.rate = delivery.rate;
+        u.onstart = () => duckMusicForSpeech(true);
+        u.onend = () => duckMusicForSpeech(false);
+        u.onerror = () => duckMusicForSpeech(false);
+        window.speechSynthesis.speak(u);
+      }
+    } catch { /* narration is optional */ }
+  };
+  const speak = (text: string) => {
+    // Voices not loaded yet: wait for them (briefly) instead of letting
+    // the device default — the female Google voice — speak untreated.
+    if ("speechSynthesis" in window && !voicesRef.current.length) {
+      let done = false;
+      const go = () => { if (!done) { done = true; speakNow(text); } };
+      const onVoices = () => {
+        const list = window.speechSynthesis.getVoices();
+        if (list.length) {
+          voicesRef.current = list.map((v) => ({
+            name: v.name, lang: v.lang, localService: v.localService, default: v.default,
+          }));
+          setVoices(voicesRef.current);
+        }
+        window.speechSynthesis.removeEventListener?.("voiceschanged", onVoices);
+        go();
+      };
+      window.speechSynthesis.addEventListener?.("voiceschanged", onVoices);
+      setTimeout(go, 1200);
+      return;
+    }
+    speakNow(text);
+  };
+
+  useEffect(() => {
+    const entries: S[] = st?.biography ?? [];
+    const maxSeq = entries.length ? entries[entries.length - 1].seq : 0;
+    if (lastSeq.current === null) { lastSeq.current = maxSeq; return; }
+    if (!on) { lastSeq.current = maxSeq; return; }
+    const fresh = entries.filter((b: S) => b.seq > (lastSeq.current ?? 0) && b.kind !== "fala");
+    lastSeq.current = maxSeq;
+    // Narrate the newest important beats, oldest first, capped so the
+    // voice never falls far behind the table.
+    for (const b of fresh.slice(-3)) speak(b.text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [st?.biography, on]);
+
+  const toggle = () => {
+    const next = !on;
+    setOn(next);
+    try { localStorage.setItem("mansao-narracao", next ? "1" : "0"); } catch { /* ignore */ }
+    try {
+      if (!next) { window.speechSynthesis.cancel(); resetSpeechDuck(); }
+      else speak("Narração ligada. Naquela noite, a mansão guardava um segredo... e a mesa vai descobri-lo.");
+    } catch { /* ignore */ }
+  };
+  const testVoice = () => {
+    try { window.speechSynthesis.cancel(); resetSpeechDuck(); } catch { /* ignore */ }
+    speak(NARRATOR_TEST_PHRASE);
+  };
+  const chooseVoice = (key: string | null) => {
+    setSavedKey(key);
+    savedRef.current = key;
+    try {
+      if (key) localStorage.setItem("mansao-voz-narrador", key);
+      else localStorage.removeItem("mansao-voz-narrador");
+    } catch { /* ignore */ }
+    try { window.speechSynthesis.cancel(); resetSpeechDuck(); } catch { /* ignore */ }
+    speak(NARRATOR_TEST_PHRASE);
+  };
+  return { on, toggle, voices, selection, savedKey, chooseVoice, testVoice };
+}
+
+// Detective-noir background music (original, generated in-game).
+// Starts only after a player tap; if it was left on, the first tap
+// anywhere resumes it. Tension lifts at the Event, interrogation and
+// the final vote, without fighting the table's conversation.
+function useMusic(st: S) {
+  const [on, setOn] = useState(() => {
+    try { return localStorage.getItem("mansao-musica") === "1"; } catch { return false; }
+  });
+  const [volume, setVolume] = useState(() => {
+    try {
+      const v = Number(localStorage.getItem("mansao-musica-volume"));
+      return Number.isFinite(v) && v > 0 ? Math.min(1, v) : 0.35;
+    } catch { return 0.35; }
+  });
+  useEffect(() => { noirMusic.setVolume(volume); }, [volume]);
+  useEffect(() => {
+    const phase = st?.phase;
+    const tension = phase === "votacao" || phase === "votacaoEvento" ? 0.9
+      : phase === "interrogacao" ? 0.7
+      : phase === "evento" ? 0.55
+      : phase === "fim" ? 0.35
+      : 0.25;
+    noirMusic.setTension(tension);
+  }, [st?.phase]);
+  useEffect(() => {
+    if (!on || noirMusic.playing) return;
+    const resume = () => { noirMusic.start(); };
+    window.addEventListener("pointerdown", resume, { once: true });
+    return () => window.removeEventListener("pointerdown", resume);
+  }, [on]);
+  const toggle = () => {
+    const next = !on;
+    setOn(next);
+    try { localStorage.setItem("mansao-musica", next ? "1" : "0"); } catch { /* ignore */ }
+    if (next) noirMusic.start();
+    else noirMusic.stop();
+  };
+  const changeVolume = (v: number) => {
+    setVolume(v);
+    try { localStorage.setItem("mansao-musica-volume", String(v)); } catch { /* ignore */ }
+  };
+  return { on, toggle, volume, changeVolume };
+}
+
+function NarrationControls({ narration, music, onExit }: S) {
+  const [panelOpen, setPanelOpen] = useState(false);
+  const { on, toggle, voices, selection, savedKey, chooseVoice, testVoice } = narration;
+  const ptVoices = voices.filter((v: VoiceLike) => v.lang.toLowerCase().startsWith("pt"));
+  const listed: VoiceLike[] = ptVoices.length ? ptVoices : voices;
+  const genderLabel = (v: VoiceLike) => {
+    const g = classifyVoice(v);
+    return g === "male" ? "♂ masculina" : g === "female" ? "♀ feminina (tom mais baixo)" : "gênero não identificado";
+  };
+  const sorted = listed.slice().sort((a: VoiceLike, b: VoiceLike) => {
+    const rank = (v: VoiceLike) => (classifyVoice(v) === "male" ? 0 : classifyVoice(v) === "unknown" ? 1 : 2);
+    return rank(a) - rank(b);
+  });
+  return (
+    <>
+      <button type="button" aria-pressed={on} onClick={toggle}
+        aria-label={on ? "Desligar a narração com voz" : "Ligar a narração com voz grave estilo Nanami ou Dumbledore"}
+        className={`rounded-lg px-2.5 py-1 font-display text-[13px] font-bold ${on ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)]"}`}>
+        {on ? "🔊 Voz" : "🔇 Voz"}
+      </button>
+      <button type="button" onClick={() => setPanelOpen(true)}
+        aria-label="Abrir configurações da voz do narrador e da música"
+        className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 font-display text-[13px] font-bold">
+        🎙️
+      </button>
+      <button type="button" aria-pressed={music.on} onClick={music.toggle}
+        aria-label={music.on ? "Desligar a música de fundo de detetive" : "Ligar a música de fundo de detetive"}
+        className={`rounded-lg px-2.5 py-1 font-display text-[13px] font-bold ${music.on ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)]"}`}>
+        {music.on ? "🎵 Música" : "🔕 Música"}
+      </button>
+      {panelOpen && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 px-3 pt-3 pb-safe-offset-3 sm:items-center" role="dialog" aria-modal="true" aria-label="Voz do narrador">
+          <div className="max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-2xl border-2 border-[var(--accent)] bg-[var(--surface)] p-4 text-[var(--text)]">
+            <h2 className="font-display text-xl font-black">🎙️ Voz do narrador</h2>
+            <p className="mt-1 text-[15px] italic text-[var(--dim)]">
+              Voz masculina grave, calma e pausada, estilo Nanami ou Dumbledore.
+            </p>
+            <p className="mt-3 rounded-xl bg-[var(--surface2)] px-3 py-2 text-[16px]" role="status">
+              Voz escolhida: <strong>{selection.voice ? selection.voice.name : "voz do aparelho"}</strong>
+              {selection.voice && <> ({genderLabel(selection.voice)}, {selection.voice.lang})</>}
+            </p>
+            {selection.noMalePtVoice && (
+              <p className="mt-2 rounded-xl border border-[var(--accent)] bg-[#241a08] px-3 py-2 text-[15px]" role="alert">
+                ⚠️ Este aparelho não tem voz masculina em português. A narração usa a voz
+                disponível com o tom mais baixo, para soar grave e masculina, sem distorcer. Se aparecer uma
+                voz masculina na lista abaixo, escolha ela.
+              </p>
+            )}
+            <label className="mt-3 block text-[15px] font-semibold" htmlFor="voz-narrador-select">
+              Vozes deste aparelho
+            </label>
+            <select id="voz-narrador-select" aria-label="Escolher a voz do narrador"
+              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[16px] text-[var(--text)]"
+              value={savedKey ?? "auto"}
+              onChange={(e) => chooseVoice(e.target.value === "auto" ? null : e.target.value)}>
+              <option value="auto">Automática — a masculina mais grave</option>
+              {sorted.map((v: VoiceLike) => (
+                <option key={voiceKey(v)} value={voiceKey(v)}>
+                  {v.name} — {genderLabel(v)} · {v.lang}
+                </option>
+              ))}
+            </select>
+            {!voices.length && (
+              <p className="mt-2 text-[15px] italic text-[var(--dim)]">
+                Carregando as vozes do aparelho... toque em Testar e a lista aparece.
+              </p>
+            )}
+            <div className="mt-4 border-t border-[var(--border)] pt-3">
+              <div className="flex items-center gap-2">
+                <h3 className="flex-1 font-display text-[16px] font-black">🎵 Música de detetive</h3>
+                <button type="button" aria-pressed={music.on} onClick={music.toggle}
+                  aria-label={music.on ? "Desligar a música de detetive no painel" : "Ligar a música de detetive no painel"}
+                  className={`rounded-lg px-3 py-1.5 font-display text-sm font-bold ${music.on ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)]"}`}>
+                  {music.on ? "Ligada" : "Desligada"}
+                </button>
+              </div>
+              <p className="mt-1 text-[14px] italic text-[var(--dim)]">
+                Piano noir baixinha por baixo da narração e da conversa. Sobe um pouco
+                no Evento, na prisão e na votação final.
+              </p>
+              <label className="mt-2 block text-[15px] font-semibold" htmlFor="musica-volume">
+                Volume da música
+              </label>
+              <input id="musica-volume" type="range" min={0} max={100} step={1}
+                aria-label="Volume da música de fundo"
+                className="w-full accent-[#c9a227]"
+                value={Math.round(music.volume * 100)}
+                onChange={(e) => music.changeVolume(Number(e.target.value) / 100)} />
+            </div>
+            <button type="button" onClick={testVoice}
+              aria-label="Testar voz do narrador"
+              className="mt-4 w-full rounded-xl bg-[var(--accent)] px-4 py-3 font-display text-[16px] font-black text-[var(--on-accent)]">
+              ▶ Testar voz do narrador
+            </button>
+            <div className="mt-2">
+              <BackExitRow onBack={() => setPanelOpen(false)} onExit={onExit ? () => { setPanelOpen(false); onExit(); } : undefined} backLabel="← Voltar" />
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ dice
+function Die({ value, rolling, size = 64 }: { value: number; rolling?: boolean; size?: number }) {
+  const pips: Record<number, number[]> = {
+    1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8],
+  };
+  return (
+    <div aria-label={`Dado: ${value}`} className={rolling ? "dice-rolling" : ""}
+      style={{ width: size, height: size }}
+      >
+      <div className="grid h-full w-full grid-cols-3 grid-rows-3 rounded-[18%] border-2 border-[#8a6d1f] bg-[#f5ecd2] p-[12%] shadow-[0_6px_18px_rgba(0,0,0,.55)]">
+        {Array.from({ length: 9 }, (_, i) => (
+          <span key={i} className="flex items-center justify-center">
+            {(pips[value] ?? []).includes(i) && <span className="block h-[78%] w-[78%] rounded-full bg-[#241a08]" />}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+function DiceOverlay({ dice, onClose, onExit }: { dice: S; onClose: () => void; onExit?: () => void }) {
+  const [rolling, setRolling] = useState(true);
+  // Keep the latest onClose in a ref: the parent re-renders on every poll,
+  // and depending on onClose would reset the auto-close timer forever.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    setRolling(true);
+    const t1 = setTimeout(() => setRolling(false), 950);
+    const t2 = setTimeout(() => closeRef.current(), 3400);
+    return () => { clearTimeout(t1); clearTimeout(t2); };
+  }, [dice.seq]);
+  return (
+    <div className="fixed inset-0 z-40 flex flex-col bg-black/70 px-5 pt-safe-offset-3" role="dialog" aria-label={`Dados: ${dice.label}`}>
+      <p className="shrink-0 text-center font-display text-sm font-bold tracking-[.25em] text-[var(--accent)]">{String(dice.label).toUpperCase()}</p>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="flex min-h-full flex-col items-center justify-center gap-4 py-3">
+          <span className="flex flex-wrap items-end justify-center gap-5">
+            {dice.rolls.map((r: S, i: number) => (
+              <span key={i} className="flex flex-col items-center gap-2">
+                <Die value={r.value} rolling={rolling} size={dice.rolls.length > 3 ? 54 : 76} />
+                <span className="max-w-24 text-center text-base leading-tight text-[#efe3c8]">{r.name}{rolling ? "" : `: ${r.value}`}</span>
+              </span>
+            ))}
+          </span>
+          {!rolling && <span className="max-w-sm text-center text-lg italic text-[#efe3c8]">{dice.text}</span>}
+        </div>
+      </div>
+      <div className="flex shrink-0 flex-col items-center gap-2 pb-safe-offset-4 pt-2">
+        <button type="button" aria-label="Fechar dados" onClick={onClose}
+          className="w-full max-w-sm rounded-xl bg-[var(--accent)] px-6 py-3.5 font-display text-lg font-black text-[var(--on-accent)]">
+          ← Entendi, voltar à mesa
+        </button>
+        {onExit && (
+          <button type="button" onClick={onExit} aria-label="Sair da mesa"
+            className="w-full max-w-sm rounded-xl border-2 border-[var(--blood)] bg-[#2c1714] px-6 py-3 font-display text-lg font-black text-[#f0b8b0]">
+            Sair
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ board
+// Official map: the brown squares are the spaces. After rolling, tapping
+// your own pawn lights every reachable house in all directions within
+// the die; each shows its step cost, tapping one previews the path and
+// confirming walks the pawn house by house.
+function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?: boolean }) {
+  const [scale, setScale] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [showMoves, setShowMoves] = useState(false);
+  const [selected, setSelected] = useState<S>(null);
+  const [doorInfo, setDoorInfo] = useState<S>(null);
+  const [animTile, setAnimTile] = useState<number | null>(null);
+  const [follow, setFollow] = useState(() => {
+    try { return localStorage.getItem("mansao-seguir-personagem") !== "0"; } catch { return true; }
+  });
+  const drag = useRef<{ x: number; y: number; panX: number; panY: number; moved: boolean } | null>(null);
+  const pinch = useRef<{ dist: number; scale: number } | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  const myTurnDestino = !!st.me && st.phase === "turnos" && st.turnStep === "destino" && st.actorId === st.me.id;
+  useEffect(() => { setShowMoves(false); setSelected(null); }, [st.moveRoll, st.actorId, st.turnStep]);
+
+  const tiles: S[] = st.tiles ?? [];
+  const reach: S[] = myTurnDestino && showMoves ? (st.reachableTiles ?? []) : [];
+  const reachByTile = new Map(reach.map((r: S) => [r.tile, r]));
+  const roomCenter = (room: number) => {
+    const ts = tiles.filter((t) => t.room === room);
+    if (!ts.length) return { x: 50, y: 50 };
+    return { x: ts.reduce((a, t) => a + t.x, 0) / ts.length, y: ts.reduce((a, t) => a + t.y, 0) / ts.length };
+  };
+
+  const clampPan = (x: number, y: number, sc: number) => {
+    const w = wrapRef.current?.clientWidth ?? 360;
+    const h = wrapRef.current?.clientHeight ?? 500;
+    const mx = (w * (sc - 1)) / 2 + 30, my = (h * (sc - 1)) / 2 + 30;
+    return { x: Math.max(-mx, Math.min(mx, x)), y: Math.max(-my, Math.min(my, y)) };
+  };
+  const zoomTo = (sc: number, px = 50, py = 50) => {
+    const ns = Math.max(1, Math.min(3.5, sc));
+    setScale(ns);
+    if (ns === 1) { setPan({ x: 0, y: 0 }); return; }
+    const w = wrapRef.current?.clientWidth ?? 360;
+    const h = wrapRef.current?.clientHeight ?? 500;
+    setPan(clampPan((0.5 - px / 100) * w * ns, (0.5 - py / 100) * h * ns, ns));
+  };
+
+  const focusPlayer = st.me
+    ? st.players.find((x: S) => x.id === st.me.id)
+    : st.players.find((x: S) => x.id === st.actorId);
+  const focusOnCharacter = () => {
+    const t = focusPlayer ? tiles[st.me && focusPlayer.id === st.me.id && animTile !== null ? animTile : focusPlayer.tile] : null;
+    if (t) zoomTo(2.2, t.x, t.y);
+  };
+  const toggleFollow = () => {
+    const next = !follow;
+    setFollow(next);
+    try { localStorage.setItem("mansao-seguir-personagem", next ? "1" : "0"); } catch { /* ignore */ }
+    if (next) focusOnCharacter();
+  };
+  // Follow mode: when my turn arrives (and while my pawn walks), the
+  // camera glides to my character. Manual zoom/drag still works and
+  // is not fought until the turn or my house changes again.
+  const myTileNow = st.me ? st.players.find((x: S) => x.id === st.me.id)?.tile : null;
+  useEffect(() => {
+    if (!follow || !st.me || st.actorId !== st.me.id) return;
+    const t = tiles[animTile ?? myTileNow];
+    if (t) zoomTo(2.2, t.x, t.y);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [follow, st.actorId, myTileNow, animTile]);
+
+  const confirmMove = () => {
+    if (!selected) return;
+    const path: number[] = selected.path ?? [selected.tile];
+    setSelected(null); setShowMoves(false);
+    let i = 0;
+    setAnimTile(path[0] ?? selected.tile);
+    const step = () => {
+      i += 1;
+      if (i < path.length) { setAnimTile(path[i] ?? selected.tile); setTimeout(step, 330); }
+      else { setAnimTile(null); onMove(selected.tile); }
+    };
+    if (path.length > 1) setTimeout(step, 330);
+    else { setAnimTile(null); onMove(selected.tile); }
+  };
+
+  const pawnTile = (p: S) => (st.me && p.id === st.me.id && animTile !== null ? animTile : p.tile);
+  // The pawn whose brown house blinks: mine on the phone, the current
+  // player's on the TV (same public markings on both).
+  const markerPlayer = st.me
+    ? st.players.find((x: S) => x.id === st.me.id)
+    : st.players.find((x: S) => x.id === st.actorId);
+  const markerTile = markerPlayer ? tiles[pawnTile(markerPlayer)] : null;
+
+  return (
+    <section aria-label="Mapa da mansão — casas marrons" className="relative">
+      <div ref={wrapRef} className={`relative mx-auto aspect-[2400/3394] ${tv ? "w-[min(100%,calc(94vh*2400/3394))]" : "w-[min(100%,calc(72vh*2400/3394))]"} touch-none select-none overflow-hidden rounded-2xl border-2 border-[#8a6d1f] bg-[#3d6b1e] shadow-[inset_0_0_60px_rgba(0,0,0,.5)]`}
+        onPointerDown={(e) => { drag.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y, moved: false }; }}
+        onPointerMove={(e) => {
+          if (pinch.current) return;
+          const d = drag.current;
+          if (!d) return;
+          const dx = e.clientX - d.x, dy = e.clientY - d.y;
+          if (Math.abs(dx) + Math.abs(dy) > 6) d.moved = true;
+          if (d.moved && scale > 1) setPan(clampPan(d.panX + dx, d.panY + dy, scale));
+        }}
+        onPointerUp={() => { setTimeout(() => { drag.current = null; }, 0); }}
+        onTouchMove={(e) => {
+          if (e.touches.length === 2) {
+            const [a, b] = [e.touches[0]!, e.touches[1]!];
+            const dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+            if (!pinch.current) pinch.current = { dist, scale };
+            else zoomTo(pinch.current.scale * (dist / pinch.current.dist));
+          }
+        }}
+        onTouchEnd={() => { pinch.current = null; }}
+      >
+        <div className="absolute inset-0" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`, transition: drag.current ? "none" : "transform .25s" }}>
+          <img src={mapaImg} alt="Mapa oficial da mansão vista de cima: cômodos mobiliados, hall com escada no centro, pátio com fonte e os quadrados marrons que são as casas do tabuleiro"
+            className="absolute inset-0 h-full w-full" draggable={false} />
+          {/* room labels + crime + proofs + secret doors */}
+          {st.rooms.map((roomName: string, room: number) => {
+            const c = roomCenter(room);
+            const proofs = st.proofsOnBoard.filter((pr: S) => pr.room === room);
+            return (
+              <span key={room} className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2 text-center" style={{ left: `${c.x}%`, top: `${c.y}%` }}>
+                <span className="block rounded bg-black/55 px-1 font-display text-[8px] font-bold leading-tight tracking-wide text-[#efe3c8] sm:text-[10px]">
+                  {st.crimeRoom === room ? "🩸 " : ""}{roomName}
+                </span>
+                {proofs.map((pr: S) => (
+                  <span key={pr.id} className="minimap-dot-pulse mt-0.5 block rounded border border-[#c9a227] bg-[#241a08]/90 px-1 text-[9px] font-bold leading-tight text-[#ffd94d]">
+                    {pr.behindDoor ? `🚪 pista ${pr.doorCombo?.join("-")}` : "🔎 pista"}
+                  </span>
+                ))}
+              </span>
+            );
+          })}
+          {/* clue markers: a gently pulsing pin where a hidden proof
+              waits — shows only that there is a clue to investigate,
+              never which proof it is or its dice value. The pin leaves
+              the board as soon as the proof is found/carried/delivered
+              (proofsOnBoard only carries hidden proofs). */}
+          {st.proofsOnBoard.map((pr: S) => {
+            const c = roomCenter(pr.room);
+            const sameRoom = st.proofsOnBoard.filter((x: S) => x.room === pr.room);
+            const idx = sameRoom.findIndex((x: S) => x.id === pr.id);
+            return (
+              <span key={pr.id} role="img"
+                aria-label={pr.behindDoor
+                  ? `Pista escondida em ${st.rooms[pr.room]}, atrás de porta secreta de combinação ${pr.doorCombo?.join(" e ")}`
+                  : `Pista escondida em ${st.rooms[pr.room]} — investigue`}
+                className="clue-pulse pointer-events-none absolute z-20 flex aspect-square w-[5.4%] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[#ffd94d] bg-[#241a08]/90 text-[11px] sm:text-[13px]"
+                style={{ left: `${c.x + 3.4 + idx * 3.2}%`, top: `${c.y - 1.6}%` }}>
+                🔎
+              </span>
+            );
+          })}
+          <svg className="pointer-events-none absolute inset-0 z-10 h-full w-full" viewBox="0 0 100 141.4" preserveAspectRatio="none" aria-hidden>
+            {st.doors.map((d: S) => {
+              const a = roomCenter(d.a), b = roomCenter(d.b);
+              return (
+                <g key={d.id}>
+                  <line x1={a.x} y1={a.y * 1.414} x2={b.x} y2={b.y * 1.414} stroke="#c9a227" strokeWidth="0.5" strokeDasharray="1.6 1.3" opacity="0.55" />
+                </g>
+              );
+            })}
+            {selected?.path?.length > 1 && (
+              <polyline fill="none" stroke="#ffd94d" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round"
+                points={selected.path.map((t: number) => `${tiles[t]?.x},${(tiles[t]?.y ?? 0) * 1.414}`).join(" ")} />
+            )}
+          </svg>
+          {/* secret doors: pulsing door pins at both ends of the passage
+              plus the two-dice combination badge in the middle; tapping
+              any of them shows the door and its combination. */}
+          {st.doors.map((d: S) => {
+            const a = roomCenter(d.a), b = roomCenter(d.b);
+            const open = () => { if (!drag.current?.moved) setDoorInfo(d); };
+            const pin = (x: number, y: number, key: string, label: string) => (
+              <button key={key} type="button" aria-label={label} onClick={open}
+                className="door-pulse absolute z-20 flex aspect-square min-h-0 w-[5%] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[#c9a227] bg-[#14201a]/92 text-[10px] sm:text-xs"
+                style={{ left: `${x}%`, top: `${y}%` }}>
+                🚪
+              </button>
+            );
+            return (
+              <span key={d.id}>
+                {pin(a.x + (b.x - a.x) * 0.22, a.y + (b.y - a.y) * 0.22, `${d.id}-a`,
+                  `Porta secreta em ${st.rooms[d.a]}, passagem para ${st.rooms[d.b]}, combinação ${d.combo.join(" e ")} — toque para ver`)}
+                {pin(a.x + (b.x - a.x) * 0.78, a.y + (b.y - a.y) * 0.78, `${d.id}-b`,
+                  `Porta secreta em ${st.rooms[d.b]}, passagem para ${st.rooms[d.a]}, combinação ${d.combo.join(" e ")} — toque para ver`)}
+                <button type="button" onClick={open}
+                  aria-label={`Combinação ${d.combo.join(" e ")} da porta secreta entre ${st.rooms[d.a]} e ${st.rooms[d.b]} — toque para ver`}
+                  className="door-pulse absolute z-20 flex min-h-0 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[#c9a227] bg-[#14201a]/92 px-1.5 py-0.5 text-[9px] font-black text-[#ffd94d]"
+                  style={{ left: `${(a.x + b.x) / 2}%`, top: `${(a.y + b.y) / 2}%` }}>
+                  🚪 {d.combo.join("-")}
+                </button>
+              </span>
+            );
+          })}
+          {/* my pawn's brown house, blinking in my colour (the current
+              player's house on the TV), under the figurine so it never
+              hides the pawn or blocks its tap. */}
+          {markerPlayer && markerTile && (
+            <span aria-hidden
+              className="tile-blink pointer-events-none absolute z-20 aspect-square w-[5.6%] -translate-x-1/2 -translate-y-1/2 rounded-[18%] border-[3px] bg-white/10"
+              style={{
+                left: `${markerTile.x}%`, top: `${markerTile.y}%`,
+                borderColor: markerPlayer.color,
+                ["--blink" as S]: markerPlayer.color,
+              }} />
+          )}
+          {/* brown houses */}
+          {tiles.map((t: S) => {
+            const r = reachByTile.get(t.id);
+            const isSel = selected?.tile === t.id;
+            if (!r && !isSel) return null;
+            return (
+              <button key={t.id} type="button"
+                aria-label={`Casa marrom em ${st.rooms[t.room]}: ${r?.dist ?? 0} passo(s)`}
+                onClick={() => { if (!drag.current?.moved) setSelected(r); }}
+                className={`absolute z-40 flex aspect-square min-h-0 w-[4.6%] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-[18%] border-2 font-display text-[11px] font-black sm:text-xs ${isSel ? "border-white bg-[#ffd94d] text-[#241a08]" : "border-[#ffd94d] bg-[#c9a227]/55 text-white shadow-[0_0_10px_rgba(255,217,77,.8)]"}`}
+                style={{ left: `${t.x}%`, top: `${t.y}%` }}>
+                {r?.dist === 0 ? "•" : r?.dist}
+              </button>
+            );
+          })}
+          {/* pawns */}
+          {st.players.map((p: S, idx: number) => {
+            const t = tiles[pawnTile(p)];
+            if (!t) return null;
+            const sameTile = st.players.filter((x: S) => pawnTile(x) === pawnTile(p));
+            const pos = sameTile.findIndex((x: S) => x.id === p.id);
+            const cols = Math.ceil(Math.sqrt(sameTile.length));
+            const rows = Math.ceil(sameTile.length / cols);
+            const offX = sameTile.length > 1 ? ((pos % cols) - (cols - 1) / 2) * 1.9 : 0;
+            const offY = sameTile.length > 1 ? (Math.floor(pos / cols) - (rows - 1) / 2) * 1.35 : 0;
+            const mine = !!st.me && p.id === st.me.id;
+            const figW = sameTile.length > 4 ? "33%" : sameTile.length > 1 ? "38%" : "44%";
+            return (
+              <button key={p.id} type="button"
+                aria-label={mine && myTurnDestino ? `Seu peão em ${st.rooms[p.room]} — toque para ver todas as direções do dado ${st.moveRoll}` : `Peão de ${p.name}${p.personality ? `, ${p.personality},` : ""} em ${st.rooms[p.room]}`}
+                onClick={() => { if (mine && myTurnDestino && !drag.current?.moved) { setShowMoves(!showMoves); setSelected(null); } }}
+                className="absolute z-30 flex aspect-square min-h-0 w-[8%] -translate-x-1/2 -translate-y-[68%] items-end justify-center bg-transparent"
+                style={{ left: `${t.x + offX}%`, top: `${t.y + offY}%`, zIndex: 30 + idx }}>
+                <span className={`relative block transition-transform duration-300 ${mine && myTurnDestino && !showMoves ? "scale-125" : ""}`} style={{ width: figW }}>
+                  {(st.actorId === p.id || (mine && myTurnDestino)) && (
+                    <span aria-hidden className="absolute -inset-x-1 bottom-0 h-[22%] rounded-[50%] bg-[#ffd94d]/70 blur-[3px]" />
+                  )}
+                  <PawnFigure color={p.color} letter={p.name.slice(0, 1).toUpperCase()} className="relative block w-full" />
+                  {p.jailed && <span aria-hidden className="absolute -right-2 -top-1 text-[10px]">⛓</span>}
+                  {mine && <span aria-hidden className="absolute -top-2.5 left-1/2 -translate-x-1/2 text-[9px] text-[#ffd94d] drop-shadow-[0_1px_1px_rgba(0,0,0,.9)]">▼</span>}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="absolute right-2 top-2 z-40 flex flex-col gap-1.5">
+          <button type="button" aria-label="Aproximar o mapa" onClick={() => zoomTo(scale + 0.6)}
+            className="h-10 w-10 rounded-full border border-[#c9a227] bg-black/70 font-display text-xl font-bold text-[#efe3c8]">+</button>
+          <button type="button" aria-label="Afastar o mapa" onClick={() => zoomTo(scale - 0.6)}
+            className="h-10 w-10 rounded-full border border-[#c9a227] bg-black/70 font-display text-xl font-bold text-[#efe3c8]">−</button>
+          <button type="button" aria-label="Ver a mansão toda" onClick={() => zoomTo(1)}
+            className="h-10 w-10 rounded-full border border-[#c9a227] bg-black/70 text-base text-[#efe3c8]">⌂</button>
+        </div>
+        {/* minimap: whole mansion, pawns + reachable area, click to jump */}
+        <div aria-label="Mini mapa da mansão" className="absolute bottom-2 left-2 z-40 w-[26%] overflow-hidden rounded-lg border-2 border-[#c9a227] bg-black/60 shadow-lg">
+          <div className="relative aspect-[2400/3394] w-full">
+            <img src={mapaImg} alt="" className="absolute inset-0 h-full w-full" draggable={false} />
+            {reach.map((r: S) => {
+              const t = tiles[r.tile];
+              return t ? <span key={r.tile} aria-hidden className="absolute h-[7px] w-[7px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#ffd94d] shadow-[0_0_5px_#ffd94d]" style={{ left: `${t.x}%`, top: `${t.y}%` }} /> : null;
+            })}
+            {/* minimap markings: clues, secret doors, my blinking house */}
+            {st.proofsOnBoard.map((pr: S) => {
+              const c = roomCenter(pr.room);
+              return <span key={pr.id} aria-hidden className="minimap-dot-pulse absolute h-[8px] w-[8px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#241a08] bg-[#ffd94d] shadow-[0_0_6px_#ffd94d]" style={{ left: `${c.x}%`, top: `${c.y}%` }} />;
+            })}
+            {st.doors.map((d: S) => {
+              const a = roomCenter(d.a), b = roomCenter(d.b);
+              return <span key={d.id} aria-hidden className="minimap-dot-pulse absolute h-[7px] w-[7px] -translate-x-1/2 -translate-y-1/2 rounded-[2px] border border-[#ffd94d] bg-[#14201a]" style={{ left: `${(a.x + b.x) / 2}%`, top: `${(a.y + b.y) / 2}%` }} />;
+            })}
+            {st.players.map((p: S) => {
+              const t = tiles[pawnTile(p)];
+              const isMarker = !!markerPlayer && p.id === markerPlayer.id;
+              return t ? (
+                <span key={p.id} aria-hidden className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-[2px] border ${isMarker ? "minimap-blink z-10 h-[11px] w-[11px] border-2 border-[#ffd94d]" : "h-[7px] w-[7px] border-white/80"}`} style={{ left: `${t.x}%`, top: `${t.y}%`, background: p.color }} />
+              ) : null;
+            })}
+            <button type="button" aria-label="Mini mapa: tocar para aproximar nesse ponto do mapa"
+              className="absolute inset-0 h-full w-full"
+              onClick={(e) => {
+                const rect = (e.currentTarget as HTMLButtonElement).getBoundingClientRect();
+                zoomTo(2.4, ((e.clientX - rect.left) / rect.width) * 100, ((e.clientY - rect.top) / rect.height) * 100);
+              }} />
+          </div>
+        </div>
+      </div>
+      <div className="mt-2 flex gap-2">
+        <button type="button" onClick={focusOnCharacter} disabled={!focusPlayer}
+          aria-label={st.me ? "Focar no meu personagem" : "Focar em quem está jogando"}
+          className="flex-1 rounded-xl bg-[var(--accent)] px-3 py-2.5 font-display text-[15px] font-black text-[var(--on-accent)] disabled:opacity-40">
+          🎯 {st.me ? "Focar no meu personagem" : "Focar em quem está jogando"}
+        </button>
+        {st.me && (
+          <button type="button" onClick={toggleFollow} aria-pressed={follow}
+            aria-label={follow ? "Desligar seguir meu personagem na minha vez" : "Ligar seguir meu personagem na minha vez"}
+            className={`rounded-xl px-3 py-2.5 font-display text-[15px] font-bold ${follow ? "bg-[var(--emerald)] text-white" : "border border-[var(--border)] bg-[var(--surface)]"}`}>
+            {follow ? "👁️ Seguindo" : "Seguir na minha vez"}
+          </button>
+        )}
+      </div>
+      {myTurnDestino && !showMoves && (
+        <p className="mt-1.5 rounded-xl bg-[#241a08] px-3 py-2 text-center text-[16px] font-semibold text-[#ffd94d]" role="status">
+          🎲 Você tirou {st.moveRoll}. Toque no seu peão para ver todas as direções possíveis.
+        </p>
+      )}
+      {myTurnDestino && showMoves && !selected && (
+        <p className="mt-1.5 text-center text-[15px] italic text-[var(--dim)]" role="status">
+          Casas douradas = até {st.moveRoll} passo(s) em qualquer direção pelo caminho marrom. O número é o custo em passos. Toque numa casa para ver o caminho.
+        </p>
+      )}
+      {selected && (
+        <div className="mt-2 flex items-center gap-2 rounded-2xl border border-[#c9a227] bg-[#241a08] px-3 py-2.5">
+          <p className="flex-1 text-[16px] leading-snug">
+            Ir para <strong>{st.rooms[tiles[selected.tile]?.room]}</strong> — {selected.dist} passo(s) pelo caminho dourado.
+          </p>
+          <button type="button" onClick={confirmMove}
+            className="rounded-xl bg-[var(--accent)] px-4 py-2.5 font-display font-black text-[var(--on-accent)]">
+            Andar
+          </button>
+          <button type="button" onClick={() => setSelected(null)}
+            className="rounded-xl border-2 border-[var(--accent)] bg-[#241a08] px-3 py-2.5 font-display font-black text-[var(--accent)]">
+            ← Voltar
+          </button>
+        </div>
+      )}
+      {doorInfo && (
+        <div className="mt-2 flex items-center gap-2 rounded-2xl border border-[#c9a227] bg-[#14201a] px-3 py-2.5" role="status">
+          <p className="flex-1 text-[16px] leading-snug">
+            🚪 <strong>Porta secreta:</strong> {st.rooms[doorInfo.a]} ↔ {st.rooms[doorInfo.b]}.
+            Para abrir e pegar a prova atrás dela, tire a combinação{" "}
+            <strong className="text-[#ffd94d]">{doorInfo.combo.join(" e ")}</strong> nos dois dados.
+          </p>
+          <button type="button" onClick={() => setDoorInfo(null)} aria-label="Fechar informações da porta secreta"
+            className="rounded-xl border-2 border-[var(--accent)] bg-[#241a08] px-3 py-2.5 font-display font-black text-[var(--accent)]">
+            ← Voltar
+          </button>
+        </div>
+      )}
+      {!myTurnDestino && (
+        <p className="mt-1 text-center text-sm italic text-[var(--dim)]">
+          Quadrado piscando = onde {st.me ? "você está" : "está quem joga"} · 🔎 piscando = pista para investigar ·
+          🚪 piscando = porta secreta (toque para ver a combinação). Pinça ou +/− para zoom, arraste para mover.
+        </p>
+      )}
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------ game
+function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen, onInviteClosed }: S) {
+  const [drawer, setDrawer] = useState<null | "mesa" | "biografia" | "regras">(null);
+  const [selectedCard, setSelectedCard] = useState<S>(null);
+  const [targetId, setTargetId] = useState("");
+  const [target2Id, setTarget2Id] = useState("");
+  const [hideRoom, setHideRoom] = useState(4);
+  const [voteTarget, setVoteTarget] = useState("");
+  const [voteReason, setVoteReason] = useState("");
+  const [chatText, setChatText] = useState("");
+  const [identityOpen, setIdentityOpen] = useState(false);
+  const [transmitOpen, setTransmitOpen] = useState(false);
+  // Arriving from the home "Convidar pessoas" button: the invite is
+  // already open over the lobby, link ready to copy/send.
+  const [inviteOpen, setInviteOpen] = useState(!!initialInviteOpen);
+  const [exitConfirm, setExitConfirm] = useState(false);
+  const requestExit = () => setExitConfirm(true);
+  const [seenEventSeq, setSeenEventSeq] = useState(() => initialSeenEventSeq(st));
+  const [seenDiceSeq, setSeenDiceSeq] = useState(() => st.lastDice?.seq ?? 0);
+  const [credGiveAll, setCredGiveAll] = useState(true);
+  const chatEndRef = useRef<HTMLDivElement>(null);
+
+  const me = st.me;
+  const narration = useNarration(st);
+  const music = useMusic(st);
+  const myTurn = st.actorId === me.id;
+  const actor = st.players.find((p: S) => p.id === st.actorId);
+  const detectiveP = st.players.find((p: S) => p.id === st.detectiveId);
+  const eventOpen = st.lastEvent && st.lastEvent.seq > seenEventSeq;
+  const diceOpen = !eventOpen && st.lastDice && st.lastDice.seq > seenDiceSeq && st.phase !== "lobby";
+
+  useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [st.chat.length, drawer]);
+
+  const onMove = (tile: number) => doAct("move", { tile });
+  const sendChat = () => {
+    if (!chatText.trim()) return;
+    doAct("chat", { text: chatText.trim() });
+    setChatText("");
+  };
+
+  const instruction = useMemo(() => {
+    if (st.phase === "lobby") return me.host ? "Mande o link ou adicione robôs. Com 4, inicie." : "Aguardando começar…";
+    if (st.phase === "fim") return st.winner === "detetive" ? "O Detetive venceu o caso!" : "O Assassino venceu — outro foi preso no lugar dele.";
+    if (st.phase === "direcao") return myTurn ? "Você tirou o maior dado! Escolha o sentido da mesa." : `${actor?.name} tirou o maior dado e escolhe o sentido.`;
+    if (st.phase === "evento") {
+      if (!st.eventDrawn) return myTurn ? "👉 Puxe a carta de Evento." : `${actor?.name} puxa o Evento.`;
+      return myTurn ? "👉 Leia o Evento e continue." : "Evento revelado!";
+    }
+    if (st.phase === "turnos") {
+      if (!myTurn) return `Vez de ${actor?.name}.`;
+      if (st.turnStep === "mover") return "👉 Sua vez: role o dado.";
+      if (st.turnStep === "destino") return `👉 Tirou ${st.moveRoll}. Toque no seu peão e escolha a casa.`;
+      if (st.turnStep === "investigar") return "👉 Prova escondida aqui! Investigue.";
+      if (st.turnStep === "encontro") return "👉 Encontro! Role os dados.";
+      return "👉 Use 1 carta da mão ou encerre a vez.";
+    }
+    if (st.phase === "discussao") return myTurn ? "👉 Use 1 carta de Resposta ou passe." : `Discussão — vez de ${actor?.name}.`;
+    if (st.phase === "interrogacao") {
+      if (!st.interrogation) return me.id === st.detectiveId ? "Interrogação um por um: escolha quem senta agora — para cada jogador, uma carta nova do topo do baralho embaralhado." : `${detectiveP?.name}, o Detetive, interroga um por um e vai chamar o próximo.`;
+      return myTurn ? "O Detetive está olhando para você e fez a pergunta: responda, entregue uma prova por +1, ou esconda." : `${actor?.name} está diante do Detetive, respondendo à pergunta.`;
+    }
+    if (st.phase === "descarte") return myTurn ? "👉 Toque numa carta para descartar." : `${actor?.name} descarta uma carta.`;
+    if (st.phase === "votacaoEvento") {
+      if (!st.voteEvent) return me.id === st.detectiveId ? "Detetive, puxe e leia o Evento da votação final." : "O Detetive puxa o Evento da votação final.";
+      return myTurn ? "Você decide: o Evento da votação vale ou não?" : `${actor?.name} decide se o Evento da votação vale.`;
+    }
+    if (st.phase === "votacao") {
+      if (st.arrestTie?.length) return me.id === st.detectiveId ? "Empate na menor credibilidade: Detetive, escolha quem prender." : "O Detetive escolhe quem prender entre os empatados.";
+      return st.votes[me.id] ? "Voto dado. Aguardando a mesa." : "👉 Vote em quem é o Assassino.";
+    }
+    return "";
+  }, [st, me.id, myTurn, actor, detectiveP]);
+
+  return (
+    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+      <SafeAreaTopScrim backgroundColor="var(--bg)" />
+      <main className="mx-auto max-w-2xl px-3 pb-safe-offset-28">
+        <header className="flex flex-wrap items-center gap-2 py-3">
+          <span className="rounded-lg border border-[var(--accent)] px-2.5 py-1 font-display text-sm font-bold tracking-[.2em] text-[var(--accent)]" aria-label={`Código da sala ${code}`}>{code}</span>
+          {st.phase !== "lobby" && st.phase !== "fim" && (
+            <span className="rounded-lg bg-[var(--surface)] px-2.5 py-1 text-base">
+              Rodada {st.round}/{st.totalRounds}{st.extraRound ? " (extra)" : ""} · 🔎 {st.proofsFound}/{st.proofsTotal} provas
+            </span>
+          )}
+          <span className="flex-1" />
+          <button type="button" onClick={onBack}
+            className="rounded-lg border-2 border-[var(--accent)] bg-[#241a08] px-3 py-1.5 font-display text-sm font-black text-[var(--accent)]">← Voltar</button>
+          <button type="button" onClick={requestExit} aria-label="Sair da mesa"
+            className="rounded-lg border-2 border-[var(--blood)] bg-[#2c1714] px-3 py-1.5 font-display text-sm font-black text-[#f0b8b0]">Sair</button>
+          {st.phase !== "lobby" && (
+          <span className="flex w-full flex-wrap gap-1.5">
+            <button type="button" onClick={() => setDrawer("mesa")} className="rounded-lg bg-[var(--emerald)] px-2.5 py-1 font-display text-[13px] font-bold text-white">💬 Mesa</button>
+            <button type="button" onClick={() => setDrawer("biografia")} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 font-display text-[13px] font-bold">📖 Biografia</button>
+            <button type="button" onClick={() => setDrawer("regras")} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 font-display text-[13px] font-bold">❓ Como jogar</button>
+            <button type="button" onClick={() => setTransmitOpen(true)}
+              className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 font-display text-[13px] font-bold">
+              📺 TV
+            </button>
+            <NarrationControls narration={narration} music={music} onExit={requestExit} />
+          </span>
+          )}
+        </header>
+
+        {notice && <p role="alert" className="mb-2 rounded-lg bg-[#3a1512] px-3 py-2 text-[#f0b8b0]">{notice}</p>}
+        {me.notices?.length > 0 && st.phase !== "lobby" && (
+          <div className="mb-2 rounded-lg border border-[var(--accent)] bg-[#241a08] px-3 py-2 text-[15px]">
+            {me.notices.slice(-2).map((n: string, i: number) => <p key={i}>🤫 Só você sabe: {n}</p>)}
+          </div>
+        )}
+
+        {st.phase === "lobby" ? (
+          <Lobby st={st} code={code} doAct={doAct} busy={busy} onTransmit={() => setTransmitOpen(true)} onInvite={() => setInviteOpen(true)} onBack={onBack} onExit={requestExit} />
+        ) : (
+          <>
+            <div className={`mb-2 rounded-2xl border-2 px-4 py-3 ${myTurn || st.phase === "votacao" ? "border-[var(--accent)] bg-[#241a08]" : "border-[var(--border)] bg-[var(--surface)]"}`}>
+              <p className="font-display text-[12px] font-bold tracking-[.2em] text-[var(--accent)]">{PHASE_LABEL[st.phase]?.toUpperCase()}</p>
+              <p className="text-xl font-bold leading-snug" role="status">{instruction}</p>
+            </div>
+
+            <PlayersStrip st={st} />
+            {st.phase === "interrogacao" && (
+              <InterrogationScene st={st} doAct={doAct} busy={busy} myTurn={myTurn}
+                hideRoom={hideRoom} setHideRoom={setHideRoom} />
+            )}
+            <ActionPanel st={st} doAct={doAct} busy={busy} myTurn={myTurn}
+              hideRoom={hideRoom} setHideRoom={setHideRoom}
+              voteTarget={voteTarget} setVoteTarget={setVoteTarget}
+              voteReason={voteReason} setVoteReason={setVoteReason}
+              credGiveAll={credGiveAll} setCredGiveAll={setCredGiveAll} />
+
+            <Board st={st} onMove={onMove} />
+
+            {st.phase === "fim" && <Finale st={st} doAct={doAct} busy={busy} onBack={onBack} onExit={requestExit} />}
+
+            <Hand st={st} identityOpen={identityOpen} setIdentityOpen={setIdentityOpen}
+              onCard={(card: S) => { setSelectedCard(card); setTargetId(""); setTarget2Id(""); }}
+              doAct={doAct} />
+          </>
+        )}
+      </main>
+
+      {eventOpen && (
+        <EventOverlay st={st} onClose={() => { setSeenEventSeq(st.lastEvent.seq); if (st.lastDice) setSeenDiceSeq(st.lastDice.seq); }}
+          canAck={st.phase === "evento" && st.eventDrawn && myTurn} onExit={requestExit}
+          onAck={() => { setSeenEventSeq(st.lastEvent.seq); if (st.lastDice) setSeenDiceSeq(st.lastDice.seq); doAct("ackEvent"); }} />
+      )}
+      {diceOpen && <DiceOverlay dice={st.lastDice} onClose={() => setSeenDiceSeq(st.lastDice.seq)} onExit={requestExit} />}
+
+      {selectedCard && (
+        <CardSheet st={st} card={selectedCard} close={() => setSelectedCard(null)} onExit={requestExit}
+          targetId={targetId} setTargetId={setTargetId} target2Id={target2Id} setTarget2Id={setTarget2Id}
+          doAct={(type: string, extra: S) => { doAct(type, extra); setSelectedCard(null); }} />
+      )}
+
+      {drawer && (
+        <div className="fixed inset-0 z-30 flex items-end bg-black/60" role="dialog" aria-label={drawer === "mesa" ? "Conversa da mesa" : drawer === "biografia" ? "Biografia da partida" : "Regras"}
+          onClick={() => setDrawer(null)}>
+          <div className="flex max-h-[92dvh] w-full flex-col rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-safe-offset-4"
+            onClick={(e) => e.stopPropagation()}>
+            <div className="mb-2 flex items-center gap-2">
+              <h2 className="font-display text-lg font-bold">
+                {drawer === "mesa" ? "💬 Conversa da mesa" : drawer === "biografia" ? "📖 Biografia" : "❓ Como jogar"}
+              </h2>
+              <span className="flex-1" />
+              <button type="button" aria-label="Fechar painel" onClick={() => setDrawer(null)} className="h-10 w-10 rounded-full border border-[var(--border)] text-xl">×</button>
+            </div>
+            {drawer === "mesa" && (
+              <>
+                <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+                  {st.chat.length === 0 && <p className="italic text-[var(--dim)]">A mesa está em silêncio… por enquanto. Acuse, blefe, interprete seu personagem.</p>}
+                  {st.chat.map((m: S) => { const mp = st.players.find((x: S) => x.id === m.playerId); return (
+                    <div key={m.seq} className={`rounded-xl px-3 py-2 ${m.narrator ? "border border-[var(--accent)] bg-[#241a08]" : "bg-[var(--surface2)]"}`}>
+                      <p className="text-sm font-bold" style={{ color: m.color }}>
+                        {m.narrator ? "🎩 Detetive (mestre da mesa)" : `${m.name}${m.personality ? ` · ${mp?.personalityInfo?.icon ? `${mp.personalityInfo.icon} ` : ""}${m.personality}` : ""}`}
+                        <span className="ml-2 font-normal text-[var(--dim)]">rodada {m.round}</span>
+                      </p>
+                      <p className="text-[17px] leading-snug">{m.text}</p>
+                    </div>
+                  ); })}
+                  <div ref={chatEndRef} />
+                </div>
+                <div className="mt-3 flex gap-2">
+                  <input aria-label="Falar na mesa" value={chatText} onChange={(e) => setChatText(e.target.value)} {...FIELDS.act.text}
+                    onKeyDown={(e) => { if (e.key === "Enter") sendChat(); }}
+                    placeholder={me.silenced ? "Silêncio Forçado: você não pode falar…" : me.jailed ? "Preso: sem falar com a mesa…" : "Fale como seu personagem…"}
+                    className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[17px]" />
+                  <button type="button" onClick={sendChat} disabled={busy || !chatText.trim()}
+                    className="rounded-xl bg-[var(--accent)] px-4 font-display font-bold text-[var(--on-accent)] disabled:opacity-40">Falar</button>
+                </div>
+                <p className="mt-1 text-sm italic text-[var(--dim)]">Tudo que a mesa fala entra na biografia e vira a história final.</p>
+              </>
+            )}
+            {drawer === "biografia" && (
+              <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-1">
+                {st.biography.map((b: S) => (
+                  <p key={b.seq} className={`rounded-lg px-3 py-1.5 text-[16px] leading-snug ${b.kind === "event" ? "bg-[#241a08] font-semibold" : b.kind === "bad" ? "bg-[#2c1714]" : b.kind === "good" ? "bg-[#17301f]" : b.kind === "fala" ? "italic text-[var(--dim)]" : "bg-[var(--surface2)]"}`}>
+                    <span className="mr-2 text-sm text-[var(--dim)]">R{b.round}</span>{b.text}
+                  </p>
+                ))}
+              </div>
+            )}
+            {drawer === "regras" && <RulesText />}
+            <div className="mt-3 shrink-0">
+              <BackExitRow onBack={() => setDrawer(null)} onExit={requestExit} backLabel="← Voltar ao jogo" />
+            </div>
+          </div>
+        </div>
+      )}
+      {transmitOpen && <TransmitPanel code={code} onClose={() => setTransmitOpen(false)} onExit={requestExit} />}
+      {inviteOpen && <InvitePanel code={code} playerCount={st.players.length} onClose={() => { setInviteOpen(false); onInviteClosed?.(); }} onExit={requestExit} />}
+
+      {/* ← Voltar / Sair sempre ao alcance do polegar, acima da barra do
+          Android, em qualquer aba da partida. */}
+      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[var(--border)] bg-[var(--bg)]/95 px-3 pt-2 pb-safe-offset-2">
+        <div className="mx-auto max-w-2xl">
+          <BackExitRow onBack={onBack} onExit={requestExit} backLabel="← Voltar" />
+        </div>
+      </div>
+      {exitConfirm && (
+        <ExitConfirm code={code} onCancel={() => setExitConfirm(false)}
+          onConfirm={() => { setExitConfirm(false); leave(); }} />
+      )}
+    </div>
+  );
+}
+
+function Lobby({ st, code, doAct, busy, onTransmit, onInvite, onBack, onExit }: S) {
+  const me = st.me;
+  const count = st.players.length;
+  const missing = Math.max(0, 4 - count);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const [copyError, setCopyError] = useState("");
+  const [ackWrongCopy, setAckWrongCopy] = useState(false);
+  const gated = !isPublicGame() && !ackWrongCopy;
+  const link = roomLink(code);
+  const copyRoomLink = async () => {
+    setCopyError("");
+    if (await copyText(link)) { setLinkCopied(true); return; }
+    setCopyError(`Não consegui copiar sozinho — o link da sala é: ${link}`);
+  };
+  return (
+    <section aria-label="Sala de espera">
+      <div className="relative overflow-hidden rounded-2xl border border-[var(--border)]">
+        <img src={mapaImg} alt="Mapa oficial da mansão, com os quadrados marrons que são as casas" className="h-24 w-full object-cover object-[50%_38%]" />
+        <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/45 text-center">
+          <p className="font-display text-sm font-bold tracking-[.25em] text-[#efe3c8]">CÓDIGO DA MESA</p>
+          <p className="font-display text-6xl font-black tracking-[.25em] text-[var(--accent)]">{code}</p>
+        </div>
+      </div>
+
+      <p className="mt-2.5 text-center text-lg leading-snug" role="status">
+        <strong>{count} na mesa</strong>
+        {missing > 0
+          ? <> — <strong className="text-[#f0b8b0]">faltam {missing} para começar</strong> (mínimo 4)</>
+          : <> — <strong className="text-[#7fc8a4]">já dá para iniciar a partida!</strong></>}
+      </p>
+
+      {isPublicGame() && <div className="mt-2"><CopyBadge /></div>}
+
+      {/* Inside Muse this table does not exist on the public link:
+          warn BEFORE any copy button and give the direct way out.
+          Copying only unlocks after the warning is acknowledged, so
+          nobody receives a link that lands on "sala não encontrada". */}
+      {!isPublicGame() && (
+        <div className="mt-2 rounded-2xl border-2 border-[var(--blood)] bg-[#2c1714] px-4 py-3">
+          <p className="text-[17px] leading-snug">
+            ⚠️ <strong>Para as pessoas entrarem, crie a mesa pelo link público.</strong>{" "}
+            O link daqui dá <strong>“sala não encontrada”</strong> para quem abrir.
+          </p>
+          <a href={PUBLIC_GAME_URL} target="_blank" rel="noreferrer"
+            className="mt-2.5 block w-full rounded-xl bg-[var(--emerald)] px-4 py-4 text-center font-display text-lg font-black text-white">
+            🔗 Abrir link público e criar a mesa lá
+          </a>
+          {!ackWrongCopy && (
+            <button type="button" onClick={() => setAckWrongCopy(true)}
+              className="mt-1.5 w-full rounded-xl px-4 py-2 text-[15px] underline">
+              Entendi — mostrar o link mesmo assim
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Three big, clear things, no scrolling needed: room link for
+          people to join, add robot, start the match. */}
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <button type="button" onClick={copyRoomLink} disabled={gated}
+          className="rounded-xl bg-[var(--accent)] px-3 py-4 font-display text-lg font-black text-[var(--on-accent)] disabled:opacity-40">
+          🔗 Copiar link da sala
+        </button>
+        {gated ? (
+          <button type="button" disabled
+            className="rounded-xl border border-[var(--emerald)] bg-[#12291d] px-3 py-4 font-display text-lg font-black text-[#7fc8a4] disabled:opacity-40">
+            💬 Mandar convite no WhatsApp
+          </button>
+        ) : (
+          <a href={`https://wa.me/?text=${encodeURIComponent(inviteTextFor(code))}`} target="_blank" rel="noreferrer"
+            className="rounded-xl border border-[var(--emerald)] bg-[#12291d] px-3 py-4 text-center font-display text-lg font-black text-[#7fc8a4]">
+            💬 Mandar convite no WhatsApp
+          </a>
+        )}
+      </div>
+      {linkCopied && <p role="status" className="mt-1.5 rounded-lg border border-[var(--emerald)] bg-[#12291d] px-3 py-2 text-center text-[16px]">✅ Link da sala copiado!</p>}
+      {copyError && <p role="alert" className="mt-1.5 break-all rounded-lg bg-[#3a1512] px-3 py-2 text-[15px] text-[#f0b8b0]">{copyError}</p>}
+
+      {me.host ? (
+        <div className="mt-2 space-y-2">
+          <button type="button" onClick={() => doAct("addBot")} disabled={busy || count >= 8}
+            className="w-full rounded-xl border-2 border-[var(--emerald)] bg-[#12291d] px-4 py-4 font-display text-xl font-black text-[#7fc8a4] disabled:opacity-40">
+            🤖 Adicionar robô
+          </button>
+          <button type="button" onClick={() => doAct("start")} disabled={busy || missing > 0}
+            className="w-full rounded-xl bg-[var(--accent)] px-4 py-4 font-display text-xl font-black text-[var(--on-accent)] disabled:opacity-50">
+            {busy ? "▶️ Iniciando…" : missing > 0
+              ? `▶️ Iniciar partida — faltam ${missing} ${missing === 1 ? "jogador" : "jogadores"}`
+              : "▶️ Iniciar partida"}
+          </button>
+          {missing > 0 && (
+            <button type="button" onClick={() => doAct("fillAndStart")} disabled={busy}
+              className="w-full rounded-xl border-2 border-[var(--accent)] bg-[#241a08] px-4 py-4 font-display text-lg font-black text-[var(--accent)] disabled:opacity-40">
+              🤖 Completar com robôs e começar
+            </button>
+          )}
+        </div>
+      ) : (
+        <p className="mt-2 text-center text-lg italic text-[var(--dim)]">
+          {missing > 0
+            ? `Faltam ${missing} para começar — mande o link da sala.`
+            : "Aguardando iniciar a partida…"}
+        </p>
+      )}
+
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <button type="button" onClick={onInvite}
+          className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 font-display text-sm font-bold">
+          ✉️ Convidar pessoas
+        </button>
+        <button type="button" onClick={onTransmit}
+          className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 font-display text-sm font-bold">
+          📺 Transmitir na TV
+        </button>
+      </div>
+
+      <h2 className="mt-4 font-display text-base font-bold tracking-wider text-[var(--accent)]">
+        NA MESA ({count}/8) — mínimo 4
+      </h2>
+      <ul className="mt-2 space-y-2">
+        {st.players.map((p: S) => (
+          <li key={p.id} className="flex items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5">
+            <PawnFigure color={p.color} letter={p.name.slice(0, 1).toUpperCase()} className="h-11 shrink-0" />
+            <span className="flex-1 text-lg">
+              {p.name} {p.bot && <span className="text-sm text-[var(--dim)]">(robô)</span>}
+              {p.host && <span className="text-sm text-[var(--accent)]"> · abriu a mesa</span>}
+              {st.detectiveChoice === p.id && <span className="block text-sm">🕵️ será o Detetive (mestre da mesa)</span>}
+            </span>
+            {me.host && st.detectiveChoice !== p.id && (
+              <button type="button" onClick={() => doAct("setDetective", { targetId: p.id })} disabled={busy}
+                className="rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-sm">Fazer Detetive</button>
+            )}
+            {me.host && p.bot && (
+              <button type="button" aria-label={`Remover ${p.name}`} onClick={() => doAct("removeBot", { targetId: p.id })} disabled={busy}
+                className="rounded-lg px-2 py-1.5 text-[var(--dim)] underline">remover</button>
+            )}
+          </li>
+        ))}
+      </ul>
+
+      <div className="mt-4"><BackExitRow onBack={onBack} onExit={onExit} backLabel="← Voltar" /></div>
+      {me.host && count >= 4 && (
+        <p className="mt-3 text-center text-[15px] italic text-[var(--dim)]">
+          {count} jogadores = {count - 1} rodadas e {count - 1} provas.
+        </p>
+      )}
+    </section>
+  );
+}
+
+function PlayersStrip({ st }: S) {
+  const prevCred = useRef<Record<string, number>>({});
+  const [deltas, setDeltas] = useState<Record<string, number>>({});
+  useEffect(() => {
+    const next: Record<string, number> = {};
+    let changed = false;
+    for (const p of st.players) {
+      if (p.cred === null) continue;
+      const prev = prevCred.current[p.id];
+      if (prev !== undefined && prev !== p.cred) { next[p.id] = p.cred - prev; changed = true; }
+      prevCred.current[p.id] = p.cred;
+    }
+    if (changed) {
+      setDeltas(next);
+      const t = setTimeout(() => setDeltas({}), 6000);
+      return () => clearTimeout(t);
+    }
+  }, [st.players]);
+  const suspects = st.players.filter((p: S) => p.cred !== null)
+    .slice().sort((a: S, b: S) => b.cred - a.cred);
+  const detectiveP = st.players.find((p: S) => p.cred === null);
+  const highest = suspects[0]?.cred;
+  const lowest = suspects[suspects.length - 1]?.cred;
+  return (
+    <section aria-label="Painel de credibilidade, do maior para o menor" className="mb-2">
+      <p className="mb-1 flex items-baseline gap-2 font-display text-[11px] font-bold tracking-[.18em] text-[var(--accent)]">
+        ⭐ CREDIBILIDADE — MAIOR → MENOR
+        <span className="font-body text-[12px] font-normal normal-case tracking-normal text-[#f0b8b0]">vermelho = quem o Detetive prende no final</span>
+      </p>
+      <ul className="flex gap-1.5 overflow-x-auto pb-1">
+        {detectiveP && (
+          <li className="min-w-[104px] rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-center opacity-90">
+            <PawnFigure color={detectiveP.color} letter={detectiveP.name.slice(0, 1).toUpperCase()} className="mx-auto h-8" />
+            <span className="block truncate text-[12px] font-bold leading-tight">{detectiveP.name}</span>
+            <span className="block truncate text-[11px] italic leading-tight text-[var(--dim)]">🕵️ O Detetive</span>
+            <span className="block text-[11px] leading-tight text-[var(--dim)]">🎩 mestre · fora da conta</span>
+          </li>
+        )}
+        {suspects.map((p: S, i: number) => {
+          const isLowest = p.cred === lowest && suspects.length > 1;
+          const isHighest = p.cred === highest && !isLowest;
+          const delta = deltas[p.id];
+          return (
+            <li key={p.id}
+              className={`relative min-w-[104px] rounded-xl border-2 px-2 py-1.5 text-center transition-all duration-500 ${isLowest ? "border-[#e0524a] bg-[#3a1512] shadow-[0_0_12px_rgba(224,82,74,.45)]" : isHighest ? "border-[var(--accent)] bg-[#241a08]" : "border-[var(--border)] bg-[var(--surface)]"} ${st.actorId === p.id ? "ring-2 ring-[#ffd94d]" : ""}`}>
+              <span className="absolute left-1 top-0.5 text-[10px] font-bold text-[var(--dim)]">{i + 1}º</span>
+              {delta !== undefined && (
+                <span className={`absolute -top-2 right-1 rounded-full px-1.5 text-[12px] font-black ${delta > 0 ? "bg-[#2e7d5b] text-white" : "bg-[#9e2b25] text-white"}`}>
+                  {delta > 0 ? `+${delta}` : delta}
+                </span>
+              )}
+              <PawnFigure color={p.color} letter={p.name.slice(0, 1).toUpperCase()} className="mx-auto h-8" />
+              <span className="block truncate text-[12px] font-bold leading-tight">{p.name}</span>
+              <span className="block text-[11px] italic leading-tight text-[var(--dim)]">{personalityLabel(p)}</span>
+              <span className={`block font-display text-[26px] font-black leading-none ${isLowest ? "text-[#ff8a80]" : isHighest ? "text-[#ffd94d]" : ""}`}>
+                {p.cred}
+              </span>
+              <span className="block truncate text-[10px] leading-tight text-[var(--dim)]">
+                {isLowest ? "⚠️ risco de prisão" : st.rooms[p.room]}
+                {p.jailed ? " · ⛓" : ""}{p.silenced ? " · 🤐" : ""}{p.proofCount > 0 ? ` · 🔎${p.proofCount}` : ""}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+// ------------------------------------------------------- interrogation
+// RPG table scene: the Detective drawn front-on, looking the suspect
+// in the eye under the lamp, asking the question in a speech bubble.
+// For EACH interrogated player he draws ONE fresh card from the top
+// of the shuffled Detective deck — flipped in front of the table and
+// applied to that player. No choosing, no reusing the same card.
+function DetectiveFigure({ color, className, falseDetective }: S) {
+  // Realistic noir portrait (generated for the game, owned bytes in
+  // assets/detetive.webp): fedora, trench coat, interrogation lamp,
+  // direct serious gaze at the suspect across the table.
+  return (
+    <span className={`relative block overflow-hidden rounded-2xl shadow-[0_10px_30px_rgba(0,0,0,.65)] ${className ?? ""}`}
+      style={{ border: `2px solid ${color ?? "#c9a227"}` }}>
+      <img src={detetiveImg}
+        alt="Detetive realista de chapéu e sobretudo, sob a luz da luminária de interrogatório, olhando sério e direto para o interrogado"
+        className="block aspect-[4/5] w-full scale-[1.28] object-cover object-[50%_16%]" />
+      <span aria-hidden className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent" />
+      {falseDetective && (
+        <span className="absolute inset-x-0 bottom-0 bg-[#9e2b25]/90 px-1 py-0.5 text-center font-display text-[10px] font-black tracking-[.14em] text-white">
+          FALSO DETETIVE
+        </span>
+      )}
+    </span>
+  );
+}
+
+function DetectiveDeckVisual({ left, discard, shuffleKey, big }: S) {
+  return (
+    <div className="flex items-center gap-3" aria-label={`Baralho do Detetive embaralhado: ${left} carta(s) viradas para baixo`}>
+      <div key={shuffleKey} className={`deck-shuffle relative shrink-0 ${big ? "h-24 w-[68px]" : "h-[72px] w-[52px]"}`} aria-hidden>
+        {[2, 1, 0].map((i) => (
+          <div key={i} className="absolute inset-0 rounded-lg border-2 border-[#c9a227] bg-gradient-to-b from-[#24382a] to-[#0e1712] shadow-[0_6px_16px_rgba(0,0,0,.55)]"
+            style={{ transform: `translate(${i * 3}px, ${-i * 3}px) rotate(${(i - 1) * 4}deg)` }}>
+            <span className="flex h-full flex-col items-center justify-center gap-0.5 text-center">
+              <span className={big ? "text-3xl" : "text-2xl"}>🕵️</span>
+              <span className="px-1 font-display text-[8px] font-black tracking-[.18em] text-[#c9a227]">DETETIVE</span>
+            </span>
+          </div>
+        ))}
+      </div>
+      <p className={`leading-snug ${big ? "text-xl" : "text-[15px]"}`}>
+        <strong>Baralho do Detetive embaralhado</strong><br />
+        <span className="text-[var(--dim)]">{left} carta(s) no baralho{discard ? ` · ${discard} no descarte` : ""}.<br />
+        Para cada jogador, 1 carta nova do topo — sem escolher.</span>
+      </p>
+    </div>
+  );
+}
+
+function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv }: S) {
+  const me = st.me;
+  const det = st.players.find((p: S) => p.id === st.detectiveId);
+  const inter = st.interrogation;
+  const target = inter ? st.players.find((p: S) => p.id === inter.targetId) : null;
+  const queue: S[] = (st.interrogationQueue ?? [])
+    .map((id: string) => st.players.find((p: S) => p.id === id)).filter(Boolean);
+  const done = inter?.done ?? (st.interrogatedIds?.length ?? 0);
+  const total = inter?.total ?? done + queue.length;
+  const falseDet = st.detectiveId !== st.originalDetectiveId;
+  const [answer, setAnswer] = useState("");
+  useEffect(() => { setAnswer(""); }, [inter?.seq]);
+  const sceneRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    sceneRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [inter?.seq]);
+  const btn = "rounded-2xl bg-[var(--accent)] px-4 py-4 font-display text-lg font-black text-[var(--on-accent)] disabled:opacity-40";
+  const btnGhost = "rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-4 font-display text-lg font-bold disabled:opacity-40";
+  const answerWith = (choice: string, extra: S = {}) =>
+    doAct("interrogationAnswer", { choice, text: answer.trim() || undefined, ...extra });
+
+  return (
+    <section ref={sceneRef} aria-label="Cena de interrogação" className="mt-3 scroll-mt-3 overflow-hidden rounded-3xl border-2 border-[#c9a227] bg-gradient-to-b from-[#1a1409] via-[#101a13] to-[#0b100d] shadow-[0_10px_36px_rgba(0,0,0,.55)]">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#c9a227]/40 px-3 py-2">
+        <h2 className={`font-display font-black tracking-wide text-[#ffd94d] ${tv ? "text-3xl" : "text-lg"}`}>🕵️ SALA DE INTERROGAÇÃO</h2>
+        <span className={`rounded-full bg-[#241a08] px-2.5 py-0.5 font-display font-bold text-[#efe3c8] ${tv ? "text-lg" : "text-sm"}`}>
+          interrogado {Math.min(done + (inter ? 0 : 1), Math.max(total, 1))} de {total} · um por um
+        </span>
+      </div>
+
+      <div className={`flex gap-3 px-3 pt-3 ${tv ? "items-start" : ""}`}>
+        <div className="shrink-0 text-center">
+          <DetectiveFigure color={det?.color} falseDetective={falseDet} className={tv ? "w-72" : "w-[148px]"} />
+          <p className={`mt-1.5 font-display font-black leading-tight ${tv ? "text-2xl" : "text-[15px]"}`} style={{ color: det?.color }}>
+            {det?.name}
+          </p>
+          <p className={`leading-tight text-[var(--dim)] ${tv ? "text-lg" : "text-[13px]"}`}>
+            {falseDet ? `${det?.personalityInfo?.icon ?? ""} ${det?.personality} — falso Detetive (Ordem do Coronel)` : "🕵️ O Detetive"}
+          </p>
+        </div>
+
+        <div className="min-w-0 flex-1">
+          {/* speech bubble: the Detective looking at the suspect, asking */}
+          <div className="relative rounded-2xl bg-[#f5ecd2] px-3.5 py-3 text-[#241a08] shadow-lg">
+            <span aria-hidden className="absolute -left-2 top-8 h-4 w-4 rotate-45 bg-[#f5ecd2]" />
+            {inter && target ? (
+              <>
+                <p className={`font-display text-[11px] font-black tracking-[.2em] text-[#7a5c14] ${tv ? "text-base" : ""}`}>
+                  OLHANDO PARA {String(target.name).toUpperCase()} · {String(target.personality ?? "").toUpperCase()}
+                </p>
+                <p className={`mt-1 font-semibold leading-snug ${tv ? "text-3xl" : "text-[19px]"}`}>“{inter.question}”</p>
+              </>
+            ) : (
+              <>
+                <p className={`font-display text-[11px] font-black tracking-[.2em] text-[#7a5c14] ${tv ? "text-base" : ""}`}>UM POR UM</p>
+                <p className={`mt-1 font-semibold leading-snug ${tv ? "text-3xl" : "text-[19px]"}`}>
+                  “Quem senta diante de mim agora? Para cada um de vocês, eu puxo uma carta nova do topo do meu baralho embaralhado.”
+                </p>
+              </>
+            )}
+          </div>
+
+          {inter && target && (
+            <div className="mt-2.5 flex items-center gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+              <PawnFigure color={target.color} letter={target.name.slice(0, 1).toUpperCase()} className={tv ? "h-14" : "h-10"} />
+              <p className={`min-w-0 flex-1 leading-tight ${tv ? "text-2xl" : "text-[16px]"}`}>
+                <strong>{target.name}</strong> · {personalityLabel(target)}
+                <span className="block text-[var(--dim)]">⭐ {target.cred} de credibilidade · em {st.rooms[target.room]}</span>
+              </p>
+            </div>
+          )}
+
+          <div className="mt-3">
+            <DetectiveDeckVisual left={st.decks.detective} discard={st.decks.detectiveDiscard}
+              shuffleKey={`${st.round}-${done}-${st.decks.detective}`} big={tv} />
+          </div>
+        </div>
+      </div>
+
+      {/* the card drawn for THIS player, flipped in front of the table */}
+      {inter?.cards?.length > 0 && (
+        <div className="px-3 pt-3">
+          {inter.reshuffled && (
+            <p className="mb-2 text-center text-[15px] italic text-[#ffd94d]" role="status">
+              🎴 O baralho acabou: o descarte foi reembaralhado e virou um baralho novo.
+            </p>
+          )}
+          <div className="flex flex-wrap justify-center gap-2.5">
+            {inter.cards.map((c: S) => (
+              <div key={c.uid} className="card-flip-in w-full max-w-sm rounded-2xl border-2 border-[#8a6d1f] bg-gradient-to-b from-[#f5ecd2] to-[#e3d3a8] p-3.5 text-center text-[#241a08] shadow-xl">
+                <p className="font-display text-[11px] font-black tracking-[.2em] text-[#7a5c14]">
+                  🎴 CARTA DO DETETIVE PARA {String(target?.name ?? "").toUpperCase()}{c.bonus ? " · CARTA EXTRA" : ""}
+                </p>
+                <h3 className={`font-display font-black leading-tight ${tv ? "text-3xl" : "text-2xl"}`}>{c.name}</h3>
+                <p className={`mt-1 leading-snug ${tv ? "text-xl" : "text-[16px]"}`}>{c.text}</p>
+                <p className="mt-1.5 text-[13px] italic opacity-70">Puxada do topo do baralho embaralhado · restam {inter.deckLeft} carta(s)</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {!inter && st.lastInterrogation?.cards?.length > 0 && (
+        <div className="px-3 pt-3">
+          <p className={`text-center italic text-[var(--dim)] ${tv ? "text-xl" : "text-[15px]"}`}>
+            Último interrogado: <strong className="text-[var(--text)]">{st.lastInterrogation.answerName}</strong> — “{st.lastInterrogation.question}”
+            {st.lastInterrogation.answer && <> Resposta: “{st.lastInterrogation.answer}”</>}
+          </p>
+          <div className="mt-2 flex flex-wrap justify-center gap-2.5">
+            {st.lastInterrogation.cards.map((c: S) => (
+              <div key={c.uid} className="card-flip-in w-full max-w-sm rounded-2xl border-2 border-[#8a6d1f] bg-gradient-to-b from-[#f5ecd2] to-[#e3d3a8] p-3.5 text-center text-[#241a08] shadow-xl">
+                <p className="font-display text-[11px] font-black tracking-[.2em] text-[#7a5c14]">
+                  🎴 CARTA DO DETETIVE PARA {String(st.lastInterrogation.answerName ?? "").toUpperCase()}{c.bonus ? " · CARTA EXTRA" : ""}
+                </p>
+                <h3 className={`font-display font-black leading-tight ${tv ? "text-3xl" : "text-2xl"}`}>{c.name}</h3>
+                <p className={`mt-1 leading-snug ${tv ? "text-xl" : "text-[16px]"}`}>{c.text}</p>
+                <p className="mt-1.5 text-[13px] italic opacity-70">Puxada do topo do baralho embaralhado · restam {st.decks.detective} carta(s)</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="space-y-2.5 px-3 py-3">
+        {!inter && !tv && me?.id === st.detectiveId && (
+          <>
+            <p className="text-[16px] leading-snug">
+              🎩 Você interroga <strong>um por um</strong>. Toque em quem senta agora — ao interrogar,
+              você puxa <strong>1 carta nova do topo do baralho embaralhado</strong> para esse jogador, sem escolher qual vem.
+            </p>
+            <div className="grid gap-2">
+              {queue.map((p: S) => (
+                <button key={p.id} type="button" disabled={busy}
+                  aria-label={`Interrogar ${p.name}, ${p.personality}`}
+                  onClick={() => doAct("interrogate", { targetId: p.id })}
+                  className="flex items-center gap-2.5 rounded-2xl border-2 bg-[var(--surface)] px-3 py-2.5 text-left disabled:opacity-40"
+                  style={{ borderColor: p.color }}>
+                  <PawnFigure color={p.color} letter={p.name.slice(0, 1).toUpperCase()} className="h-10 shrink-0" />
+                  <span className="min-w-0 flex-1 leading-tight">
+                    <strong className="block truncate text-[17px]">Interrogar {p.name}</strong>
+                    <span className="block truncate text-[14px] italic text-[var(--dim)]">
+                      {personalityLabel(p)} · ⭐ {p.cred} · {st.rooms[p.room]}
+                      {p.interrogateNext ? " · pediu para ser interrogado" : ""}
+                    </span>
+                  </span>
+                  <span aria-hidden className="text-xl">🪑</span>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        {!inter && (tv || me?.id !== st.detectiveId) && (
+          <p className={`leading-snug ${tv ? "text-2xl" : "text-[16px]"}`} role="status">
+            {det?.name}, {falseDet ? "o falso Detetive" : "o Detetive"}, vai chamar o próximo.
+            {queue.length > 0 && <> Ainda faltam: <strong>{queue.map((p: S) => p.name).join(", ")}</strong>.</>}
+          </p>
+        )}
+
+        {inter && target && !tv && myTurn && (
+          <div className="space-y-2">
+            <p className="text-[17px] leading-snug">
+              O Detetive está olhando para você. Responda à pergunta
+              {me.proofs.length ? <> — você carrega: <strong>{me.proofs.map((p: S) => p.name).join(", ")}</strong>.</> : "."}
+            </p>
+            {me.silenced ? (
+              <p className="rounded-xl bg-[#2c1714] px-3 py-2.5 text-[#f0b8b0]">🤐 Silêncio Forçado: você não pode responder falando nesta rodada.</p>
+            ) : (
+              <textarea aria-label="Sua resposta ao Detetive" value={answer} onChange={(e) => setAnswer(e.target.value)}
+                {...FIELDS.act.text} rows={2}
+                placeholder={`Responda como ${me.personality ?? "seu personagem"}… (entra na conversa e na biografia)`}
+                className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[17px]" />
+            )}
+            {me.proofs.length > 0 && (
+              <>
+                <button type="button" className={`${btn} w-full`} disabled={busy} onClick={() => answerWith("entregar")}>
+                  Responder e entregar uma prova ao Detetive (+1 ⭐)
+                </button>
+                <div className="flex gap-2">
+                  <select aria-label="Cômodo para esconder a prova" value={hideRoom} onChange={(e) => setHideRoom(Number(e.target.value))}
+                    className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[16px]">
+                    {st.rooms.map((r: string, i: number) => <option key={i} value={i}>Esconder em: {r}</option>)}
+                  </select>
+                  <button type="button" className={btnGhost} disabled={busy} onClick={() => answerWith("esconder", { room: hideRoom })}>
+                    Responder e esconder
+                  </button>
+                </div>
+              </>
+            )}
+            <button type="button" className={`${me.proofs.length ? btnGhost : btn} w-full`} disabled={busy} onClick={() => answerWith("nada")}>
+              Responder ao Detetive{me.proofs.length ? " sem entregar prova" : ""}
+            </button>
+          </div>
+        )}
+        {inter && target && (tv || !myTurn) && (
+          <p className={`leading-snug ${tv ? "text-2xl" : "text-[16px]"}`} role="status">
+            <strong>{target.name}</strong> ({target.personality}) está diante do Detetive e responde à pergunta.
+            {queue.length > 0 && <> Depois faltam: {queue.map((p: S) => p.name).join(", ")}.</>}
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
+
+
+function ActionPanel({ st, doAct, busy, myTurn, hideRoom, setHideRoom, voteTarget, setVoteTarget, voteReason, setVoteReason, credGiveAll, setCredGiveAll }: S) {
+  const me = st.me;
+  const btn = "rounded-xl bg-[var(--accent)] px-4 py-3 font-display font-bold text-[var(--on-accent)] disabled:opacity-40";
+  const btnGhost = "rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 font-display font-bold disabled:opacity-40";
+
+  return (
+    <section aria-label="Suas ações" className="mt-3 space-y-2.5">
+      {st.phase === "direcao" && myTurn && (
+        <div className="flex gap-2">
+          <button type="button" className={`${btn} flex-1`} disabled={busy} onClick={() => doAct("direction", { direction: 1 })}>↻ Sentido horário</button>
+          <button type="button" className={`${btn} flex-1`} disabled={busy} onClick={() => doAct("direction", { direction: -1 })}>↺ Anti-horário</button>
+        </div>
+      )}
+
+      {st.phase === "evento" && !st.eventDrawn && myTurn && (
+        <>
+          {me.cred === null && (
+            <label className="flex items-center gap-2 rounded-xl bg-[var(--surface)] px-3 py-2.5 text-[16px]">
+              <input type="checkbox" checked={credGiveAll} onChange={(e) => { setCredGiveAll(e.target.checked); doAct("credChoice", { giveAll: e.target.checked }); }} className="h-5 w-5" />
+              Credibilidade para todos (Detetive escolhe)
+            </label>
+          )}
+          <button type="button" className={`${btn} w-full py-4 text-lg`} disabled={busy} onClick={() => doAct("drawEvent")}>
+            🎴 Puxar o Evento
+          </button>
+        </>
+      )}
+      {st.phase === "evento" && st.eventDrawn && myTurn && (
+        <button type="button" className={`${btn} w-full py-4 text-lg`} disabled={busy} onClick={() => doAct("ackEvent")}>
+          ▶ Todos viram — continuar
+        </button>
+      )}
+
+      {st.phase === "turnos" && myTurn && st.turnStep === "mover" && (
+        <button type="button" className={`${btn} w-full py-4 text-lg`} disabled={busy} onClick={() => doAct("rollMove")}>
+          🎲 Rolar o dado
+        </button>
+      )}
+      {st.phase === "turnos" && myTurn && st.turnStep === "investigar" && (
+        <div className="flex gap-2">
+          <button type="button" className={`${btn} flex-1`} disabled={busy} onClick={() => doAct("investigate", {})}>🎲 Investigar a prova</button>
+          <button type="button" className={btnGhost} disabled={busy} onClick={() => doAct("investigate", { skip: true })}>Não investigar</button>
+        </div>
+      )}
+      {st.phase === "turnos" && myTurn && st.turnStep === "encontro" && (
+        <button type="button" className={`${btn} w-full py-4 text-lg`} disabled={busy} onClick={() => doAct("rollEncounter")}>
+          🎲 Rolar — encontro
+        </button>
+      )}
+      {st.phase === "turnos" && myTurn && st.turnStep === "acao" && (
+        <button type="button" className={`${btn} w-full`} disabled={busy} onClick={() => doAct("endTurn")}>
+          Encerrar minha vez
+        </button>
+      )}
+
+      {st.phase === "discussao" && myTurn && (
+        <button type="button" className={`${btnGhost} w-full`} disabled={busy} onClick={() => doAct("passDiscussion")}>
+          Passar
+        </button>
+      )}
+
+      {st.phase === "votacaoEvento" && !st.voteEvent && me.id === st.detectiveId && (
+        <button type="button" className={`${btn} w-full py-4 text-lg`} disabled={busy} onClick={() => doAct("drawEvent")}>
+          🎴 Puxar o Evento da votação
+        </button>
+      )}
+      {st.phase === "votacaoEvento" && st.voteEvent?.step === "decisao" && myTurn && (
+        <div className="flex gap-2">
+          <button type="button" className={`${btn} flex-1`} disabled={busy} onClick={() => doAct("voteEventDecision", { apply: true })}>O Evento vale!</button>
+          <button type="button" className={`${btnGhost} flex-1`} disabled={busy} onClick={() => doAct("voteEventDecision", { apply: false })}>Não vale</button>
+        </div>
+      )}
+
+      {st.phase === "votacao" && !st.votes[me.id] && !me.silenced && !st.arrestTie?.length && (
+        <div className="space-y-2 rounded-2xl border border-[var(--accent)] bg-[var(--surface)] p-3">
+          <p className="font-display font-bold text-[var(--accent)]">🗳️ SEU VOTO — FALE O PORQUÊ</p>
+          <select aria-label="Votar em quem" value={voteTarget} onChange={(e) => setVoteTarget(e.target.value)}
+            className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[17px]">
+            <option value="">Quem é o Assassino?</option>
+            {st.players.filter((p: S) => p.cred !== null).map((p: S) => (
+              <option key={p.id} value={p.id}>{p.name} — {p.personality} (⭐ {p.cred})</option>
+            ))}
+          </select>
+          <input aria-label="Por que você vota nessa pessoa" value={voteReason} onChange={(e) => setVoteReason(e.target.value)} {...FIELDS.act.reason}
+            placeholder="Porque… (use provas e cartas como argumento)"
+            className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[17px]" />
+          <button type="button" className={`${btn} w-full`} disabled={busy || !voteTarget}
+            onClick={() => doAct("vote", { targetId: voteTarget, reason: voteReason })}>
+            Votar
+          </button>
+          <p className="text-sm italic text-[var(--dim)]">A mesa vota livre, mas o Detetive prende quem tiver menos credibilidade.</p>
+        </div>
+      )}
+      {st.phase === "votacao" && me.silenced && !st.votes[me.id] && (
+        <p className="rounded-xl bg-[#2c1714] px-3 py-2.5">🤐 Silêncio Forçado: você não pode votar, porque não pode falar o porquê.</p>
+      )}
+      {st.phase === "votacao" && st.arrestTie?.length > 0 && me.id === st.detectiveId && (
+        <div className="space-y-2">
+          {st.arrestTie.map((id: string) => {
+            const p = st.players.find((x: S) => x.id === id);
+            return (
+              <button key={id} type="button" className={`${btn} w-full`} disabled={busy} onClick={() => doAct("arrest", { targetId: id })}>
+                ⛓ Prender {p?.name} (⭐ {p?.cred})
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {!["lobby", "fim", "votacao", "votacaoEvento"].includes(st.phase) && (
+        <button type="button" className="w-full rounded-xl border border-dashed border-[var(--border)] px-4 py-2.5 text-[15px] text-[var(--dim)]" disabled={busy}
+          onClick={() => doAct("requestVote")}>
+          {st.wantsVote[me.id] ? "✓ Votação pedida (toque para retirar)" : "Pedir votação final (precisa todo mundo)"}
+        </button>
+      )}
+    </section>
+  );
+}
+
+function Hand({ st, identityOpen, setIdentityOpen, onCard, doAct }: S) {
+  const me = st.me;
+  const discarding = st.phase === "descarte" && st.actorId === me.id;
+  return (
+    <section aria-label="Sua mão e sua ficha" className="mt-4">
+      <div className="flex gap-2">
+        <div className="flex-1 rounded-2xl border-2 border-[#8a6d1f] bg-gradient-to-b from-[#f5ecd2] to-[#e3d3a8] px-3 py-3 text-[#241a08] shadow-lg"
+          aria-label={`Sua carta de personalidade: ${me.personality ?? ""}`}>
+          <span className="block font-display text-[11px] font-bold tracking-[.2em] text-[#7a5c14]">🎭 SUA PERSONALIDADE</span>
+          <span className="mt-0.5 flex items-center gap-2">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-2 text-[22px]" style={{ borderColor: me.color ?? "#8a6d1f", background: "rgba(255,255,255,.45)" }} aria-hidden>
+              {me.personalityInfo?.icon ?? "🎭"}
+            </span>
+            <span className="min-w-0">
+              <span className="block font-display text-[17px] font-black leading-tight">{me.personality ?? "Convidado Misterioso"}</span>
+              <span className="block text-[13px] leading-tight opacity-75">{me.name} · está em {st.rooms[me.room]}</span>
+            </span>
+            <PawnFigure color={me.color ?? "#c9a227"} letter={me.name.slice(0, 1).toUpperCase()} className="ml-auto h-11 shrink-0" />
+          </span>
+          {me.personalityInfo?.trait && <span className="mt-1.5 block text-[15px] leading-snug">{me.personalityInfo.trait}</span>}
+          {me.personalityInfo?.phrase && <span className="block text-[15px] italic leading-snug opacity-80">{me.personalityInfo.phrase}</span>}
+        </div>
+        <div className="flex w-24 shrink-0 flex-col items-center justify-center rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-2 py-3 text-center" aria-label="Cartela de credibilidade">
+          <span className="block font-display text-[11px] font-bold tracking-[.15em] text-[var(--accent)]">CREDIBILIDADE</span>
+          <span className="block font-display text-4xl font-black">{me.cred === null ? "—" : me.cred}</span>
+          <span className="block text-[13px] text-[var(--dim)]">{me.cred === null ? "Detetive não tem cartela" : me.jailed ? "⛓ preso" : "na sua cartela"}</span>
+        </div>
+      </div>
+      <button type="button" aria-label={identityOpen ? "Esconder minha identidade" : "Ver minha identidade secreta"}
+        onClick={() => setIdentityOpen(!identityOpen)}
+        className="mt-2 w-full rounded-2xl border-2 border-[var(--accent)] bg-gradient-to-b from-[#241a08] to-[#14201a] px-3 py-2.5 text-left">
+        <span className="block font-display text-[11px] font-bold tracking-[.2em] text-[var(--accent)]">SUA IDENTIDADE SECRETA {identityOpen ? "(toque para esconder)" : "(toque para ver — só você)"}</span>
+        <span className="block text-lg font-bold leading-tight">
+          {identityOpen ? `${ROLE_LABEL[me.role] ?? me.role}${me.accomplice && me.role !== "assassino" ? " + 🤝 Cúmplice" : me.accomplice ? " (também Cúmplice)" : ""}` : "🎭 Carta virada — só você vê"}
+        </span>
+      </button>
+
+      {me.proofs.length > 0 && (
+        <p className="mt-2 rounded-xl bg-[#17301f] px-3 py-2 text-[16px]">
+          🔎 Com você: <strong>{me.proofs.map((p: S) => p.name).join(", ")}</strong>. Entregue na interrogação por +1 ⭐.
+        </p>
+      )}
+      {st.proofsDelivered.length > 0 && (
+        <p className="mt-2 text-[15px] italic text-[var(--dim)]">
+          Provas com o Detetive: {st.proofsDelivered.map((p: S) => p.name).join(", ")}.
+        </p>
+      )}
+
+      <h3 className="mt-3 font-display text-sm font-bold tracking-wider text-[var(--accent)]">
+        SUA MÃO — {me.hand.length} CARTA(S) {discarding && "· toque numa para descartar"}
+      </h3>
+      <div className="mt-1.5 flex gap-2 overflow-x-auto pb-2">
+        {me.hand.map((card: S) => {
+          const blocked = me.canPlay[card.uid];
+          return (
+            <button key={card.uid} type="button" aria-label={`Carta ${card.name}`}
+              onClick={() => discarding ? doAct("discard", { uid: card.uid }) : onCard(card)}
+              className={`w-[132px] shrink-0 rounded-2xl border-2 p-2.5 text-left shadow-lg ${card.def === "cumplice" ? "border-[#9e2b25] bg-gradient-to-b from-[#2c1714] to-[#14201a]" : "border-[#8a6d1f] bg-gradient-to-b from-[#f5ecd2] to-[#e3d3a8] text-[#241a08]"}`}>
+              <span className="flex items-start justify-between gap-1">
+                <span className="font-display text-[13px] font-black leading-tight">{card.name}</span>
+                <span aria-hidden className="text-sm">{card.kind === "acao-resposta" ? "⚔️🛡️" : "⚔️"}</span>
+              </span>
+              <span className="mt-1 block text-[13px] leading-tight">{card.text}</span>
+              <span className="mt-1.5 block text-[11px] font-bold uppercase tracking-wide opacity-70">
+                {card.kind === "acao-resposta" ? "[Ação/Resposta]" : "[só Ação]"}{card.role ? ` · só ${card.role}` : ""}
+              </span>
+              {blocked && card.def !== "cumplice" && <span className="mt-1 block text-[11px] italic leading-tight">Guardada: não é do seu papel.</span>}
+            </button>
+          );
+        })}
+        {me.hand.length === 0 && <p className="italic text-[var(--dim)]">Mão vazia — você compra no fim da rodada.</p>}
+      </div>
+      <p className="text-sm italic text-[var(--dim)]">
+        ⚔️ Ação na sua vez · 🛡️ Resposta na discussão. 1 de cada por rodada.
+      </p>
+    </section>
+  );
+}
+
+function CardSheet({ st, card, close, onExit, targetId, setTargetId, target2Id, setTarget2Id, doAct }: S) {
+  const me = st.me;
+  const blocked = me.canPlay[card.uid];
+  const others = st.players.filter((p: S) => p.id !== me.id);
+  const suspects = others.filter((p: S) => p.cred !== null);
+  const pool = card.target === "suspeito" ? suspects : others;
+  const needTarget = card.target === "outro" || card.target === "suspeito";
+  const needTwo = card.target === "dois";
+  const canAcao = !blocked && ((st.phase === "turnos" && st.actorId === me.id && st.turnStep === "acao" && !st.players.find((p: S) => p.id === me.id)?.usedAction) || st.phase === "votacao");
+  const canResposta = !blocked && card.kind === "acao-resposta" && ((st.phase === "discussao" && st.actorId === me.id) || st.phase === "votacao");
+  const targetOk = (!needTarget || targetId) && (!needTwo || (targetId && target2Id && targetId !== target2Id));
+  return (
+    <div className="fixed inset-0 z-30 flex items-end bg-black/65" role="dialog" aria-label={`Carta ${card.name}`}>
+      <div className="max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-safe-offset-4">
+        <div className="mx-auto max-w-sm rounded-2xl border-2 border-[#8a6d1f] bg-gradient-to-b from-[#f5ecd2] to-[#e3d3a8] p-4 text-center text-[#241a08] shadow-xl">
+          <p className="text-2xl" aria-hidden>{card.kind === "acao-resposta" ? "⚔️🛡️" : "⚔️"}</p>
+          <h3 className="font-display text-2xl font-black">{card.name}</h3>
+          <p className="mt-1 text-[17px] leading-snug">{card.text}</p>
+          <p className="mt-2 text-sm font-bold uppercase tracking-wide opacity-70">
+            {card.kind === "acao-resposta" ? "[Ação/Resposta]" : "[só Ação]"}{card.role ? ` · só ${card.role}` : ""}
+          </p>
+        </div>
+        {blocked && <p className="mt-3 rounded-lg bg-[#2c1714] px-3 py-2 text-[#f0b8b0]">{blocked}</p>}
+        {(needTarget || needTwo) && !blocked && (
+          <div className="mt-3 space-y-2">
+            <select aria-label="Jogador alvo da carta" value={targetId} onChange={(e) => setTargetId(e.target.value)}
+              className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[17px]">
+              <option value="">{needTwo ? "Primeiro jogador…" : "Em quem usar?"}</option>
+              {pool.map((p: S) => <option key={p.id} value={p.id}>{p.name} — {p.personality ?? ""}{p.cred !== null ? ` (⭐ ${p.cred})` : ""}</option>)}
+            </select>
+            {needTwo && (
+              <select aria-label="Segundo jogador alvo da carta" value={target2Id} onChange={(e) => setTarget2Id(e.target.value)}
+                className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[17px]">
+                <option value="">Segundo jogador…</option>
+                {suspects.map((p: S) => <option key={p.id} value={p.id}>{p.name} (⭐ {p.cred})</option>)}
+              </select>
+            )}
+          </div>
+        )}
+        <div className="mt-3 flex gap-2">
+          <button type="button" disabled={!canAcao || !targetOk}
+            onClick={() => doAct("playCard", { uid: card.uid, mode: "acao", targetId: targetId || undefined, target2Id: target2Id || undefined })}
+            className="flex-1 rounded-xl bg-[var(--accent)] px-3 py-3 font-display font-bold text-[var(--on-accent)] disabled:opacity-40">
+            ⚔️ Usar como Ação
+          </button>
+          {card.kind === "acao-resposta" && (
+            <button type="button" disabled={!canResposta || !targetOk}
+              onClick={() => doAct("playCard", { uid: card.uid, mode: "resposta", targetId: targetId || undefined, target2Id: target2Id || undefined })}
+              className="flex-1 rounded-xl bg-[var(--emerald)] px-3 py-3 font-display font-bold text-white disabled:opacity-40">
+              🛡️ Como Resposta
+            </button>
+          )}
+        </div>
+        <div className="mt-2"><BackExitRow onBack={close} onExit={onExit} backLabel="← Voltar" /></div>
+        {!canAcao && !canResposta && !blocked && (
+          <p className="mt-2 text-center text-[15px] italic text-[var(--dim)]">
+            Ação só na sua vez; Resposta na discussão. Guarde a carta por enquanto.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function EventOverlay({ st, onClose, canAck, onAck, onExit }: S) {
+  const ev = st.lastEvent;
+  const [rolling, setRolling] = useState(true);
+  useEffect(() => {
+    const t = setTimeout(() => setRolling(false), 950);
+    return () => clearTimeout(t);
+  }, [ev.seq]);
+  // Only the dice rolled while resolving THIS Event belong inside the
+  // card (server stamps ev.diceSeq). Any later roll — investigation,
+  // movement — must never stack in here and push the button off screen.
+  const dice = ev.diceSeq && st.lastDice?.seq === ev.diceSeq ? st.lastDice : null;
+  return (
+    // Fixed footer button inside the safe area, card scrolls in the
+    // middle: on a phone the confirm button can never fall behind the
+    // Android navigation bar, however long the Event text is.
+    <div className="fixed inset-0 z-40 flex flex-col bg-black/80 px-4 pt-safe-offset-3" role="dialog" aria-modal="true" aria-label={`Evento: ${ev.name}`}>
+      <p className="shrink-0 text-center font-display text-sm font-bold tracking-[.3em] text-[var(--accent)]">
+        {ev.forVoting ? "🎩 O DETETIVE LÊ O EVENTO DA VOTAÇÃO" : `🎴 EVENTO PUXADO POR ${String(ev.byName).toUpperCase()}`}
+      </p>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="flex min-h-full flex-col items-center justify-center gap-3 py-3">
+          <div className="card-flip-in w-full max-w-sm rounded-3xl border-4 border-[#c9a227] bg-gradient-to-b from-[#1b2b21] to-[#0e1712] p-4 text-center shadow-[0_0_50px_rgba(201,162,39,.35)] sm:p-5">
+            <p className="text-3xl sm:text-4xl" aria-hidden>🎴</p>
+            <h2 className="mt-1 font-display text-2xl font-black leading-tight text-[#efe3c8] sm:text-3xl">{ev.name}</h2>
+            <p className="mt-2 text-[17px] italic leading-snug text-[var(--dim)] sm:text-lg">{ev.text}</p>
+            {ev.credCards?.length > 0 && (
+              <p className="mt-3 rounded-lg bg-[#241a08] px-3 py-2 text-[16px] text-[#efe3c8]">
+                Antes do Evento saíram: {ev.credCards.map((c: S) => c.label).join(", ")}.
+              </p>
+            )}
+          </div>
+          {dice && (
+            <div className="flex flex-wrap items-end justify-center gap-4">
+              {dice.rolls.map((r: S, i: number) => (
+                <span key={i} className="flex flex-col items-center gap-1.5">
+                  <Die value={r.value} rolling={rolling} size={54} />
+                  <span className="max-w-24 text-center text-sm leading-tight text-[#efe3c8]">{r.name}{rolling ? "" : `: ${r.value}`}</span>
+                </span>
+              ))}
+            </div>
+          )}
+          {dice && !rolling && <p className="max-w-sm text-center text-[17px] italic text-[#efe3c8]">{dice.text}</p>}
+        </div>
+      </div>
+      <div className="flex shrink-0 flex-col items-center gap-2 pb-safe-offset-4 pt-2">
+        {canAck ? (
+          <button type="button" onClick={onAck} className="w-full max-w-sm rounded-xl bg-[var(--accent)] px-6 py-4 font-display text-lg font-black text-[var(--on-accent)]">
+            ▶ Todos viram — começar a rodada
+          </button>
+        ) : (
+          <button type="button" onClick={onClose} className="w-full max-w-sm rounded-xl bg-[var(--accent)] px-6 py-4 font-display text-lg font-black text-[var(--on-accent)]">
+            ← Entendi, voltar à mesa
+          </button>
+        )}
+        {onExit && (
+          <button type="button" onClick={onExit} aria-label="Sair da mesa"
+            className="w-full max-w-sm rounded-xl border-2 border-[var(--blood)] bg-[#2c1714] px-6 py-3 font-display text-lg font-black text-[#f0b8b0]">
+            Sair
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+
+function TvScreen({ st, code, leave }: S) {
+  const narration = useNarration(st);
+  const music = useMusic(st);
+  const actor = st.players.find((p: S) => p.id === st.actorId);
+  const [seenEventSeq, setSeenEventSeq] = useState(() => initialSeenEventSeq(st));
+  const [seenDiceSeq, setSeenDiceSeq] = useState(() => st.lastDice?.seq ?? 0);
+  const eventOpen = st.lastEvent && st.lastEvent.seq > seenEventSeq;
+  const diceOpen = !eventOpen && st.lastDice && st.lastDice.seq > seenDiceSeq && st.phase !== "lobby";
+  return (
+    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+      <SafeAreaTopScrim backgroundColor="var(--bg)" />
+      <main className="mx-auto grid max-w-[1600px] gap-4 px-4 pb-6 pt-3 lg:grid-cols-[minmax(0,7fr)_minmax(320px,5fr)]">
+        <div>
+          {st.phase === "lobby" ? (
+            <div className="relative overflow-hidden rounded-2xl border border-[var(--border)]">
+              <img src={mapaImg} alt="Mapa oficial da mansão" className="max-h-[80vh] w-full object-cover object-[50%_38%]" />
+              <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/50 text-center">
+                <p className="font-display text-xl font-bold tracking-[.25em] text-[#efe3c8]">CÓDIGO DA MESA</p>
+                <p className="font-display text-8xl font-black tracking-[.25em] text-[var(--accent)]">{code}</p>
+                <p className="px-4 text-2xl italic text-[#efe3c8]">Entrem pelo celular com esse código. As cartas ficam só no celular de cada um.</p>
+              </div>
+            </div>
+          ) : (
+            <>
+              {st.phase === "interrogacao" && (
+                <InterrogationScene st={st} doAct={() => {}} busy={false} myTurn={false}
+                  hideRoom={0} setHideRoom={() => {}} tv />
+              )}
+              <Board st={st} onMove={() => {}} tv />
+            </>
+          )}
+        </div>
+        <aside className="space-y-4">
+          <header className="flex items-center gap-3">
+            <span className="rounded-lg border border-[var(--accent)] px-3 py-1 font-display text-xl font-bold tracking-[.2em] text-[var(--accent)]">{code}</span>
+            <span className="font-display text-xl font-bold">📺 Tela da mesa</span>
+            <NarrationControls narration={narration} music={music} onExit={leave} />
+            <span className="flex-1" />
+            <button type="button" onClick={leave}
+              className="rounded-lg border-2 border-[var(--accent)] bg-[#241a08] px-3 py-1.5 font-display text-base font-black text-[var(--accent)]">← Voltar</button>
+            <button type="button" onClick={leave} aria-label="Sair da tela da mesa"
+              className="rounded-lg border-2 border-[var(--blood)] bg-[#2c1714] px-3 py-1.5 font-display text-base font-black text-[#f0b8b0]">Sair</button>
+          </header>
+          {st.phase !== "lobby" && st.phase !== "fim" && (
+            <p className="rounded-2xl bg-[var(--surface)] px-4 py-3 text-2xl leading-snug" role="status">
+              Rodada {st.round}/{st.totalRounds} · 🔎 {st.proofsFound}/{st.proofsTotal} provas<br />
+              <strong>{PHASE_LABEL[st.phase]}</strong>
+              {actor && <> — vez de <strong style={{ color: actor.color }}>{actor.name}</strong>{actor.personality ? ` (${actor.personality})` : ""}</>}
+            </p>
+          )}
+          {st.phase === "fim" && (
+            <p className="rounded-2xl border-2 border-[var(--accent)] bg-[var(--surface)] px-4 py-3 text-2xl leading-snug">
+              {st.winner === "detetive" ? "🕵️🏆 O Detetive venceu!" : "🔪🌙 O Assassino venceu!"}<br />
+              <span className="text-xl italic">{st.finalStory}</span>
+            </p>
+          )}
+          <ul aria-label="Jogadores e credibilidade" className="space-y-2">
+            {st.players.slice().sort((a: S, b: S) => (b.cred ?? -1) - (a.cred ?? -1)).map((p: S) => (
+              <li key={p.id} className={`flex items-center gap-3 rounded-2xl border px-4 py-2.5 text-xl ${st.actorId === p.id ? "border-[var(--accent)] bg-[#241a08]" : "border-[var(--border)] bg-[var(--surface)]"}`}>
+                <PawnFigure color={p.color} letter={p.name.slice(0, 1).toUpperCase()} className="h-12 shrink-0" />
+                <span className="min-w-0 flex-1">
+                  <strong className="block truncate">{p.name}</strong>
+                  <span className="block truncate text-base italic text-[var(--dim)]">
+                    {p.isDetective ? "🕵️ O Detetive (mestre da mesa)" : personalityLabel(p)} · {st.rooms[p.room]}
+                    {p.jailed ? " · ⛓ preso" : ""}{p.silenced ? " · 🤐 silêncio" : ""}
+                  </span>
+                </span>
+                <span className="font-display text-2xl font-black">{p.cred === null ? "🎩" : `⭐ ${p.cred}`}</span>
+              </li>
+            ))}
+          </ul>
+          {st.lastEvent && (
+            <section aria-label="Último Evento" className="rounded-2xl border-2 border-[#c9a227] bg-gradient-to-b from-[#1b2b21] to-[#0e1712] p-4 text-center">
+              <p className="font-display text-sm font-bold tracking-[.3em] text-[var(--accent)]">🎴 EVENTO — {String(st.lastEvent.byName).toUpperCase()}</p>
+              <h2 className="font-display text-3xl font-black text-[#efe3c8]">{st.lastEvent.name}</h2>
+              <p className="text-xl italic text-[var(--dim)]">{st.lastEvent.text}</p>
+            </section>
+          )}
+          <section aria-label="Conversa pública da mesa" className="rounded-2xl bg-[var(--surface)] p-4">
+            <h2 className="font-display text-lg font-bold text-[var(--accent)]">💬 CONVERSA DA MESA</h2>
+            <div className="mt-2 space-y-2">
+              {st.chat.slice(-6).map((m: S) => (
+                <p key={m.seq} className="text-xl leading-snug">
+                  <strong style={{ color: m.color }}>{m.narrator ? "🎩 Detetive" : `${m.name}${m.personality ? ` · ${m.personality}` : ""}`}:</strong> {m.text}
+                </p>
+              ))}
+              {st.chat.length === 0 && <p className="text-xl italic text-[var(--dim)]">A mesa ainda está em silêncio…</p>}
+            </div>
+          </section>
+          <section aria-label="Biografia da partida" className="rounded-2xl bg-[var(--surface)] p-4">
+            <h2 className="font-display text-lg font-bold text-[var(--accent)]">📖 BIOGRAFIA</h2>
+            <div className="mt-2 space-y-1.5">
+              {st.biography.slice(-8).map((b: S) => (
+                <p key={b.seq} className="text-lg leading-snug"><span className="mr-2 text-sm text-[var(--dim)]">R{b.round}</span>{b.text}</p>
+              ))}
+            </div>
+          </section>
+          <p className="text-center text-base italic text-[var(--dim)]">Tela pública: cartas, identidades e provas escondidas ficam só no celular de cada jogador.</p>
+        </aside>
+      </main>
+      {eventOpen && (
+        <EventOverlay st={st} onClose={() => { setSeenEventSeq(st.lastEvent.seq); if (st.lastDice) setSeenDiceSeq(st.lastDice.seq); }}
+          canAck={false} onAck={() => {}} onExit={leave} />
+      )}
+      {diceOpen && <DiceOverlay dice={st.lastDice} onClose={() => setSeenDiceSeq(st.lastDice.seq)} onExit={leave} />}
+    </div>
+  );
+}
+
+function Finale({ st, doAct, busy, onBack, onExit }: S) {
+  return (
+    <section aria-label="História final" className="mt-4 rounded-2xl border-2 border-[var(--accent)] bg-[var(--surface)] p-4">
+      <p className="text-center text-4xl" aria-hidden>{st.winner === "detetive" ? "🕵️🏆" : "🔪🌙"}</p>
+      <h2 className="text-center font-display text-2xl font-black">
+        {st.winner === "detetive" ? "O Detetive venceu!" : "O Assassino venceu!"}
+      </h2>
+      <p className="mt-2 text-[18px] italic leading-snug">🎩 O Detetive conta a história final: {st.finalStory}</p>
+      <ul className="mt-3 space-y-1.5">
+        {st.players.map((p: S) => (
+          <li key={p.id} className="flex items-center gap-2 rounded-lg bg-[var(--surface2)] px-3 py-2 text-[16px]">
+            <PawnFigure color={p.color} letter={p.name.slice(0, 1).toUpperCase()} className="h-8 shrink-0" />
+            <span><strong>{p.name}</strong>{p.personality ? <span className="italic text-[var(--dim)]"> · {personalityLabel(p)}</span> : ""} era {ROLE_LABEL[p.role] ?? p.role}{p.accomplice ? " e 🤝 Cúmplice" : ""}</span>
+            {p.cred !== null && <span className="text-[var(--dim)]">· ⭐ {p.cred}</span>}
+            {st.arrestedId === p.id && <span>⛓ preso</span>}
+          </li>
+        ))}
+      </ul>
+      {st.me.host ? (
+        <button type="button" disabled={busy} onClick={() => doAct("rematch")}
+          className="mt-4 w-full rounded-xl bg-[var(--accent)] px-4 py-3.5 font-display text-lg font-black text-[var(--on-accent)] disabled:opacity-40">
+          🕯️ Revanche na mesma mesa
+        </button>
+      ) : (
+        <p className="mt-3 text-center italic text-[var(--dim)]">Quem abriu a mesa pode pedir revanche. A biografia completa está no botão 📖.</p>
+      )}
+      <div className="mt-4"><BackExitRow onBack={onBack} onExit={onExit} backLabel="← Voltar" /></div>
+    </section>
+  );
+}
+
+function RulesText() {
+  return (
+    <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1 text-[16px] leading-snug">
+      <p><strong>O Detetive é o mestre da mesa:</strong> conduz, interroga, lê os Eventos e conta a história final. Ele não tem credibilidade.</p>
+      <p><strong>Papéis secretos:</strong> um Assassino entre os suspeitos. A carta do Cúmplice está no baralho de Ação — quem puxar vira Cúmplice, ela ocupa 1 dos 3 lugares da mão e nunca pode ser descartada.</p>
+      <p><strong>Personalidades:</strong> ao começar, cada suspeito recebe uma carta de personalidade (a Viúva Elegante, o Mordomo Fiel, a Jornalista Curiosa, o Herdeiro Arrogante…) com traço e frase para interpretar na mesa. É pública, aparece na ficha, no painel e na conversa — e não revela o papel secreto de ninguém.</p>
+      <p><strong>Credibilidade</strong> inicial é o número do dado, na cartela junto da personalidade. Zerou: voz de prisão, uma rodada sem jogar; na saída, dado contra o Detetive e fica com a diferença (empatou/perdeu, volta com 1), protegido na rodada do retorno e na seguinte.</p>
+      <p><strong>Rodadas e provas = jogadores menos o Detetive.</strong> Quem tira maior dado começa e escolhe o sentido; a cada rodada o começo anda, e quem começa puxa o Evento no início — cada suspeito puxa um Evento na partida.</p>
+      <p><strong>Cartas de Credibilidade</strong> (+1/−1/+2/−2) moram no baralho de Evento: saiu uma, aplica em quem puxou e puxa outra até sair Evento de verdade. Se o Detetive puxar, ele escolhe dar para todos ou não.</p>
+      <p><strong>Mão de 3 cartas:</strong> por rodada, no máximo 1 como Ação (só na sua vez) + 1 como Resposta (na discussão). Depois compra o que falta para 3; se não usou nenhuma, descarta 1 obrigatoriamente.</p>
+      <p><strong>Movimento no mapa oficial:</strong> os quadrados marrons desenhados na mansão são as casas, e cada jogador é uma estatueta/peão de xadrez de base quadrada na sua cor. O botão <strong>🎯 Focar no meu personagem</strong> leva a câmera direto ao seu peão, e <strong>Seguir na minha vez</strong> acompanha você automaticamente. Role o dado, toque no seu peão e o jogo acende todas as casas alcançáveis em todas as direções dentro do número tirado, cada uma com o custo em passos; toque numa casa para ver o caminho e confirme — o peão anda casa a casa. O cômodo onde ele parar é onde ele está para prova, encontro e votação.</p>
+      <p><strong>Provas:</strong> 1 por cômodo, virada para baixo, cada uma com seu valor de dado (+ tirar mais, − tirar menos). Atrás de porta secreta, precisa da combinação de dois números da porta. Achou: esconda num cômodo ou entregue ao Detetive na interrogação por +1.</p>
+      <p><strong>Encontro</strong> no mesmo cômodo: dado contra dado, maior ganha a influência; empate ninguém ganha; quem perde carregando prova entrega na hora.</p>
+      <p><strong>Cena do crime:</strong> quem começa nela perde 3; ninguém acessa o local do assassinato mais de uma vez.</p>
+      <p><strong>Interrogação</strong> após cada rodada: o Detetive, olhando para o suspeito sob a luminária, interroga <strong>um por um</strong> e faz a pergunta em voz alta. Para <strong>cada jogador interrogado</strong>, ele puxa <strong>1 carta nova do topo do baralho do Detetive embaralhado</strong> — sem escolher qual vem e sem reutilizar a mesma carta para todos; a carta vira na frente da mesa e o efeito vale naquele interrogado. Quando o baralho acaba, o descarte é reembaralhado. O interrogado responde na cena (a resposta entra na conversa e na biografia) e decide entregar uma prova por +1, esconder, ou só responder. Se quem interroga é o falso Detetive da Ordem do Coronel, é ele quem aparece na cena; o Detetive suspenso fica fora e não interroga ninguém.</p>
+      <p><strong>Votação final:</strong> depois da última rodada, ou antes se unânime, ou se todas as provas originais forem achadas. Todos no mesmo cômodo — senão, uma rodada extra com apenas 1 carta. O Detetive puxa um Evento; maior e menor credibilidade rolam dado e quem tirar maior decide se vale (empate, o Detetive decide). Cada um vota falando o porquê; Silêncio Forçado não vota. A mesa vota livre, mas o Detetive prende a menor credibilidade (empate, ele escolhe).</p>
+      <p><strong>Ordem do Coronel:</strong> quem puxou assume o caso como falso Detetive, mas mantém a credibilidade normal na conta e pode ser preso no final. O Detetive suspenso fica fora do jogo por duas rodadas.</p>
+      <p><strong>Vitória:</strong> preso era o Assassino, Detetive vence. Preso foi outro e o Assassino ficou escondido, Assassino vence. A biografia vira a história final — menos o que a Fuga Estratégica cobriu.</p>
+      <p><strong>Sair e voltar:</strong> toda aba tem <strong>← Voltar</strong> (retorna à tela anterior sem perder nada) e <strong>Sair</strong> (sai da mesa, com confirmação). Quem saiu volta neste aparelho pelo botão <strong>↩️ Voltar para a mesa</strong> e retoma personagem, cartas e credibilidade onde estavam — sair não apaga o jogador nem trava a partida, e ninguém entra no seu lugar só sabendo seu nome.</p>
+    </div>
+  );
+}
