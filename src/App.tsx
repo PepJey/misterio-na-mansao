@@ -78,6 +78,9 @@ function loadSession(): { code: string; token: string; name: string } | null {
 // na mesma sala, pela internet.
 const PUBLIC_GAME_URL = "https://pepjey.github.io/misterio-na-mansao/";
 const roomLink = (code: string) => `${PUBLIC_GAME_URL}?sala=${encodeURIComponent(code)}`;
+// Link da TV como mesa: abrir na TV cai direto na tela pública da
+// mesa (mapa, peões, Evento, conversa) — sem cartas nem identidades.
+const tvLink = (code: string) => `${PUBLIC_GAME_URL}?tv=${encodeURIComponent(code)}`;
 const inviteTextFor = (code: string) =>
   `Vem jogar Mistério na Mansão comigo! 🕵️ Entra pelo link da sala: ${roomLink(code)} ` +
   `— é só escrever seu nome e entrar (código da mesa: ${code}). Sem cadastro. ` +
@@ -86,6 +89,12 @@ function invitedRoomCode(): string {
   try {
     const sala = new URLSearchParams(window.location.search).get("sala") ?? "";
     return sala.trim().toUpperCase().slice(0, 8);
+  } catch { return ""; }
+}
+function invitedTvCode(): string {
+  try {
+    const tv = new URLSearchParams(window.location.search).get("tv") ?? "";
+    return tv.trim().toUpperCase().slice(0, 8);
   } catch { return ""; }
 }
 async function copyText(text: string): Promise<boolean> {
@@ -204,6 +213,15 @@ function ExitConfirm({ code, onCancel, onConfirm }: S) {
 // table screen (the game lives inside Muse), and no cast button is
 // promised that the device may not support — code + steps is the path.
 function TransmitPanel({ code, onClose, onOpenTv, onExit }: S) {
+  const [tvCopied, setTvCopied] = useState(false);
+  const [tvCopyError, setTvCopyError] = useState("");
+  const copyTvLink = async () => {
+    setTvCopyError("");
+    if (code && await copyText(tvLink(code))) { setTvCopied(true); return; }
+    const el = document.getElementById("tv-link") as HTMLInputElement | null;
+    if (el) { el.focus(); el.select(); }
+    setTvCopyError("Não consegui copiar sozinho — o link da TV ficou selecionado: segure o dedo nele e toque em Copiar.");
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
@@ -224,7 +242,7 @@ function TransmitPanel({ code, onClose, onOpenTv, onExit }: S) {
           <div className="rounded-2xl border border-[var(--accent)] bg-[var(--bg)] px-4 py-3 text-center">
             <p className="font-display text-sm font-bold tracking-[.25em] text-[var(--dim)]">CÓDIGO DA MESA</p>
             <p className="font-display text-6xl font-black tracking-[.25em] text-[var(--accent)]" aria-label={`Código da mesa ${code}`}>{code}</p>
-            <p className="text-base italic text-[var(--dim)]">É esse código que você digita na TV.</p>
+            <p className="text-base italic text-[var(--dim)]">É esse código que você digita na TV — ou abra o link da TV direto nela.</p>
           </div>
         ) : (
           <p className="rounded-2xl border border-[var(--border)] bg-[var(--bg)] px-4 py-3 text-[17px] leading-snug">
@@ -233,10 +251,23 @@ function TransmitPanel({ code, onClose, onOpenTv, onExit }: S) {
           </p>
         )}
 
+        {code && (<>
+          <label className="mt-3 block">
+            <span className="font-display text-sm font-bold tracking-wider text-[var(--accent)]">📺 LINK DA TV COMO MESA</span>
+            <input id="tv-link" aria-label="Link da TV como mesa" readOnly value={tvLink(code)}
+              onFocus={(e) => e.target.select()}
+              className="mt-1 w-full rounded-xl border border-[var(--accent)] bg-[var(--bg)] px-3 py-2.5 text-[15px] leading-snug text-[var(--accent)]" />
+          </label>
+          {tvCopied && <p role="status" className="mt-2 rounded-lg border border-[var(--emerald)] bg-[#12291d] px-3 py-2 text-[16px]">✅ Link da TV copiado! Abra ele no navegador da TV e a mesa aparece.</p>}
+          {tvCopyError && <p role="alert" className="mt-2 rounded-lg bg-[#3a1512] px-3 py-2 text-[16px] text-[#f0b8b0]">{tvCopyError}</p>}
+          <button type="button" onClick={copyTvLink}
+            className="mt-2 w-full rounded-xl bg-[var(--accent)] px-4 py-3.5 font-display text-lg font-black text-[var(--on-accent)]">
+            📺 Copiar link da TV
+          </button>
+        </>)}
         <ol className="mt-4 list-decimal space-y-2 pl-6 text-[18px] leading-snug">
-          <li>Abra o jogo na <strong>TV</strong> (no navegador da TV) — ou espelhe a tela de outro aparelho para ela.</li>
-          <li>Na tela inicial, escolha <strong>“📺 Tela da mesa na TV”</strong>.</li>
-          <li>Digite o <strong>código da mesa</strong>{code ? <> — <strong className="font-display tracking-[.2em] text-[var(--accent)]">{code}</strong></> : ""} e toque em <strong>“Abrir na TV”</strong>.</li>
+          <li>Na <strong>TV</strong>, abra o <strong>link da TV</strong> acima no navegador — a mesa já aparece, sem digitar nada.</li>
+          <li>Sem o link: abra o jogo na TV, escolha <strong>“📺 Tela da mesa na TV”</strong> e digite o <strong>código da mesa</strong>{code ? <> — <strong className="font-display tracking-[.2em] text-[var(--accent)]">{code}</strong></> : ""}.</li>
         </ol>
         <p className="mt-3 text-[17px] leading-snug">
           Pronto: a TV vira o tabuleiro da mesa — mapa com os peões, Evento, dados, credibilidade e conversa,
@@ -285,6 +316,14 @@ function InvitePanel({ code, playerCount, onClose, onExit }: S) {
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
   const [linkCopied, setLinkCopied] = useState(false);
+  const [tvLinkCopied, setTvLinkCopied] = useState(false);
+  const copyTvLink = async () => {
+    setCopyError("");
+    if (await copyText(tvLink(code))) { setTvLinkCopied(true); return; }
+    const el = document.getElementById("invite-tv-link") as HTMLInputElement | null;
+    if (el) { el.focus(); el.select(); }
+    setCopyError("Não consegui copiar sozinho — o link da TV ficou selecionado: segure o dedo nele e toque em Copiar.");
+  };
   const copyLink = async () => {
     setCopyError("");
     if (await copyText(link)) { setLinkCopied(true); return; }
@@ -357,6 +396,14 @@ function InvitePanel({ code, playerCount, onClose, onExit }: S) {
             className="mt-1 w-full rounded-xl border border-[var(--accent)] bg-[var(--bg)] px-3 py-2.5 text-[15px] leading-snug text-[var(--accent)]" />
         </label>
         {linkCopied && <p role="status" className="mt-2 rounded-lg border border-[var(--emerald)] bg-[#12291d] px-3 py-2 text-[16px]">✅ Link da sala copiado! Agora é só colar onde quiser mandar.</p>}
+        <label className="mt-3 block">
+          <span className="font-display text-sm font-bold tracking-wider text-[var(--accent)]">📺 LINK DA TV COMO MESA</span>
+          <input id="invite-tv-link" aria-label="Link da TV como mesa" readOnly value={tvLink(code)}
+            onFocus={(e) => e.target.select()}
+            className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[15px] leading-snug text-[var(--accent)]" />
+        </label>
+        <p className="mt-1 text-[15px] italic text-[var(--dim)]">Abrir esse link na TV mostra só a mesa pública — mapa, peões, Evento e conversa. Cartas e identidades ficam no celular.</p>
+        {tvLinkCopied && <p role="status" className="mt-2 rounded-lg border border-[var(--emerald)] bg-[#12291d] px-3 py-2 text-[16px]">✅ Link da TV copiado! Abra ele no navegador da TV.</p>}
         <label className="mt-2 block">
           <span className="font-display text-sm font-bold tracking-wider text-[var(--accent)]">TEXTO DO CONVITE</span>
           <textarea id="invite-text" aria-label="Texto do convite" readOnly value={inviteText} rows={4}
@@ -369,6 +416,10 @@ function InvitePanel({ code, playerCount, onClose, onExit }: S) {
           <button type="button" onClick={copyLink}
             className="w-full rounded-xl bg-[var(--accent)] px-4 py-3.5 font-display text-lg font-black text-[var(--on-accent)] disabled:opacity-40">
             🔗 Copiar link da sala
+          </button>
+          <button type="button" onClick={copyTvLink}
+            className="w-full rounded-xl border-2 border-[var(--accent)] bg-[#241a08] px-4 py-3.5 font-display text-lg font-black text-[var(--accent)] disabled:opacity-40">
+            📺 Copiar link da TV
           </button>
           <button type="button" onClick={copyInvite}
             className="w-full rounded-xl border-2 border-[var(--accent)] bg-[#241a08] px-4 py-3.5 font-display text-lg font-black text-[var(--accent)] disabled:opacity-40">
@@ -407,6 +458,9 @@ export function App() {
   const [homeExitConfirm, setHomeExitConfirm] = useState(false);
   const [session, setSession] = useState(() => {
     const saved = loadSession();
+    // Link da TV (?tv=CÓDIGO): a TV é só a mesa pública, nunca um
+    // jogador — não retoma sessão de jogador neste aparelho.
+    if (invitedTvCode()) return null;
     // Opened through a room link for a different table: land on that
     // table's entry instead of resuming the old session.
     return saved && invitedCode && saved.code !== invitedCode ? null : saved;
@@ -415,7 +469,7 @@ export function App() {
   const [joinCode, setJoinCode] = useState(invitedCode || loadLastTable()?.code || "");
   const [homeError, setHomeError] = useState("");
   const [notice, setNotice] = useState("");
-  const [tvCode, setTvCode] = useState<string | null>(null);
+  const [tvCode, setTvCode] = useState<string | null>(() => invitedTvCode() || null);
   const [homeMode, setHomeMode] = useState<"jogar" | "tv">("jogar");
   const [transmitOpen, setTransmitOpen] = useState(false);
   const [homeBusy, setHomeBusy] = useState(false);
@@ -1733,12 +1787,18 @@ function Lobby({ st, code, doAct, busy, onTransmit, onInvite, onBack, onExit }: 
   const count = st.players.length;
   const missing = Math.max(0, 4 - count);
   const [linkCopied, setLinkCopied] = useState(false);
+  const [tvCopied, setTvCopied] = useState(false);
   const [copyError, setCopyError] = useState("");
   const link = roomLink(code);
   const copyRoomLink = async () => {
     setCopyError("");
     if (await copyText(link)) { setLinkCopied(true); return; }
     setCopyError(`Não consegui copiar sozinho — o link da sala é: ${link}`);
+  };
+  const copyTvLink = async () => {
+    setCopyError("");
+    if (await copyText(tvLink(code))) { setTvCopied(true); return; }
+    setCopyError(`Não consegui copiar sozinho — o link da TV é: ${tvLink(code)}`);
   };
   return (
     <section aria-label="Sala de espera">
@@ -1770,6 +1830,11 @@ function Lobby({ st, code, doAct, busy, onTransmit, onInvite, onBack, onExit }: 
         </a>
       </div>
       {linkCopied && <p role="status" className="mt-1.5 rounded-lg border border-[var(--emerald)] bg-[#12291d] px-3 py-2 text-center text-[16px]">✅ Link da sala copiado!</p>}
+      <button type="button" onClick={copyTvLink}
+        className="mt-2 w-full rounded-xl border-2 border-[var(--accent)] bg-[#241a08] px-3 py-3.5 font-display text-lg font-black text-[var(--accent)] disabled:opacity-40">
+        📺 Copiar link da TV como mesa
+      </button>
+      {tvCopied && <p role="status" className="mt-1.5 rounded-lg border border-[var(--emerald)] bg-[#12291d] px-3 py-2 text-center text-[16px]">✅ Link da TV copiado! Abra ele no navegador da TV e a mesa aparece — sem cartas, só o público.</p>}
       {copyError && <p role="alert" className="mt-1.5 break-all rounded-lg bg-[#3a1512] px-3 py-2 text-[15px] text-[#f0b8b0]">{copyError}</p>}
 
       {me.host ? (

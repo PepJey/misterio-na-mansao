@@ -17,8 +17,10 @@ tiver menos credibilidade.
 - A mesa fica online no aparelho de quem criou, enquanto ele estiver
   com o jogo aberto. Se fechar, é só reabrir o jogo que a mesma mesa
   volta (mesmo código, mesmos jogadores).
-- **📺 Transmitir na TV** mostra o tabuleiro público na TV; as cartas
-  de cada um ficam só no celular.
+- **📺 TV como mesa:** na sala de espera, toque em **Copiar link da
+  TV como mesa** e abra esse link (`?tv=CÓDIGO`) no navegador da TV —
+  ela vira o tabuleiro público (mapa, peões, Evento, conversa), sem
+  cartas nem identidades secretas. Link dos jogadores é `?sala=CÓDIGO`.
 
 Não há servidor pago nem conta: os aparelhos conversam pela internet
 por servidores públicos gratuitos de mensagens (MQTT sobre WebSocket,
