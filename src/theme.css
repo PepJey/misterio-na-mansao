@@ -275,3 +275,157 @@
    sem cobrir o título da mansão. */
 .home-horizontal-btn .horizontal-label-full { display: none; }
 .home-horizontal-btn .horizontal-label-short { display: inline; }
+
+/* ---- Travado deitado na tela (Yuri) ----
+   "Deixe o jogo já na horizontal sem que o celular precise mexer"
+   + "Deixe travado": com o telefone em pé, a casca do jogo gira
+   90° e o layout horizontal aparece deitado na tela, pronto para
+   segurar o telefone deitado. Mexer o celular não muda nada: em
+   pé fica o giro, virado de verdade assume o layout deitado
+   normal na mesma posição — nunca volta para vertical sozinho.
+   Só o botão "Voltar ao normal" desfaz, e só nesta abertura.
+   Dentro da casca, largura local = altura da tela em pé (100dvh)
+   e altura local = largura da tela em pé (100dvw); por isso as
+   alturas abaixo usam dvw onde o layout deitado usa dvh. */
+html.forced-landscape-active, html.forced-landscape-active body {
+  overflow: hidden;
+  height: 100%;
+}
+.forced-landscape-shell {
+  /* Dentro da área segura: a borda esquerda local é o topo da tela
+     (cabeçalho do app) e a direita local é o rodapé (barra do
+     celular) — nenhum botão fica embaixo da barra. */
+  --forced-w: calc(100dvh - var(--header-height, 0px)
+    - max(var(--bottom-padding, 0px), env(safe-area-inset-bottom, 0px)));
+  --forced-h: calc(100dvw - env(safe-area-inset-left, 0px)
+    - env(safe-area-inset-right, 0px));
+  position: fixed;
+  top: var(--header-height, 0px);
+  left: env(safe-area-inset-left, 0px);
+  width: var(--forced-w);
+  height: var(--forced-h);
+  transform-origin: top left;
+  transform: rotate(90deg) translateY(-100%);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--bg);
+}
+/* Já deitado: nada de aviso para virar, rótulos inteiros (a largura
+   de verdade é a altura do telefone), código/Menu visíveis. */
+.forced-landscape-shell .rotate-hint,
+.forced-landscape-shell .home-hint { display: none !important; }
+.forced-landscape-shell .horizontal-label-full { display: inline; }
+.forced-landscape-shell .horizontal-label-short { display: none; }
+.forced-landscape-shell .home-horizontal-btn .horizontal-label-full { display: none; }
+.forced-landscape-shell .home-horizontal-btn .horizontal-label-short { display: inline; }
+@media (max-width: 480px) {
+  .hide-narrow { display: none; }
+}
+.forced-landscape-shell .hide-narrow { display: inline; }
+/* Alturas de tela cheia dentro do giro: a altura local é a largura
+   do telefone em pé. */
+.forced-landscape-shell .min-h-screen { min-height: var(--forced-h); }
+.forced-landscape-shell [class*="max-h-["] { max-height: calc(var(--forced-h) * 0.94) !important; }
+/* Partida deitada dentro do giro: mesmo desenho do telefone
+   virado — mapa cobrindo a área esquerda, ação + credibilidade +
+   mão do outro, uma tela só. */
+.forced-landscape-shell .game-main {
+  max-width: none;
+  height: var(--forced-h);
+  display: flex;
+  flex-direction: column;
+  padding-inline: 0.75rem;
+  padding-bottom: 0.5rem;
+}
+.forced-landscape-shell .game-header { padding-block: 0.375rem; flex-wrap: nowrap; }
+.forced-landscape-shell .game-grid {
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1.12fr) minmax(330px, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas: "board action" "board side";
+  column-gap: 0.75rem;
+}
+.forced-landscape-shell .area-board {
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.forced-landscape-shell .board-section { flex: 1; min-height: 0; min-width: 0; }
+.forced-landscape-shell .board-section > * { flex-shrink: 0; }
+.forced-landscape-shell .area-action { max-height: calc(var(--forced-h) * 0.46); overflow-y: auto; }
+.forced-landscape-shell .area-side {
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+  padding-bottom: 0.5rem;
+}
+.forced-landscape-shell .game-grid-tv {
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 1.15fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "action side";
+}
+.forced-landscape-shell .board-frame {
+  width: 100% !important;
+  aspect-ratio: auto !important;
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-inline: 0;
+}
+.forced-landscape-shell .board-minimap,
+.forced-landscape-shell .board-legend { display: none; }
+.forced-landscape-shell .board-controls { margin-top: 0.375rem; }
+.forced-landscape-shell .board-controls button { padding-block: 0.375rem; }
+/* Tela inicial deitada dentro do giro: capa de um lado, nome /
+   criar / entrar do outro, uma tela só. */
+.forced-landscape-shell .home-main {
+  max-width: none;
+  height: var(--forced-h);
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(340px, 1.1fr);
+  column-gap: 1rem;
+  padding-inline: 1rem;
+  padding-bottom: 0.75rem;
+  align-items: stretch;
+}
+.forced-landscape-shell .home-hero {
+  margin-inline: 0;
+  border-radius: 1rem;
+  min-height: 0;
+}
+.forced-landscape-shell .home-hero > img { height: 100%; }
+.forced-landscape-shell .home-main > form,
+.forced-landscape-shell .home-main > section {
+  min-height: 0;
+  max-height: 100%;
+  overflow-y: auto;
+  align-self: center;
+  width: 100%;
+  max-width: 30rem;
+  margin-inline: auto;
+  padding-block: 0.5rem;
+}
+/* Sala de espera deitada dentro do giro: mais larga, jogadores em
+   duas colunas, rolagem na casca se precisar. */
+.forced-landscape-shell .game-main-lobby {
+  height: auto;
+  max-width: 58rem;
+}
+.forced-landscape-shell .lobby-banner > img { height: 3rem; }
+.forced-landscape-shell .lobby-code { font-size: 1.8rem; line-height: 1.1; }
+.forced-landscape-shell .lobby-section > * { margin-top: 0.45rem; }
+.forced-landscape-shell .lobby-section > p { font-size: 15px; }
+.forced-landscape-shell .lobby-section button,
+.forced-landscape-shell .lobby-section a {
+  padding-block: 0.5rem;
+  font-size: 15px;
+}
+.forced-landscape-shell .lobby-players > li { padding-block: 0.35rem; }
+.forced-landscape-shell .lobby-players svg { height: 2rem; }
+.forced-landscape-shell .lobby-players {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.forced-landscape-shell .lobby-players > li { margin-top: 0 !important; }

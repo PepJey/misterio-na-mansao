@@ -104,213 +104,106 @@ async function copyText(text: string): Promise<boolean> {
 const isRoomNotFound = (msg?: string | null) =>
   !!msg && /não encontrada|nao encontrada|não achei essa mesa/i.test(msg);
 
-// Horizontal é o jeito de jogar (Yuri: "Deixe o jogo já em
-// horizontal então, porque bem melhor jogar assim"). Ao criar ou
-// entrar na mesa, o jogo tenta virar sozinho já nesse primeiro
-// toque (o navegador exige um toque para tela cheia/trava); se a
-// sessão já abre dentro da mesa, tenta no primeiro toque na tela.
-// O botão "🔄 Mudar para horizontal"/"Voltar ao normal" continua —
-// e quem volta ao normal na mão não é forçado de novo (a escolha
-// fica guardada no aparelho; tocar em "Mudar para horizontal"
-// religa o automático).
-// Regra de ouro depois do "bufou, ficou preto" no Android: tentar
-// virar NUNCA pode deixar a tela preta nem prender o jogo. Tela
-// cheia + trava de orientação só ficam se o telefone REALMENTE
-// deitar em poucos segundos; se falhar, demorar ou não virar,
-// desfaz tudo (destrava, sai da tela cheia, repinta a tela) e
-// avisa simples para virar com a mão — o jogo continua visível e
-// jogável, em pé ou deitado.
-const HORIZONTAL_FAIL_NOTICE =
-  "Não virou sozinho neste aparelho — vire o telefone com a mão 📱↔️ que a tela se organiza. O jogo continua aqui, sem sair da mesa.";
+// Horizontal já na tela, sem o celular precisar mexer (Yuri:
+// "Deixe o jogo já na horizontal sem que o celular precise mexer").
+// Com o telefone em pé, o jogo inteiro nasce DEITADO na tela
+// (layout horizontal girado 90° pela classe .forced-landscape-shell
+// no theme.css), pronto para segurar o telefone deitado e jogar —
+// sem depender de trava de orientação, tela cheia ou de virar o
+// aparelho para o layout mudar (era isso que bugava e ficava preto).
+// Travado deitado (Yuri: "Deixe travado"): mexer o celular não
+// muda nada — em pé o layout girado fica, virando de verdade o
+// layout deitado normal assume na mesma posição, e nunca volta
+// para vertical sozinho. Só o botão "🔄 Voltar ao normal" desfaz o
+// giro, e só até fechar: ao abrir de novo, já nasce travado
+// deitado. Nada aqui pede tela cheia nem trava do aparelho: tocar
+// nunca apaga a tela.
 function useHorizontalMode() {
-  const landscapeNow = () => {
-    try { return window.matchMedia("(orientation: landscape)").matches; } catch { return false; }
+  const mq = (q: string) => {
+    try { return window.matchMedia(q).matches; } catch { return false; }
   };
-  const [isLandscape, setIsLandscape] = useState(landscapeNow);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const realLandscapeNow = () => mq("(orientation: landscape)");
+  // Aparelho de toque em pé (telefone ou tablet): é aí que o jogo
+  // fica travado deitado na tela. No computador/TV a janela já é
+  // larga e nada gira.
+  const portraitPhoneNow = () =>
+    mq("(orientation: portrait)") && (mq("(max-width: 820px)") || mq("(pointer: coarse)"));
+  const [realLandscape, setRealLandscape] = useState(realLandscapeNow);
+  const [portraitPhone, setPortraitPhone] = useState(portraitPhoneNow);
+  // "Voltar ao normal" vale só nesta abertura: não fica guardado,
+  // para o jogo sempre nascer travado deitado.
+  const [off, setOff] = useState(false);
   const [notice, setNotice] = useState("");
-  const [busy, setBusy] = useState(false);
-  const busyRef = useRef(false);
-  // Automático já tentado nesta abertura (não insistir a cada toque
-  // se o aparelho recusou) e escolha manual de voltar ao normal.
-  const autoTriedRef = useRef(false);
-  const autoOff = () => {
-    try { return localStorage.getItem("mansao-horizontal-auto") === "off"; }
-    catch { return false; }
-  };
-  const setAutoOff = (off: boolean) => {
-    try {
-      if (off) localStorage.setItem("mansao-horizontal-auto", "off");
-      else localStorage.removeItem("mansao-horizontal-auto");
-    } catch { /* ignore */ }
-  };
+  // Deitado na tela mesmo com o telefone em pé.
+  const forced = portraitPhone && !off;
+  const isLandscape = realLandscape || forced;
 
   useEffect(() => {
     const update = () => {
-      setIsLandscape(landscapeNow());
-      setIsFullscreen(!!document.fullscreenElement);
+      setRealLandscape(realLandscapeNow());
+      setPortraitPhone(portraitPhoneNow());
     };
     update();
-    const mql = window.matchMedia("(orientation: landscape)");
-    mql.addEventListener?.("change", update);
-    document.addEventListener("fullscreenchange", update);
+    const queries = [
+      window.matchMedia("(orientation: landscape)"),
+      window.matchMedia("(orientation: portrait)"),
+      window.matchMedia("(max-width: 820px)"),
+      window.matchMedia("(pointer: coarse)"),
+    ];
+    queries.forEach((q) => q.addEventListener?.("change", update));
     window.addEventListener("orientationchange", update);
     window.addEventListener("resize", update);
     return () => {
-      mql.removeEventListener?.("change", update);
-      document.removeEventListener("fullscreenchange", update);
+      queries.forEach((q) => q.removeEventListener?.("change", update));
       window.removeEventListener("orientationchange", update);
       window.removeEventListener("resize", update);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Virou deitado (pelo botão ou com a mão): o aviso some.
+  // Com o jogo girado, a página atrás não rola nem sobra preto:
+  // quem rola é só a tela girada do jogo.
+  useEffect(() => {
+    document.documentElement.classList.toggle("forced-landscape-active", forced);
+    return () => document.documentElement.classList.remove("forced-landscape-active");
+  }, [forced]);
+
+  // Já deitado (girado ou com o telefone virado): o aviso some.
   useEffect(() => { if (isLandscape) setNotice(""); }, [isLandscape]);
 
-  const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-  // Nenhuma promessa do aparelho pode travar o botão: passou do
-  // prazo, segue para o plano de desfazer.
-  const withTimeout = async (p: Promise<S>, ms: number): Promise<boolean> => {
-    try {
-      return await Promise.race([
-        Promise.resolve(p).then(() => true, () => false),
-        sleep(ms).then(() => false),
-      ]);
-    } catch { return false; }
-  };
-  const waitFor = async (check: () => boolean, ms: number): Promise<boolean> => {
-    const end = Date.now() + ms;
-    while (Date.now() < end) {
-      if (check()) return true;
-      await sleep(60);
+  const toggle = () => {
+    setNotice("");
+    if (forced) {
+      // Voltar ao normal: desfaz o giro na hora, jogo em pé.
+      setOff(true);
+      return;
     }
-    return check();
-  };
-  // Depois de sair da tela cheia, força o navegador a redesenhar o
-  // jogo (sem isso alguns Androids ficam com a tela preta) e volta
-  // para onde a pessoa estava rolando.
-  const repaint = (scrollY: number) => {
-    try {
-      window.dispatchEvent(new Event("resize"));
-      requestAnimationFrame(() => {
-        try { window.scrollTo(0, scrollY); } catch { /* ignore */ }
-        window.dispatchEvent(new Event("resize"));
-      });
-    } catch { /* ignore */ }
-  };
-  // Desfaz qualquer meia-entrada em tela cheia/trava. É o caminho de
-  // TODA falha: nunca sobra tela cheia em pé (a tela preta do Yuri).
-  const rollback = async (scrollY: number) => {
-    try { (screen.orientation as S)?.unlock?.(); } catch { /* ignore */ }
-    if (document.fullscreenElement) {
-      await withTimeout(document.exitFullscreen(), 1200);
-      await waitFor(() => !document.fullscreenElement, 1200);
+    if (portraitPhone) {
+      // Mudar para horizontal: gira o layout na tela, sem trava.
+      setOff(false);
+      return;
     }
-    setIsFullscreen(!!document.fullscreenElement);
-    setIsLandscape(landscapeNow());
-    repaint(scrollY);
-  };
-
-  // Rede de segurança: se por qualquer caminho o jogo ficar em tela
-  // cheia em pé fora de uma tentativa em andamento (ex.: a tela
-  // cheia entrou atrasada, depois do prazo), sai sozinho e avisa.
-  useEffect(() => {
-    if (!isFullscreen || isLandscape || busy) return;
-    const t = setTimeout(() => {
-      if (busyRef.current || !document.fullscreenElement || landscapeNow()) return;
-      void rollback(window.scrollY).then(() => setNotice(HORIZONTAL_FAIL_NOTICE));
-    }, 2500);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isFullscreen, isLandscape, busy]);
-
-  const toggle = async (auto = false) => {
-    if (busyRef.current) return;
-    if (auto && landscapeNow()) return; // já deitado: nada a fazer
-    busyRef.current = true;
-    setBusy(true);
-    const scrollY = window.scrollY;
-    try {
-      if (landscapeNow()) {
-        // Voltar ao normal na mão: respeita a escolha, o automático
-        // não força de novo nos próximos toques/entradas.
-        setAutoOff(true);
-        if (document.fullscreenElement) {
-          await rollback(scrollY);
-          setNotice(landscapeNow()
-            ? "Já saí da tela cheia — vire o telefone em pé com a mão 📱"
-            : "");
-        } else {
-          // Deitado com a mão: NÃO entra em tela cheia só para tentar
-          // travar em pé (era outro caminho para a tela preta).
-          setNotice("Vire o telefone em pé com a mão 📱 — o jogo se organiza sozinho.");
-        }
-        return;
+    if (realLandscape) {
+      // Telefone virado de verdade (ou tela larga): nesta abertura
+      // não gira ao voltar para em pé, e avisa o caminho.
+      setOff(true);
+      if (mq("(max-width: 1024px)")) {
+        setNotice("Vire o telefone em pé com a mão 📱 — o jogo volta ao normal nesta abertura.");
       }
-      // Mudar para horizontal. Toque manual religa o automático.
-      if (!auto) setAutoOff(false);
-      // Sem trava de orientação ou sem tela cheia neste aparelho,
-      // nem tenta: avisa e o jogo fica como está.
-      const el = document.documentElement as S;
-      const request = el.requestFullscreen ?? el.webkitRequestFullscreen;
-      const lock = (screen.orientation as S)?.lock;
-      if (!request || !lock) {
-        setNotice(HORIZONTAL_FAIL_NOTICE);
-        return;
-      }
-      // 1) Tela cheia com prazo; confirma que entrou de verdade.
-      const entered = await withTimeout(request.call(el), 1500)
-        || await waitFor(() => !!document.fullscreenElement, 800);
-      if (!entered || !document.fullscreenElement) {
-        await rollback(scrollY);
-        setNotice(HORIZONTAL_FAIL_NOTICE);
-        return;
-      }
-      // 2) Um respiro antes de travar: travar no mesmo instante da
-      // tela cheia é o que fazia o Android apagar a tela.
-      await sleep(120);
-      const locked = await withTimeout(lock.call(screen.orientation, "landscape"), 1500);
-      // 3) Só fica se deitou de verdade. Não deitou = desfaz tudo.
-      const turned = locked && await waitFor(landscapeNow, 1800);
-      if (!turned) {
-        await rollback(scrollY);
-        setNotice(HORIZONTAL_FAIL_NOTICE);
-        return;
-      }
-      setNotice("");
-      repaint(scrollY);
-    } catch {
-      await rollback(scrollY);
-      setNotice(HORIZONTAL_FAIL_NOTICE);
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
-      setIsLandscape(landscapeNow());
-      setIsFullscreen(!!document.fullscreenElement);
+      return;
     }
+    setOff(false);
   };
 
-  // Virar sozinho ao entrar/criar a mesa (primeiro toque do
-  // jogador). Só em aparelho de toque e tela de telefone/tablet —
-  // no computador a janela já é larga e nada acontece. `force` é o
-  // toque de entrar/criar (tenta mesmo se uma tentativa anterior
-  // nesta abertura falhou); sem force, uma tentativa por abertura.
-  // Qualquer falha cai no mesmo desfazer do botão: sem tela preta,
-  // aviso simples para virar com a mão, jogo visível.
-  const tryAutoLandscape = (force = false) => {
-    if (landscapeNow() || busyRef.current || autoOff()) return;
-    if (autoTriedRef.current && !force) return;
-    try {
-      const touch = window.matchMedia("(pointer: coarse)").matches
-        || "ontouchstart" in window;
-      const smallSide = Math.min(window.screen.width, window.screen.height);
-      if (!touch || smallSide > 1024) return;
-    } catch { return; }
-    autoTriedRef.current = true;
-    void toggle(true);
-  };
+  // Criar/entrar na mesa não precisa mais "tentar virar": o jogo já
+  // está deitado na tela desde a tela inicial. Quem voltou ao normal
+  // na mão não é forçado de novo.
+  const tryAutoLandscape = (_force = false) => { /* já deitado */ };
 
-  return { isLandscape, isFullscreen, notice, setNotice, busy, toggle, tryAutoLandscape };
+  return {
+    isLandscape, forced, isFullscreen: false, notice, setNotice,
+    busy: false, toggle, tryAutoLandscape,
+  };
 }
 
 function HorizontalButton({ horizontal, className, full }: S) {
@@ -673,11 +566,21 @@ function loadLastTable(): { code: string; name: string; token?: string } | null 
   } catch { return null; }
 }
 
+// O jogo inteiro mora dentro desta casca: com o telefone em pé ela
+// gira o layout 90° e o jogo já aparece deitado na tela, sem o
+// celular precisar mexer (Yuri). Virando o telefone de verdade, o
+// giro sai e o layout deitado normal assume na mesma posição.
 export function App() {
-  const queryClient = useQueryClient();
-  // Uma instância só para tela inicial + mesa: o aviso de "vire com
-  // a mão" e o botão são os mesmos nas duas.
   const horizontal = useHorizontalMode();
+  return (
+    <div className={horizontal.forced ? "forced-landscape-shell" : undefined}>
+      <AppScreens horizontal={horizontal} />
+    </div>
+  );
+}
+
+function AppScreens({ horizontal }: S) {
+  const queryClient = useQueryClient();
   const [invitedCode, setInvitedCode] = useState(invitedRoomCode);
   const [lastTable, setLastTable] = useState(loadLastTable);
   const [atHome, setAtHome] = useState(false);
@@ -751,7 +654,7 @@ export function App() {
     setHomeError("");
     if (!name.trim()) { setHomeError("Escreva seu nome primeiro, aqui em cima."); return; }
     if (homeBusy) return;
-    horizontal.tryAutoLandscape(true); // já entra deitado (Yuri)
+    horizontal.tryAutoLandscape(true); // já deitado na tela (Yuri)
     setHomeBusy(true);
     try {
       const res = await api.createRoom({ name: name.trim() });
@@ -766,7 +669,7 @@ export function App() {
     if (!name.trim()) { setHomeError("Escreva seu nome para sentar à mesa."); return; }
     if (!joinCode.trim()) { setHomeError("Escreva o código da mesa do convite."); return; }
     if (entering) return;
-    horizontal.tryAutoLandscape(true); // já entra deitado (Yuri)
+    horizontal.tryAutoLandscape(true); // já deitado na tela (Yuri)
     setEntering(true);
     try {
       const last = loadLastTable();
@@ -844,22 +747,6 @@ export function App() {
     setSession(null);
   };
 
-  // Abriu já dentro da mesa (sessão guardada): o navegador exige um
-  // toque para virar, então tenta deitar no primeiro toque na tela
-  // — menos em Voltar/Sair, que são para sair, não para deitar.
-  useEffect(() => {
-    if (!session || atHome || tvCode) return;
-    const onFirstTap = (e: PointerEvent) => {
-      const t = e.target as HTMLElement | null;
-      if (t?.closest?.("[data-no-auto-horizontal]")) return;
-      window.removeEventListener("pointerdown", onFirstTap);
-      horizontal.tryAutoLandscape();
-    };
-    window.addEventListener("pointerdown", onFirstTap);
-    return () => window.removeEventListener("pointerdown", onFirstTap);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, atHome, tvCode]);
-
   if (tvCode) {
     const tvSt: S = tvQuery.data?.state ?? null;
     if (tvQuery.data && !tvQuery.data.ok) {
@@ -893,7 +780,11 @@ export function App() {
               <p className="candle text-2xl" aria-hidden>🕯️</p>
               <h1 className="font-display text-3xl font-black tracking-wide text-[#efe3c8] drop-shadow">Mistério na Mansão</h1>
               <p className="text-base italic text-[var(--dim)]">Um de vocês é o Assassino. Descubra quem.</p>
-              <p className="home-hint text-[13px] font-semibold text-[var(--accent)]">📱↔️ Melhor deitado — ao criar ou entrar na mesa, o jogo vira sozinho.</p>
+              <p className="home-hint text-[13px] font-semibold text-[var(--accent)]">
+                {horizontal.isLandscape
+                  ? "📱↔️ O jogo já está deitado — segure o telefone deitado para jogar."
+                  : "📱↔️ Toque em 🔄 Horizontal para o jogo ficar deitado na tela."}
+              </p>
             </div>
           </div>
 
@@ -1484,8 +1375,13 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
     const el = wrapRef.current;
     if (!el) return;
     const ro = new ResizeObserver(() => {
-      const r = el.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) setFrameSize({ w: r.width, h: r.height });
+      // offsetWidth/Height são o tamanho do layout, sem o giro da
+      // tela: com o jogo deitado na tela (telefone em pé), o
+      // retângulo visível troca largura e altura e a folha do mapa
+      // ficaria dimensionada errada.
+      if (el.offsetWidth > 0 && el.offsetHeight > 0) {
+        setFrameSize({ w: el.offsetWidth, h: el.offsetHeight });
+      }
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -1591,8 +1487,13 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
           if (pinch.current) return;
           const d = drag.current;
           if (!d) return;
-          const dx = e.clientX - d.x, dy = e.clientY - d.y;
-          if (Math.abs(dx) + Math.abs(dy) > 6) d.moved = true;
+          const sx = e.clientX - d.x, sy = e.clientY - d.y;
+          // Jogo deitado na tela (telefone em pé): o dedo anda nos
+          // eixos da tela, o mapa anda nos eixos dele, girados 90°.
+          // Sem converter, arrastar para um lado moveria para outro.
+          const rotated = !!wrapRef.current?.closest(".forced-landscape-shell");
+          const dx = rotated ? sy : sx, dy = rotated ? -sx : sy;
+          if (Math.abs(sx) + Math.abs(sy) > 6) d.moved = true;
           if (d.moved && scale > containScale + 0.001) setPan(clampPan(d.panX + dx, d.panY + dy, scale));
         }}
         onPointerUp={() => { setTimeout(() => { drag.current = null; }, 0); }}
@@ -1785,7 +1686,17 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
               className="absolute inset-0 h-full w-full"
               onClick={(e) => {
                 const rect = (e.currentTarget as HTMLButtonElement).getBoundingClientRect();
-                zoomTo(Math.max(1.4, focusScale), ((e.clientX - rect.left) / rect.width) * 100, ((e.clientY - rect.top) / rect.height) * 100);
+                // Com o jogo girado na tela, o retângulo visível tem
+                // os eixos trocados: converter o toque para os eixos
+                // do mapa, senão o zoom pula para o canto errado.
+                const rotated = !!wrapRef.current?.closest(".forced-landscape-shell");
+                const px = rotated
+                  ? ((e.clientY - rect.top) / rect.height) * 100
+                  : ((e.clientX - rect.left) / rect.width) * 100;
+                const py = rotated
+                  ? ((rect.right - e.clientX) / rect.width) * 100
+                  : ((e.clientY - rect.top) / rect.height) * 100;
+                zoomTo(Math.max(1.4, focusScale), px, py);
               }} />
           </div>
         </div>
@@ -1945,7 +1856,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
           limpa com aviso para virar — sem travar quem não virar. */}
       <main className={`game-main mx-auto max-w-2xl px-3 pb-safe-offset-10 ${st.phase === "lobby" ? "game-main-lobby" : ""}`}>
         <header className="game-header flex flex-wrap items-center gap-2 py-2.5">
-          <span className="rounded-lg border border-[var(--accent)] px-2.5 py-1 font-display text-sm font-bold tracking-[.2em] text-[var(--accent)] max-[480px]:hidden" aria-label={`Código da sala ${code}`}>{code}</span>
+          <span className="rounded-lg border border-[var(--accent)] px-2.5 py-1 font-display text-sm font-bold tracking-[.2em] text-[var(--accent)] hide-narrow" aria-label={`Código da sala ${code}`}>{code}</span>
           {st.phase !== "lobby" && st.phase !== "fim" && (
             <span className="rounded-lg bg-[var(--surface)] px-2 py-1 text-[13px]">
               Rodada {st.round}/{st.totalRounds}{st.extraRound ? " (extra)" : ""} · 🔎 {st.proofsFound}/{st.proofsTotal}
@@ -1956,7 +1867,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
             className="horizontal-btn rounded-lg bg-[var(--accent)] px-3 py-1.5 font-display text-sm font-black text-[var(--on-accent)] disabled:opacity-50" />
           {st.phase !== "lobby" && (
             <button type="button" onClick={() => setDrawer("menu")} aria-label="Abrir o menu da mesa"
-              className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 font-display text-sm font-black">☰<span className="max-[480px]:hidden"> Menu</span></button>
+              className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 font-display text-sm font-black">☰<span className="hide-narrow"> Menu</span></button>
           )}
           <button type="button" onClick={onBack} data-no-auto-horizontal="1"
             className="rounded-lg border-2 border-[var(--accent)] bg-[#241a08] px-3 py-1.5 font-display text-sm font-black text-[var(--accent)]">← Voltar</button>
@@ -1979,7 +1890,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
               <div className="rotate-hint mb-2 flex-col gap-2 rounded-xl border border-[var(--accent)] bg-[#241a08] px-3 py-2.5" role="status">
                 <div className="flex items-center gap-2">
                   <p className="flex-1 text-[15px] font-semibold leading-snug">
-                    📱↔️ Vire o telefone <strong>deitado</strong> para jogar — o mapa fica grande e a tela organizada.
+                    📱↔️ Toque no botão e o jogo fica <strong>deitado na tela</strong> — mapa grande, sem precisar virar o telefone.
                   </p>
                   <button type="button" aria-label="Fechar aviso para virar o telefone" onClick={() => setRotateHintOff(true)}
                     className="h-9 w-9 shrink-0 rounded-full border border-[var(--border)] text-lg">×</button>
