@@ -706,3 +706,8 @@ html, body { overflow-x: clip; }
   padding-inline: 0.4rem;
   font-size: 13.5px;
 }
+/* Cena compacta: retrato menor, sem o baralho decorativo e
+   pergunta menor — botões de interrogar na mesma tela. */
+.landscape-compact .interrogation-scene img { max-height: 104px; }
+.landscape-compact .interrogation-scene [aria-label^="Baralho do Detetive"] { display: none; }
+.landscape-compact .interrogation-scene .text-\[19px\] { font-size: 16px; }
