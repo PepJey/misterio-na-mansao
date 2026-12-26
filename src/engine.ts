@@ -251,6 +251,8 @@ const PERSONALITIES = [
   { name: "O Sobrinho Ambicioso", icon: "💼", trait: "De olho na herança e em quem está na frente dele.", phrase: "“Eu só quero o que é justo. Tudo.”" },
   { name: "A Cantora de Ópera", icon: "🎶", trait: "Voz que atravessa a mansão; drama é o idioma dela.", phrase: "“Ah, a tragédia! Eu a conheço bem.”" },
   { name: "O Jardineiro Calado", icon: "🌿", trait: "Conhece o pátio e a estufa como ninguém; fala com as plantas.", phrase: "“As plantas não mentem. Gente, sim.”" },
+  { name: "A Faxineira Observadora", icon: "🧹", trait: "Limpa cada canto da mansão e repara em tudo que muda de lugar.", phrase: "“Eu limpei esse cômodo ontem. Isso não estava aqui.”" },
+  { name: "O Cozinheiro da Casa", icon: "👨‍🍳", trait: "Manda na cozinha, prova tudo e fica pensativo com as mãos na cabeça quando o caldo entorna.", phrase: "“Meu Deus, essa coisa vai desandar…”" },
 ];
 const DETECTIVE_PERSONALITY = { name: "O Detetive", icon: "🕵️", trait: "Mestre da mesa: conduz a investigação, interroga e conta a história final.", phrase: "“Ninguém sai da mansão até eu saber a verdade.”" };
 const PERSONALITY_BY_NAME: Record<string, S> = Object.fromEntries(
@@ -283,9 +285,17 @@ export function log(st: S, text: string, kind = "info") {
 function notice(p: S, text: string) {
   p.notices = [...(p.notices ?? []), text].slice(-5);
 }
-function setDice(st: S, label: string, rolls: { name: string; value: number }[], text: string) {
+function setDice(st: S, label: string, rolls: { name: string; value: number }[], text: string, extra: S = {}) {
   st.seq = (st.seq ?? 0) + 1;
-  st.lastDice = { seq: st.seq, label, rolls, text };
+  st.lastDice = { seq: st.seq, label, rolls, text, ...extra };
+}
+// Cena de título grande (Yuri): tela escurece, título animado e
+// narração em tudo — abertura de rodada, acabou a brincadeira,
+// votação, prisão, carta jogada. A tela mostra e some sozinha;
+// nunca trava a partida.
+function setScene(st: S, kind: string, title: string, subtitle: string, text = "") {
+  st.seq = (st.seq ?? 0) + 1;
+  st.lastScene = { seq: st.seq, kind, title, subtitle, text, round: st.round ?? 0 };
 }
 export const playerById = (st: S, id: string) => st.players.find((p: S) => p.id === id);
 const suspects = (st: S) => st.players.filter((p: S) => p.cred !== null && p.cred !== undefined);
@@ -391,7 +401,7 @@ export function freshLobby(hostName: string): S {
     actionDeck: [], actionDiscard: [], eventDeck: [], eventDiscard: [],
     detectiveDeck: [], detectiveDiscard: [],
     direction: 1, starterId: null, drawerId: null, turnOrder: [], turnIndex: 0,
-    currentId: null, turnStep: null, moveRoll: null, lastEvent: null, lastDice: null,
+    currentId: null, turnStep: null, moveRoll: null, lastEvent: null, lastDice: null, lastScene: null, spectatorChat: [],
     discussionQueue: [], discardQueue: [], interrogation: null,
     interrogationQueue: [], interrogatedIds: [], detectiveBonusCard: false, lastQuestionIdx: -1,
     votes: {}, voteEvent: null, extraRoundUsed: false, extraRound: false,
@@ -416,7 +426,7 @@ export function startMatch(st: S) {
   st.round = 0;
   st.extraRoundUsed = false; st.extraRound = false;
   st.biography = []; st.votes = {}; st.wantsVote = {}; st.winner = null;
-  st.arrestedId = null; st.finalStory = null; st.lastEvent = null;
+  st.arrestedId = null; st.finalStory = null; st.lastEvent = null; st.lastScene = null;
   const detId = st.detectiveChoice && playerById(st, st.detectiveChoice) ? st.detectiveChoice : st.hostId;
   st.detectiveId = detId; st.originalDetectiveId = detId; st.suspendedUntil = -1;
   const others = st.players.filter((p: S) => p.id !== detId);
@@ -487,8 +497,8 @@ export function startMatch(st: S) {
   log(st, `Dados de credibilidade: ${suspects(st).map((p: S) => `${p.name} tirou ${p.initialRoll}`).join(", ")}. Quem começa na cena do crime perde 3.`);
   log(st, `${starter?.name} tirou o maior dado e começa, escolhendo o sentido do jogo.`);
   log(st, `🎴 Baralho do Detetive embaralhado: ${st.detectiveDeck.length} cartas viradas para baixo. Na interrogação, para cada jogador interrogado, o Detetive puxa uma carta do topo — sem escolher.`);
-  setDice(st, "Credibilidade inicial", suspects(st).map((p: S) => ({ name: p.name, value: p.initialRoll ?? 0 })),
-    `${starter?.name} começa e escolhe o sentido.`);
+  setDice(st, "Dados da mesa", suspects(st).map((p: S) => ({ name: p.name, value: p.initialRoll ?? 0 })),
+    `${starter?.name} tirou o maior dado e começa a rodada.`, { kind: "inicio", winnerName: starter?.name });
   st.phase = "direcao";
   if (starter?.bot) { st.direction = 1; beginRound(st); }
 }
@@ -519,7 +529,7 @@ function beginRound(st: S) {
       p.cred = diff > 0 ? diff : 1;
       p.protectedUntil = st.round + 1;
       log(st, `${p.name} saiu da prisão: dado ${mine} contra ${theirs} do Detetive — volta com ${p.cred} de credibilidade e não pode ser preso nesta rodada nem na seguinte.`, "good");
-      setDice(st, "Saída da prisão", [{ name: p.name, value: mine }, { name: "Detetive", value: theirs }], `${p.name} volta com ${p.cred} de credibilidade.`);
+      setDice(st, "Saída da prisão", [{ name: p.name, value: mine }, { name: "Detetive", value: theirs }], `${p.name} volta com ${p.cred} de credibilidade.`, { kind: "prisao", winnerName: mine > theirs ? p.name : mine < theirs ? "Detetive" : null });
     }
     p.usedAction = false; p.usedResponse = false;
   }
@@ -539,6 +549,8 @@ function beginRound(st: S) {
   st.phase = "evento";
   st.eventDrawn = false;
   log(st, `— Rodada ${st.round} de ${st.totalRounds}${st.extraRound ? " (rodada extra)" : ""}. ${drawer?.name} começa e puxa a carta de Evento. —`, "event");
+  setScene(st, "rodada", `RODADA ${st.round}`, "ROLEM OS DADOS",
+    `Rodada ${st.round} de ${st.totalRounds}. Rolem os dados. ${drawer?.name} começa e puxa a carta de Evento.`);
 }
 function beginTurns(st: S) {
   const order = seatingOrder(st, st.roundStarterId ?? st.starterId);
@@ -618,6 +630,8 @@ function beginInterrogation(st: S) {
     return;
   }
   log(st, `🕵️ Interrogação: ${det?.name}${falseDet ? ` (${det?.personality}), o falso Detetive` : ", o Detetive"}, interroga um por um — ${st.interrogationQueue.length} jogador(es). Para cada um, puxa uma carta do topo do baralho do Detetive embaralhado e faz a pergunta olhando nos olhos.`, "event");
+  setScene(st, "interrogacao", "ACABOU A BRINCADEIRA", "RODA DE INVESTIGAÇÃO",
+    `Acabou a brincadeira. Roda de investigação: ${det?.name}, o Detetive, interroga um por um.`);
 }
 function endRound(st: S) {
   for (const e of st.endRoundEffects) {
@@ -691,6 +705,8 @@ function beginVoting(st: S, forcePresence: boolean) {
   st.voteEvent = null;
   st.votes = {};
   log(st, `Etapa final! ${detective(st)?.name}, o Detetive, puxa e lê a carta de Evento da votação.`, "event");
+  setScene(st, "votacao", "VOTAÇÃO FINAL", "QUEM É O ASSASSINO?",
+    `Votação final. Quem é o assassino? ${detective(st)?.name}, o Detetive, puxa o Evento da votação.`);
 }
 function resolveArrest(st: S, arrested: S) {
   st.arrestedId = arrested.id;
@@ -712,6 +728,11 @@ function resolveArrest(st: S, arrested: S) {
       ? `Era mesmo o Assassino. Caso encerrado.`
       : `Mas o Assassino de verdade era ${assassin?.name} (${assassin?.personality})${accomplice ? `, ajudado pelo Cúmplice ${accomplice.name}` : ""}, que enganou a mesa inteira.`) +
     ` Identidades: ${st.players.map((p: S) => `${p.name} era ${p.id === st.originalDetectiveId ? "o Detetive" : p.role === "assassino" ? "o Assassino" : "Inocente"}${p.accomplice ? " e Cúmplice" : ""}`).join("; ")}.`;
+  setScene(st, "prisao", `${arrested.name} FOI PRESO`,
+    st.winner === "detetive" ? "ERA O ASSASSINO — O DETETIVE VENCEU" : "NÃO ERA O ASSASSINO — O ASSASSINO VENCEU",
+    st.winner === "detetive"
+      ? `${arrested.name} foi preso. Era o assassino. O Detetive venceu o caso.`
+      : `${arrested.name} foi preso, mas não era o assassino. O assassino venceu, escondido.`);
 }
 
 function suspendedId(st: S): string | null {
@@ -769,7 +790,7 @@ function resolveEvent(st: S, def: string, drawer: S) {
   switch (def) {
     case "mega_discurso": {
       const roll = d6();
-      setDice(st, "Mega Discurso", [{ name: drawer.name, value: roll }], `${drawer.name} discursou e tirou ${roll}.`);
+      setDice(st, "Mega Discurso", [{ name: drawer.name, value: roll }], `${drawer.name} discursou e tirou ${roll}.`, { kind: "evento", winnerName: drawer.name });
       applyCred(st, drawer, Math.ceil(roll / 2), "Mega Discurso");
       break;
     }
@@ -1188,8 +1209,9 @@ function encounter(st: S, p: S) {
   const other = others[0];
   if (!other) return;
   const mine = d6(), theirs = d6();
-  setDice(st, "Encontro", [{ name: p.name, value: mine }, { name: other.name, value: theirs }],
-    mine === theirs ? "Empate: ninguém ganha influência." : `${mine > theirs ? p.name : other.name} ganhou a influência.`);
+  setDice(st, "Confronto na mansão", [{ name: p.name, value: mine }, { name: other.name, value: theirs }],
+    mine === theirs ? "Empate: ninguém ganha influência." : `${mine > theirs ? p.name : other.name} tirou o maior dado e ganhou a influência.`,
+    { kind: "confronto", winnerName: mine === theirs ? null : mine > theirs ? p.name : other.name, room: ROOMS[p.room] });
   if (mine === theirs) {
     log(st, `Encontro em ${ROOMS[p.room]}: ${p.name} (${mine}) e ${other.name} (${theirs}) empataram nos dados — ninguém ganha influência e nenhuma prova troca de mãos.`);
     return;
@@ -1245,6 +1267,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       return null;
     }
     case "direction": {
+      if (st.phase !== "direcao") return "O sentido já foi escolhido.";
       const err = needActor("Quem tirou o maior dado escolhe o sentido.");
       if (err) return err;
       st.direction = a.direction === -1 ? -1 : 1;
@@ -1280,7 +1303,8 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         } else {
           const maxRoll = d6(), minRoll = d6();
           setDice(st, "Evento da votação", [{ name: `${max.name} (maior)`, value: maxRoll }, { name: `${min.name} (menor)`, value: minRoll }],
-            maxRoll === minRoll ? "Empate: o Detetive decide se o Evento vale." : `${maxRoll > minRoll ? max.name : min.name} decide se o Evento vale.`);
+            maxRoll === minRoll ? "Empate: o Detetive decide se o Evento vale." : `${maxRoll > minRoll ? max.name : min.name} tirou o maior dado e decide se o Evento vale.`,
+            { kind: "votacao", winnerName: maxRoll === minRoll ? null : maxRoll > minRoll ? max.name : min.name });
           st.lastEvent.diceSeq = st.lastDice.seq;
           const decider = maxRoll === minRoll ? detective(st) : maxRoll > minRoll ? max : min;
           st.voteEvent = { def, step: "decisao", deciderId: decider?.id, maxName: max.name, minName: min.name, maxRoll, minRoll };
@@ -1321,7 +1345,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       if (st.turnStep !== "mover") return "Você já rolou o dado de movimento.";
       st.moveRoll = d6();
       st.turnStep = "destino";
-      setDice(st, "Movimento", [{ name: p.name, value: st.moveRoll }], `${p.name} pode andar até ${st.moveRoll} casa(s) marrom(ns) pelo mapa.`);
+      setDice(st, "Dados da mesa", [{ name: p.name, value: st.moveRoll }], `${p.name} tirou ${st.moveRoll} e pode andar até ${st.moveRoll} casa(s) pelo mapa.`, { kind: "movimento", winnerName: p.name });
       log(st, `${p.name} rolou ${st.moveRoll} para se mover.`);
       return null;
     }
@@ -1370,8 +1394,11 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         const roll = d6();
         const def = PROOF_DEFS[pr.def];
         const ok = def?.test(roll) ?? false;
-        setDice(st, "Investigação", [{ name: p.name, value: roll }],
-          ok ? "Conseguiu pegar a prova!" : `Precisava ${def?.req}. Não conseguiu desta vez.`);
+        setDice(st, "Pista na mansão", [{ name: p.name, value: roll }],
+          ok ? `${p.name} desbloqueou a pista!` : `Precisava ${def?.req}. A pista continua escondida desta vez.`,
+          { kind: "pista", winnerName: ok ? p.name : null,
+            proof: ok ? { forId: p.id, name: def?.name, req: def?.req, room: ROOMS[p.room], unlocked: true }
+                      : { forId: p.id, name: null, req: def?.req, room: ROOMS[p.room], unlocked: false } });
         if (!ok) {
           log(st, `${p.name} investigou em ${ROOMS[p.room]}, tirou ${roll} (precisava ${def?.req}) e não conseguiu a prova.`, "bad");
           maybeEncounter(st, p); return null;
@@ -1427,6 +1454,8 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       }
       p.hand.splice(idx, 1);
       st.actionDiscard.push(card);
+      setScene(st, "carta", `${p.name} JOGOU UMA CARTA`, meta.name.toUpperCase(),
+        `${p.name} jogou a carta ${meta.name}.`);
       playActionCard(st, p, card.def, a.targetId, a.target2Id);
       if (mode === "resposta" && st.phase === "discussao") {
         st.discussionQueue.shift();
@@ -1435,6 +1464,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       return null;
     }
     case "endTurn": {
+      if (st.phase !== "turnos") return "Não é hora de encerrar a vez.";
       const err = needActor("Não é a sua vez.");
       if (err) return err;
       if (st.turnStep === "mover" || st.turnStep === "destino") return "Role o dado e se mova primeiro (pode ficar no mesmo cômodo).";
@@ -1494,11 +1524,19 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         applyCred(st, target, -2, "Falso Testemunho");
       }
       const question = detectiveQuestion(st, target);
+      // A cada rodada o Detetive fica mais agressivo (Yuri): calmo,
+      // firme, e na reta final bate na mesa e aponta o dedo.
+      const aggression = st.round >= st.totalRounds || st.round >= 3 ? 3 : st.round >= 2 ? 2 : 1;
+      const phrases = [
+        ...(aggression >= 3 ? ["Chega de brincadeira!", "Quem é o assassino?!"]
+          : aggression === 2 ? ["Sem rodeio desta vez."] : ["Sente-se. Vamos conversar."]),
+        question,
+      ];
       log(st, `🕵️ ${p.name}${falseDet ? ` (${p.personality}), o falso Detetive` : ", o Detetive"}, olha para ${target.name} e pergunta: “${question}”`, "event");
       st.seq = (st.seq ?? 0) + 1;
       st.interrogation = {
         step: "resposta", seq: st.seq, targetId: target.id, detectiveId: p.id,
-        falseDetective: falseDet, question, cards, reshuffled,
+        falseDetective: falseDet, question, phrases, aggression, cards, reshuffled,
         deckLeft: st.detectiveDeck.length,
         done: st.interrogatedIds.length,
         total: st.interrogatedIds.length + st.interrogationQueue.length,
@@ -1763,7 +1801,15 @@ export function viewFor(st: S, me: S) {
     interrogatedIds: st.interrogatedIds ?? [], lastInterrogation: st.lastInterrogation ?? null,
     votes: st.votes, voteEvent: st.voteEvent,
     arrestTie: st.arrestTie ?? null, wantsVote: st.wantsVote,
-    extraRound: !!st.extraRound, lastEvent: st.lastEvent, lastDice: st.lastDice,
+    extraRound: !!st.extraRound, lastEvent: st.lastEvent,
+    lastScene: st.lastScene ?? null,
+    spectatorChat: (st.spectatorChat ?? []).slice(-80),
+    // A pista desbloqueada só aparece para quem achou (segredo da
+    // mão): os outros e a TV veem os dados e o resultado, nunca o
+    // que a prova é.
+    lastDice: st.lastDice && st.lastDice.proof && st.lastDice.proof.forId !== me.id
+      ? { ...st.lastDice, proof: { unlocked: !!st.lastDice.proof.unlocked, room: st.lastDice.proof.room, req: st.lastDice.proof.unlocked ? null : st.lastDice.proof.req, name: null } }
+      : st.lastDice,
     biography: st.biography.slice(-120),
     chat: (st.chat ?? []).slice(-80),
     decks: {
@@ -1814,6 +1860,23 @@ export function viewFor(st: S, me: S) {
   };
 }
 
+
+// Chat de quem está assistindo (TV): público, separado do chat dos
+// jogadores. Quem assiste não entra na partida nem vê segredo —
+// só conversa na arquibancada e a mesa pode ler.
+export function addSpectatorChat(st: S, name: string, text: string): string | null {
+  const cleanName = String(name ?? "").trim().slice(0, 24);
+  const cleanText = String(text ?? "").trim().slice(0, 400);
+  if (!cleanName) return "Escreva seu nome para conversar assistindo.";
+  if (!cleanText) return "Escreva alguma coisa para a arquibancada.";
+  st.spectatorChat = st.spectatorChat ?? [];
+  const last = st.spectatorChat[st.spectatorChat.length - 1];
+  if (last && last.name === cleanName && last.text === cleanText) return null;
+  st.seq = (st.seq ?? 0) + 1;
+  st.spectatorChat.push({ seq: st.seq, round: st.round ?? 0, name: cleanName, text: cleanText });
+  if (st.spectatorChat.length > 200) st.spectatorChat.splice(0, st.spectatorChat.length - 200);
+  return null;
+}
 
 // ---------------------------------------------------------------- online wrappers
 // Mesma lógica das ações do servidor (createRoom/joinRoom/getState/

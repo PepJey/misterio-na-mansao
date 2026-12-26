@@ -29,10 +29,10 @@ export const DEFAULT_LAYOUT: S = {
   },
   // Blocos da partida deitada: largura do mapa, altura da ação,
   // mapa à esquerda/direita, ação em cima/embaixo, deslocamentos.
-  mapWidth: 53,
-  actionHeight: 48,
+  mapWidth: 57,
+  actionHeight: 36,
   mapSide: "left",
-  actionBottom: false,
+  actionBottom: true,
   offsets: {
     header: { x: 0, y: 0 }, board: { x: 0, y: 0 },
     action: { x: 0, y: 0 }, side: { x: 0, y: 0 },
@@ -47,7 +47,7 @@ export const DEFAULT_LAYOUT: S = {
   // Template de cada tipo de carta.
   card: { bg1: "#f5ecd2", bg2: "#e3d3a8", border: "#8a6d1f", text: "#241a08", radius: 12, borderWidth: 2, scale: 1 },
   eventCard: { bg1: "#1b2b21", bg2: "#0e1712", border: "#c9a227", text: "#efe3c8", radius: 24, borderWidth: 4, scale: 1 },
-  detectiveCard: { bg1: "#f5ecd2", bg2: "#e3d3a8", border: "#8a6d1f", text: "#241a08", radius: 16, borderWidth: 2, scale: 1 },
+  detectiveCard: { bg1: "#1d3a28", bg2: "#0e2417", border: "#c9a227", text: "#efe3c8", radius: 16, borderWidth: 2, scale: 1 },
   identityCard: { bg1: "#241a08", bg2: "#14201a", border: "#c9a227", text: "#efe3c8", radius: 12, borderWidth: 2, scale: 1 },
   die: { bg: "#f5ecd2", pip: "#241a08", border: "#8a6d1f", radius: 18, size: 1, x: 0, y: 0, gap: 20, pipScale: 1, borderWidth: 2, sceneBg: "#000000", sceneOpacity: 70 },
   house: { color: "#ffd94d", roomColor: "#7be495", clueColor: "#ffd94d", width: 2.2, radius: 14 },
@@ -134,7 +134,7 @@ export function normalizeLayout(raw: S): S {
     mapWidth: clamp(Number(r.mapWidth ?? d.mapWidth), 34, 72),
     actionHeight: clamp(Number(r.actionHeight ?? d.actionHeight), 26, 72),
     mapSide: r.mapSide === "right" ? "right" : "left",
-    actionBottom: !!r.actionBottom,
+    actionBottom: r.actionBottom === undefined ? d.actionBottom : !!r.actionBottom,
     offsets: {
       header: oneOffset(off.header), board: oneOffset(off.board),
       action: oneOffset(off.action), side: oneOffset(off.side),
@@ -853,7 +853,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
               <p style={{ fontWeight: 600, fontSize: fs(16), lineHeight: 1.25, marginTop: 3 }}>“Onde você estava quando a luz apagou na Biblioteca?”</p>
             </div>
             <div className="layout-detective-card" style={{ marginTop: 10, padding: "10px 14px", textAlign: "center" }}>
-              <p style={{ fontFamily: "var(--font-display)", fontSize: fs(10), letterSpacing: 2, fontWeight: 900, opacity: 0.75 }}>🎴 CARTA DO DETETIVE PARA HELENA</p>
+              <p style={{ fontFamily: "var(--font-display)", fontSize: fs(10), letterSpacing: 2, fontWeight: 900, opacity: 0.75 }}>🟩 CARTA VERDE DO BARALHO DO DETETIVE — VALENDO</p>
               <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(20) }}>Pergunta Direta</p>
               <p style={{ fontSize: fs(13) }}>Responda sem rodeio ou perca 1 de credibilidade.</p>
             </div>

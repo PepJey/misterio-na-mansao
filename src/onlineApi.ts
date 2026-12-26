@@ -22,7 +22,7 @@
 
 import {
   freshLobby, startMatch, addRobot, runBots, viewFor, spectatorView,
-  joinState, actState, log, playerById,
+  joinState, actState, addSpectatorChat, log, playerById,
 } from "./engine";
 import { MqttPool, type MqttMsg } from "./mqtt";
 
@@ -129,6 +129,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
   let lastFindReplyAt = 0;
   let lastGuestSyncAt = 0;
   let lastTvFindAt = 0;
+  let lastSpecChatAt = 0;
   let republishTimer: ReturnType<typeof setTimeout> | null = null;
   let tvCode = "";
   let tvState: S = null;
@@ -260,6 +261,17 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     // retida: o servidor público principal aceita publicar retido
     // mas não entrega o retido para quem assina depois — era isso
     // que gerava "sala não encontrada" para a segunda pessoa.
+    // Chat de quem assiste (TV): público e separado do chat dos
+    // jogadores. Não entra na partida, não recebe segredo nenhum —
+    // o anfitrião só anota na arquibancada e republica a mesa.
+    if (env.k === "specchat") {
+      const now = Date.now();
+      if (now - lastSpecChatAt < 350) return;
+      lastSpecChatAt = now;
+      const error = addSpectatorChat(hostSt, String(env.name ?? ""), String(env.text ?? ""));
+      if (!error) void publishAll();
+      return;
+    }
     if (env.k === "find" || env.k === "tvfind") {
       const now = Date.now();
       if (now - lastFindReplyAt < 700) return;
@@ -677,6 +689,28 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     return { ok: false, error: NOT_FOUND, code, token: null, state: null };
   }
 
+  async function spectatorChat(args: { code: string; name: string; text: string }): Promise<Resp> {
+    await ensureStarted();
+    const code = args.code.trim().toUpperCase();
+    const name = args.name.trim().slice(0, 24);
+    const text = args.text.trim().slice(0, 400);
+    if (!name) return { ok: false, error: "Escreva seu nome para conversar assistindo.", code, token: null, state: tvState };
+    if (!text) return { ok: false, error: "Escreva alguma coisa para a arquibancada.", code, token: null, state: tvState };
+    if (session?.role === "host" && session.code === code && hostSt) {
+      const error = addSpectatorChat(hostSt, name, text);
+      if (!error) void publishAll();
+      return { ok: !error, error, code, token: null, state: spectatorView(hostSt) };
+    }
+    pool.publish(topic(code, "req"),
+      JSON.stringify({ k: "specchat", reqId: randomHex(8), name, text }));
+    // A mensagem volta na próxima publicação da mesa (TV); espera um
+    // instante para a tela já mostrar a conversa atualizada.
+    await new Promise((res) => setTimeout(res, 900));
+    pool.publish(topic(code, "req"),
+      JSON.stringify({ k: "tvfind", reqId: randomHex(8) }));
+    return { ok: true, error: null, code, token: null, state: tvState };
+  }
+
   async function act(args: S): Promise<Resp> {
     await ensureStarted();
     const code = String(args.code ?? "").trim().toUpperCase();
@@ -706,7 +740,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
   }
 
   return {
-    createRoom, joinRoom, getState, watchRoom, act,
+    createRoom, joinRoom, getState, watchRoom, act, spectatorChat,
     setStateListener: (fn: (() => void) | null) => { stateListener = fn; },
   };
 }

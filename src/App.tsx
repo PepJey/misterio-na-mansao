@@ -7,7 +7,7 @@ import {
   layoutStyle, layoutClasses, blockOffsetStyle, DEFAULT_LAYOUT,
 } from "./layoutEditor";
 
-// Limites dos campos (os mesmos da versão do Muse).
+// Limites dos campos da tela.
 const FIELDS = {
   createRoom: { name: { maxLength: 24, required: true } },
   joinRoom: { code: { maxLength: 8, required: true } },
@@ -19,6 +19,7 @@ import {
   type VoiceLike,
 } from "./narratorVoice";
 import { noirMusic, duckMusicForSpeech, resetSpeechDuck } from "./noirMusic";
+import { AnimatedTitle, SceneOverlay, CharacterCorner, CharacterFace, DetectivePhrases, ChatTabs } from "./scenes";
 function SafeAreaTopScrim(_: { backgroundColor?: string }) { return null; }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -851,7 +852,12 @@ function AppScreens({ horizontal, layout, onEditLayout }: S) {
         <button type="button" onClick={() => setTvCode(null)} className="rounded-xl border-2 border-[var(--accent)] bg-[#241a08] px-6 py-3 font-display text-lg font-black text-[var(--accent)]">← Voltar</button>
       </div>
     );
-    return <TvScreen st={tvSt} code={tvCode} leave={() => setTvCode(null)} />;
+    return <TvScreen st={tvSt} code={tvCode} leave={() => setTvCode(null)}
+        onSpectatorChat={async (name: string, text: string) => {
+          const res = await api.spectatorChat({ code: tvCode, name, text });
+          queryClient.invalidateQueries({ queryKey: ["mansao-tv"] });
+          return res;
+        }} />;
   }
 
   if (!session || atHome) {
@@ -1226,7 +1232,7 @@ function useNarration(st: S) {
     try { window.speechSynthesis.cancel(); resetSpeechDuck(); } catch { /* ignore */ }
     speak(NARRATOR_TEST_PHRASE);
   };
-  return { on, toggle, voices, selection, savedKey, chooseVoice, testVoice };
+  return { on, toggle, voices, selection, savedKey, chooseVoice, testVoice, speak };
 }
 
 // Detective-noir background music (original, generated in-game).
@@ -1396,33 +1402,99 @@ function Die({ value, rolling, size = 64 }: { value: number; rolling?: boolean; 
     </div>
   );
 }
-function DiceOverlay({ dice, onClose, onExit }: { dice: S; onClose: () => void; onExit?: () => void }) {
-  const [rolling, setRolling] = useState(true);
-  // Keep the latest onClose in a ref: the parent re-renders on every poll,
-  // and depending on onClose would reset the auto-close timer forever.
+function DiceOverlay({ dice, onClose, onExit, player }: { dice: S; onClose: () => void; onExit?: () => void; player?: S }) {
+  // Cena dos dados em 2 partes (Yuri): a tela escurece, animação
+  // dos dados sendo jogados, os dois lado a lado com nome e
+  // número; depois o perdedor some com animação e fica só quem
+  // ganhou, dado grande, com a frase do resultado. Nas pistas, a
+  // mesma cena mostra a pista desbloqueada (só para quem achou).
+  const [stage, setStage] = useState<"jogando" | "dois" | "vencedor">("jogando");
+  const [faces, setFaces] = useState<number[]>(() => dice.rolls.map(() => 1 + Math.floor(Math.random() * 6)));
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {
-    setRolling(true);
-    const t1 = setTimeout(() => setRolling(false), 950);
-    const t2 = setTimeout(() => closeRef.current(), 3400);
-    return () => { clearTimeout(t1); clearTimeout(t2); };
+    setStage("jogando");
+    const spin = setInterval(() =>
+      setFaces(dice.rolls.map(() => 1 + Math.floor(Math.random() * 6))), 95);
+    const t1 = setTimeout(() => { clearInterval(spin); setStage("dois"); }, 1100);
+    const t2 = setTimeout(() => setStage("vencedor"), 2550);
+    const t3 = setTimeout(() => closeRef.current(), dice.kind === "pista" ? 9000 : 7600);
+    return () => { clearInterval(spin); clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dice.seq]);
+  const maxValue = Math.max(...dice.rolls.map((r: S) => r.value));
+  const isWinner = (r: S) => dice.rolls.length === 1
+    || (dice.winnerName ? String(r.name).startsWith(dice.winnerName) : r.value === maxValue);
+  const proof = dice.proof;
   return (
-    <div className="dice-scene fixed inset-0 z-40 flex flex-col px-5 pt-safe-offset-3" role="dialog" aria-label={`Dados: ${dice.label}`}>
-      <p className="shrink-0 text-center font-display text-sm font-bold tracking-[.25em] text-[var(--accent)]">{String(dice.label).toUpperCase()}</p>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+    <div className="dice-scene fixed inset-0 z-40 flex flex-col px-5 pt-safe-offset-3" role="dialog" aria-label={`Dados: ${dice.label}. ${dice.text}`}>
+      <p className="shrink-0 text-center font-display text-base font-black tracking-[.3em] text-[var(--accent)]">
+        🎲 <AnimatedTitle text={String(dice.label).toUpperCase()} />
+      </p>
+      <div className="relative min-h-0 flex-1 overflow-y-auto">
         <div className="flex min-h-full flex-col items-center justify-center gap-4 py-3">
           <span className="dice-scene-row flex flex-wrap items-end justify-center">
-            {dice.rolls.map((r: S, i: number) => (
-              <span key={i} className="flex flex-col items-center gap-2">
-                <Die value={r.value} rolling={rolling} size={dice.rolls.length > 3 ? 54 : 76} />
-                <span className="max-w-24 text-center text-base leading-tight text-[#efe3c8]">{r.name}{rolling ? "" : `: ${r.value}`}</span>
-              </span>
-            ))}
+            {dice.rolls.map((r: S, i: number) => {
+              const winner = isWinner(r);
+              const gone = stage === "vencedor" && !winner;
+              const big = stage === "vencedor" && winner;
+              return (
+                <span key={i}
+                  className={`dice-roll-slot flex flex-col items-center gap-2 ${gone ? "dice-loser-out" : ""} ${big ? "dice-winner-in" : ""}`}
+                  aria-hidden={gone}>
+                  <Die value={stage === "jogando" ? (faces[i] ?? r.value) : r.value}
+                    rolling={stage === "jogando"}
+                    size={big ? 132 : dice.rolls.length > 3 ? 62 : 92} />
+                  <span className={`max-w-32 text-center leading-tight text-[#efe3c8] ${big ? "font-display text-2xl font-black" : "text-lg"}`}>
+                    {r.name}{stage === "jogando" ? "…" : `: ${r.value}`}
+                  </span>
+                  {big && dice.rolls.length > 1 && (
+                    <span className="font-display text-sm font-black tracking-[.25em] text-[var(--accent)]">🏆 MAIOR DADO</span>
+                  )}
+                </span>
+              );
+            })}
           </span>
-          {!rolling && <span className="max-w-sm text-center text-lg italic text-[#efe3c8]">{dice.text}</span>}
+          {stage !== "jogando" && (
+            <span className="dice-result max-w-md text-center text-xl italic leading-snug text-[#efe3c8]">{dice.text}</span>
+          )}
+          {stage === "vencedor" && proof && (
+            proof.unlocked ? (
+              <div className="proof-unlocked card-flip-in w-full max-w-sm p-4 text-center shadow-xl" role="status">
+                <p className="font-display text-[12px] font-black tracking-[.25em] text-[#7be495]">🔎 PISTA DESBLOQUEADA</p>
+                {proof.name ? (
+                  <>
+                    <h3 className="mt-1 font-display text-2xl font-black leading-tight">{proof.name}</h3>
+                    <p className="mt-1 text-[16px] leading-snug">
+                      Estava escondida em <strong>{proof.room}</strong>
+                      {proof.req ? <> — precisava {proof.req}</> : null}. Agora ela está com você, escondida:
+                      entregue ao Detetive na interrogação por +1 ⭐ ou esconda de novo.
+                    </p>
+                  </>
+                ) : (
+                  <p className="mt-1 text-[16px] leading-snug">
+                    Uma pista foi desbloqueada em <strong>{proof.room}</strong> — o que ela é
+                    fica só com quem achou, até entregar ao Detetive.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="max-w-md text-center text-[17px] italic leading-snug text-[#f0b8b0]" role="status">
+                🔎 A pista continua escondida em {proof.room}
+                {proof.req ? <> — precisava {proof.req}</> : null}. Tente de novo numa próxima vez.
+              </p>
+            )
+          )}
         </div>
+        {player && (
+          <div className="dice-scene-character" aria-hidden>
+            <CharacterFace player={player}
+              mood={stage === "jogando" ? "pensativo"
+                : dice.winnerName === player.name || proof?.unlocked ? "alegre" : "nervoso"}
+              size={72} />
+            <span>{player.name}</span>
+          </div>
+        )}
       </div>
       <div className="overlay-footer flex shrink-0 flex-col items-center gap-2 pb-safe-offset-4 pt-2">
         <button type="button" aria-label="Fechar dados" onClick={onClose}
@@ -1902,7 +1974,6 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   const [hideRoom, setHideRoom] = useState(4);
   const [voteTarget, setVoteTarget] = useState("");
   const [voteReason, setVoteReason] = useState("");
-  const [chatText, setChatText] = useState("");
   const [identityOpen, setIdentityOpen] = useState(false);
   const [transmitOpen, setTransmitOpen] = useState(false);
   // Arriving from the home "Convidar pessoas" button: the invite is
@@ -1912,8 +1983,8 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   const requestExit = () => setExitConfirm(true);
   const [seenEventSeq, setSeenEventSeq] = useState(() => initialSeenEventSeq(st));
   const [seenDiceSeq, setSeenDiceSeq] = useState(() => st.lastDice?.seq ?? 0);
+  const [seenSceneSeq, setSeenSceneSeq] = useState(() => st.lastScene?.seq ?? 0);
   const [credGiveAll, setCredGiveAll] = useState(true);
-  const chatEndRef = useRef<HTMLDivElement>(null);
 
   const me = st.me;
   const narration = useNarration(st);
@@ -1923,8 +1994,19 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   const detectiveP = st.players.find((p: S) => p.id === st.detectiveId);
   const eventOpen = st.lastEvent && st.lastEvent.seq > seenEventSeq;
   const diceOpen = !eventOpen && st.lastDice && st.lastDice.seq > seenDiceSeq && st.phase !== "lobby";
+  // Título grande animado (rodada, acabou a brincadeira, votação,
+  // prisão, carta): aparece depois do Evento/dados, some sozinho.
+  const sceneOpen = !eventOpen && !diceOpen && st.lastScene
+    && st.lastScene.seq > seenSceneSeq && st.phase !== "lobby";
+  const narratedSceneRef = useRef(0);
+  useEffect(() => {
+    if (!sceneOpen || !narration.on) return;
+    if (narratedSceneRef.current === st.lastScene.seq) return;
+    narratedSceneRef.current = st.lastScene.seq;
+    narration.speak(st.lastScene.text || `${st.lastScene.title}. ${st.lastScene.subtitle}.`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sceneOpen, st.lastScene?.seq, narration.on]);
 
-  useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [st.chat.length, drawer]);
 
   // Vigia anti-travamento: vez de robô parada por mais de 4s
   // (mesa reaberta, rede caiu no meio, anfitrião dormiu) acorda a
@@ -1939,12 +2021,6 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   }, [actorIsBot, st.actorId, st.phase, st.turnStep, st.round, busy]);
 
   const onMove = (tile: number) => doAct("move", { tile });
-  const sendChat = () => {
-    if (!chatText.trim()) return;
-    doAct("chat", { text: chatText.trim() });
-    setChatText("");
-  };
-
   const instruction = useMemo(() => {
     if (st.phase === "lobby") return me.host ? "Mande o link ou adicione robôs. Com 4, inicie." : "Aguardando começar…";
     if (st.phase === "fim") return st.winner === "detetive" ? "O Detetive venceu o caso!" : "O Assassino venceu — outro foi preso no lugar dele.";
@@ -1997,6 +2073,10 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
             className="horizontal-btn rounded-lg bg-[var(--accent)] px-3 py-1.5 font-display text-sm font-black text-[var(--on-accent)] disabled:opacity-50" />
           <button type="button" onClick={onEditLayout} aria-label="Modo Desenvolvedor Visual"
             className="rounded-lg border-2 border-[var(--accent)] bg-[var(--surface)] px-3 py-1.5 font-display text-sm font-black text-[var(--accent)]">🛠️<span className="hide-narrow"> Modo Desenvolvedor Visual</span></button>
+          {st.phase !== "lobby" && (
+            <button type="button" onClick={() => setDrawer("mesa")} aria-label="Abrir a conversa e o menu da mesa"
+              className="rounded-full bg-[var(--accent)] px-4 py-1.5 font-display text-sm font-black text-[var(--on-accent)]">💬<span className="hide-narrow keep-label"> Conversa/Menu</span></button>
+          )}
           {st.phase !== "lobby" && (
             <button type="button" onClick={() => setDrawer("menu")} aria-label="Abrir o menu da mesa"
               className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 font-display text-sm font-black">☰<span className="hide-narrow"> Menu</span></button>
@@ -2058,7 +2138,8 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
               <div className="area-board" style={blockOffsetStyle(layout, "board")}>
                 {st.phase === "interrogacao" && (
                   <InterrogationScene st={st} doAct={doAct} busy={busy} myTurn={myTurn}
-                    hideRoom={hideRoom} setHideRoom={setHideRoom} />
+                    hideRoom={hideRoom} setHideRoom={setHideRoom}
+                    narration={narration} />
                 )}
                 {(!tvMode || (st.phase === "turnos" && st.turnStep === "destino" && myTurn)) && (
                   <Board st={st} onMove={onMove} />
@@ -2080,7 +2161,11 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
           canAck={st.phase === "evento" && st.eventDrawn && myTurn} onExit={requestExit}
           onAck={() => { setSeenEventSeq(st.lastEvent.seq); if (st.lastDice) setSeenDiceSeq(st.lastDice.seq); doAct("ackEvent"); }} />
       )}
-      {diceOpen && <DiceOverlay dice={st.lastDice} onClose={() => setSeenDiceSeq(st.lastDice.seq)} onExit={requestExit} />}
+      {diceOpen && <DiceOverlay dice={st.lastDice} player={st.players.find((x: S) => x.id === me.id)} onClose={() => setSeenDiceSeq(st.lastDice.seq)} onExit={requestExit} />}
+      {sceneOpen && <SceneOverlay scene={st.lastScene} onClose={() => setSeenSceneSeq(st.lastScene.seq)} />}
+      {st.phase !== "lobby" && (
+        <CharacterCorner st={st} player={st.players.find((x: S) => x.id === me.id)} />
+      )}
 
       {selectedCard && (
         <CardSheet st={st} card={selectedCard} close={() => setSelectedCard(null)} onExit={requestExit}
@@ -2134,28 +2219,9 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
             )}
             {drawer === "mesa" && (
               <>
-                <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
-                  {st.chat.length === 0 && <p className="italic text-[var(--dim)]">A mesa está em silêncio… por enquanto. Acuse, blefe, interprete seu personagem.</p>}
-                  {st.chat.map((m: S) => { const mp = st.players.find((x: S) => x.id === m.playerId); return (
-                    <div key={m.seq} className={`rounded-xl px-3 py-2 ${m.narrator ? "border border-[var(--accent)] bg-[#241a08]" : "bg-[var(--surface2)]"}`}>
-                      <p className="text-sm font-bold" style={{ color: m.color }}>
-                        {m.narrator ? "🎩 Detetive (mestre da mesa)" : `${m.name}${m.personality ? ` · ${mp?.personalityInfo?.icon ? `${mp.personalityInfo.icon} ` : ""}${m.personality}` : ""}`}
-                        <span className="ml-2 font-normal text-[var(--dim)]">rodada {m.round}</span>
-                      </p>
-                      <p className="text-[17px] leading-snug">{m.text}</p>
-                    </div>
-                  ); })}
-                  <div ref={chatEndRef} />
-                </div>
-                <div className="mt-3 flex gap-2">
-                  <input aria-label="Falar na mesa" value={chatText} onChange={(e) => setChatText(e.target.value)} {...FIELDS.act.text}
-                    onKeyDown={(e) => { if (e.key === "Enter") sendChat(); }}
-                    placeholder={me.silenced ? "Silêncio Forçado: você não pode falar…" : me.jailed ? "Preso: sem falar com a mesa…" : "Fale como seu personagem…"}
-                    className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[17px]" />
-                  <button type="button" onClick={sendChat} disabled={busy || !chatText.trim()}
-                    className="rounded-xl bg-[var(--accent)] px-4 font-display font-bold text-[var(--on-accent)] disabled:opacity-40">Falar</button>
-                </div>
-                <p className="mt-1 text-sm italic text-[var(--dim)]">Tudo que a mesa fala entra na biografia e vira a história final.</p>
+                <ChatTabs st={st} mode="player" busy={busy}
+                  onSendPlayer={(text: string) => doAct("chat", { text })} />
+                <p className="mt-1 text-sm italic text-[var(--dim)]">Tudo que a mesa fala entra na biografia e vira a história final. Quem assiste pela TV conversa na aba 👀.</p>
               </>
             )}
             {drawer === "biografia" && (
@@ -2436,7 +2502,7 @@ function DetectiveDeckVisual({ left, discard, shuffleKey, big }: S) {
   );
 }
 
-function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv }: S) {
+function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv, narration }: S) {
   const me = st.me;
   const det = st.players.find((p: S) => p.id === st.detectiveId);
   const inter = st.interrogation;
@@ -2448,6 +2514,20 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
   const falseDet = st.detectiveId !== st.originalDetectiveId;
   const [answer, setAnswer] = useState("");
   useEffect(() => { setAnswer(""); }, [inter?.seq]);
+  // Agressividade da rodada + frases aparecendo uma por uma,
+  // junto da narração (Yuri).
+  const aggression = inter?.aggression ?? (st.round >= st.totalRounds || st.round >= 3 ? 3 : st.round >= 2 ? 2 : 1);
+  const phrases: string[] = inter?.phrases ?? (inter ? [inter.question] : []);
+  const narratedPhrasesRef = useRef(0);
+  useEffect(() => {
+    if (!inter || !narration?.on) return;
+    if (narratedPhrasesRef.current === inter.seq) return;
+    narratedPhrasesRef.current = inter.seq;
+    phrases.forEach((phrase, i) => {
+      setTimeout(() => narration.speak(phrase), 950 * i);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inter?.seq, narration?.on]);
   const sceneRef = useRef<HTMLElement>(null);
   useEffect(() => {
     // Deitado, a cena já está na tela: rolar a página arrastaria o
@@ -2470,8 +2550,14 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
       </div>
 
       <div className={`flex gap-3 px-3 pt-3 ${tv ? "items-start" : ""}`}>
-        <div className="shrink-0 text-center">
-          <DetectiveFigure color={det?.color} falseDetective={falseDet} className={tv ? "w-72" : "w-[148px]"} />
+        <div className="detective-portrait-wrap shrink-0 text-center">
+          <DetectiveFigure color={det?.color} falseDetective={falseDet} className={tv ? "w-80" : "w-[196px]"} />
+          {inter && aggression >= 2 && (
+            <span aria-hidden className="detective-point">👉</span>
+          )}
+          {inter && aggression >= 3 && (
+            <span aria-hidden className="detective-bang">💥</span>
+          )}
           <p className={`mt-1.5 font-display font-black leading-tight ${tv ? "text-2xl" : "text-[15px]"}`} style={{ color: det?.color }}>
             {det?.name}
           </p>
@@ -2489,20 +2575,22 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
                 <p className={`font-display text-[11px] font-black tracking-[.2em] text-[#7a5c14] ${tv ? "text-base" : ""}`}>
                   OLHANDO PARA {String(target.name).toUpperCase()} · {String(target.personality ?? "").toUpperCase()}
                 </p>
-                <p className={`mt-1 font-semibold leading-snug ${tv ? "text-3xl" : "text-[19px]"}`}>“{inter.question}”</p>
+                <DetectivePhrases phrases={phrases} aggression={aggression} tv={tv} speakKey={inter.seq} />
               </>
             ) : (
               <>
                 <p className={`font-display text-[11px] font-black tracking-[.2em] text-[#7a5c14] ${tv ? "text-base" : ""}`}>UM POR UM</p>
-                <p className={`mt-1 font-semibold leading-snug ${tv ? "text-3xl" : "text-[19px]"}`}>
-                  “Quem senta diante de mim agora? Para cada um de vocês, eu puxo uma carta nova do topo do meu baralho embaralhado.”
-                </p>
+                <DetectivePhrases tv={tv} aggression={aggression} speakKey={`fila-${st.round}`}
+                  phrases={aggression >= 3
+                    ? ["Chega de brincadeira!", "Quem senta diante de mim agora? Para cada um, uma carta nova do meu baralho."]
+                    : ["Quem senta diante de mim agora? Para cada um de vocês, eu puxo uma carta nova do topo do meu baralho embaralhado."]} />
               </>
             )}
           </div>
 
           {inter && target && (
             <div className="mt-2.5 flex items-center gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+              <CharacterFace player={target} mood={aggression >= 3 ? "assustado" : "nervoso"} size={tv ? 64 : 48} />
               <PawnFigure color={target.color} letter={target.name.slice(0, 1).toUpperCase()} className={tv ? "h-14" : "h-10"} />
               <p className={`min-w-0 flex-1 leading-tight ${tv ? "text-2xl" : "text-[16px]"}`}>
                 <strong>{target.name}</strong> · {personalityLabel(target)}
@@ -2528,9 +2616,9 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
           )}
           <div className="flex flex-wrap justify-center gap-2.5">
             {inter.cards.map((c: S) => (
-              <div key={c.uid} className="layout-detective-card card-flip-in w-full max-w-sm p-3.5 text-center shadow-xl">
+              <div key={c.uid} className="layout-detective-card detective-green-card card-flip-in w-full max-w-sm p-3.5 text-center shadow-xl">
                 <p className="font-display text-[11px] font-black tracking-[.2em] text-[#7a5c14]">
-                  🎴 CARTA DO DETETIVE PARA {String(target?.name ?? "").toUpperCase()}{c.bonus ? " · CARTA EXTRA" : ""}
+                  🟩 CARTA VERDE DO BARALHO DO DETETIVE — VALENDO PARA {String(target?.name ?? "").toUpperCase()}{c.bonus ? " · CARTA EXTRA" : ""}
                 </p>
                 <h3 className={`font-display font-black leading-tight ${tv ? "text-3xl" : "text-2xl"}`}>{c.name}</h3>
                 <p className={`mt-1 leading-snug ${tv ? "text-xl" : "text-[16px]"}`}>{c.text}</p>
@@ -2549,9 +2637,9 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
           </p>
           <div className="mt-2 flex flex-wrap justify-center gap-2.5">
             {st.lastInterrogation.cards.map((c: S) => (
-              <div key={c.uid} className="layout-detective-card card-flip-in w-full max-w-sm p-3.5 text-center shadow-xl">
+              <div key={c.uid} className="layout-detective-card detective-green-card card-flip-in w-full max-w-sm p-3.5 text-center shadow-xl">
                 <p className="font-display text-[11px] font-black tracking-[.2em] text-[#7a5c14]">
-                  🎴 CARTA DO DETETIVE PARA {String(st.lastInterrogation.answerName ?? "").toUpperCase()}{c.bonus ? " · CARTA EXTRA" : ""}
+                  🟩 CARTA VERDE DO BARALHO DO DETETIVE — VALEU PARA {String(st.lastInterrogation.answerName ?? "").toUpperCase()}{c.bonus ? " · CARTA EXTRA" : ""}
                 </p>
                 <h3 className={`font-display font-black leading-tight ${tv ? "text-3xl" : "text-2xl"}`}>{c.name}</h3>
                 <p className={`mt-1 leading-snug ${tv ? "text-xl" : "text-[16px]"}`}>{c.text}</p>
@@ -2678,9 +2766,14 @@ function ActionPanel({ st, doAct, busy, myTurn, hideRoom: _hideRoom, setHideRoom
       )}
 
       {st.phase === "turnos" && myTurn && st.turnStep === "mover" && (
-        <button type="button" className={`${btn} w-full py-4 text-lg`} disabled={busy} onClick={() => doAct("rollMove")}>
-          🎲 Rolar o dado
-        </button>
+        <div className="flex gap-2">
+          <button type="button" className={`${btn} flex-[1.4] py-4 text-lg`} disabled={busy} onClick={() => doAct("rollMove")}>
+            🎲 Rolar o dado
+          </button>
+          <button type="button" className={`${btnGhost} flex-1 py-4`} disabled={busy} onClick={() => doAct("endTurn")}>
+            Encerrar a vez
+          </button>
+        </div>
       )}
       {st.phase === "turnos" && myTurn && st.turnStep === "investigar" && (
         <div className="flex gap-2">
@@ -2694,8 +2787,8 @@ function ActionPanel({ st, doAct, busy, myTurn, hideRoom: _hideRoom, setHideRoom
         </button>
       )}
       {st.phase === "turnos" && myTurn && st.turnStep === "acao" && (
-        <button type="button" className={`${btn} w-full`} disabled={busy} onClick={() => doAct("endTurn")}>
-          Encerrar minha vez
+        <button type="button" className={`${btn} w-full py-3.5 text-lg`} disabled={busy} onClick={() => doAct("endTurn")}>
+          Encerrar a vez
         </button>
       )}
 
@@ -2761,8 +2854,8 @@ function Hand({ st, layout, identityOpen, setIdentityOpen, onCard, doAct }: S) {
   const me = st.me;
   const discarding = st.phase === "descarte" && st.actorId === me.id;
   return (
-    <section aria-label="Sua mão e sua ficha" className="mt-3">
-      <p className="layout-card flex items-center gap-2 px-2.5 py-1.5"
+    <section aria-label="Sua mão e sua ficha" className="hand-section mt-2">
+      <p className="layout-card personality-strip flex items-center gap-2 px-2.5 py-1.5"
         aria-label={`Sua carta de personalidade: ${me.personality ?? ""}`}>
         <span aria-hidden className="text-xl">{me.personalityInfo?.icon ?? "🎭"}</span>
         <span className="min-w-0 flex-1 leading-tight">
@@ -2801,12 +2894,12 @@ function Hand({ st, layout, identityOpen, setIdentityOpen, onCard, doAct }: S) {
           return (
             <button key={card.uid} type="button" aria-label={`Carta ${card.name}`}
               onClick={() => discarding ? doAct("discard", { uid: card.uid }) : onCard(card)}
-              className={`layout-card flex-1 p-2 text-left shadow-lg ${card.def === "cumplice" ? "layout-card-dark" : ""}`}>
+              className={`layout-card hand-card-btn flex-1 p-2.5 text-left shadow-lg ${card.def === "cumplice" ? "layout-card-dark" : ""}`}>
               <span className="flex items-start justify-between gap-1">
-                <span className="font-display text-[12px] font-black leading-tight">{card.name}</span>
+                <span className="font-display text-[14px] font-black leading-tight">{card.name}</span>
                 <span aria-hidden className="text-[13px]">{card.kind === "acao-resposta" ? "⚔️🛡️" : "⚔️"}</span>
               </span>
-              <span className="mt-0.5 block text-[12px] leading-tight">{card.text}</span>
+              <span className="mt-1 block text-[13.5px] leading-snug">{card.text}</span>
               <span className="mt-1 block text-[10px] font-bold uppercase tracking-wide opacity-70">
                 {card.kind === "acao-resposta" ? "[Ação/Resposta]" : "[só Ação]"}{card.role ? ` · só ${card.role}` : ""}
               </span>
@@ -2816,7 +2909,7 @@ function Hand({ st, layout, identityOpen, setIdentityOpen, onCard, doAct }: S) {
         })}
         {me.hand.length === 0 && <p className="italic text-[var(--dim)]">Mão vazia — você compra no fim da rodada.</p>}
       </div>
-      <p className="text-[13px] italic text-[var(--dim)]">
+      <p className="hand-hint text-[13px] italic text-[var(--dim)]">
         ⚔️ Ação na sua vez · 🛡️ Resposta na discussão. 1 de cada por rodada.
       </p>
     </section>
@@ -2903,8 +2996,9 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit }: S) {
     // middle: on a phone the confirm button can never fall behind the
     // Android navigation bar, however long the Event text is.
     <div className="fixed inset-0 z-40 flex flex-col bg-black/80 px-4 pt-safe-offset-3" role="dialog" aria-modal="true" aria-label={`Evento: ${ev.name}`}>
-      <p className="shrink-0 text-center font-display text-sm font-bold tracking-[.3em] text-[var(--accent)]">
-        {ev.forVoting ? "🎩 O DETETIVE LÊ O EVENTO DA VOTAÇÃO" : `🎴 EVENTO PUXADO POR ${String(ev.byName).toUpperCase()}`}
+      <p className="event-scene-kicker shrink-0 text-center font-display text-base font-black tracking-[.3em] text-[var(--accent)]">
+        {ev.forVoting ? "🎩 " : "🎴 "}
+        <AnimatedTitle text={ev.forVoting ? "O DETETIVE LÊ O EVENTO DA VOTAÇÃO" : `EVENTO PUXADO POR ${String(ev.byName).toUpperCase()}`} />
       </p>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="flex min-h-full flex-col items-center justify-center gap-3 py-3">
@@ -2953,18 +3047,40 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit }: S) {
 }
 
 
-function TvScreen({ st, code, leave }: S) {
+function TvScreen({ st, code, leave, onSpectatorChat }: S) {
+  // TV de mesa (print do Yuri): mapa grande à esquerda; à direita
+  // rodada/provas/vez, credibilidade de todos, carta de Evento
+  // grande e os lugares dos jogadores — só informação pública.
+  // Chat com opção jogadores ou quem está assistindo: quem abre o
+  // link da TV assiste e conversa sem entrar na partida.
+  // Na interrogação: detetive grande à esquerda com as frases,
+  // faixa do mapa no meio, tela da mesa à direita.
   const narration = useNarration(st);
   const music = useMusic(st);
   const actor = st.players.find((p: S) => p.id === st.actorId);
   const [seenEventSeq, setSeenEventSeq] = useState(() => initialSeenEventSeq(st));
   const [seenDiceSeq, setSeenDiceSeq] = useState(() => st.lastDice?.seq ?? 0);
+  const [seenSceneSeq, setSeenSceneSeq] = useState(() => st.lastScene?.seq ?? 0);
   const eventOpen = st.lastEvent && st.lastEvent.seq > seenEventSeq;
   const diceOpen = !eventOpen && st.lastDice && st.lastDice.seq > seenDiceSeq && st.phase !== "lobby";
+  const sceneOpen = !eventOpen && !diceOpen && st.lastScene
+    && st.lastScene.seq > seenSceneSeq && st.phase !== "lobby";
+  const narratedSceneRef = useRef(0);
+  useEffect(() => {
+    if (!sceneOpen || !narration.on) return;
+    if (narratedSceneRef.current === st.lastScene.seq) return;
+    narratedSceneRef.current = st.lastScene.seq;
+    narration.speak(st.lastScene.text || `${st.lastScene.title}. ${st.lastScene.subtitle}.`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sceneOpen, st.lastScene?.seq, narration.on]);
+  const interrogating = st.phase === "interrogacao";
+  const suspects = st.players.filter((p: S) => p.cred !== null)
+    .slice().sort((a: S, b: S) => b.cred - a.cred);
+  const lowest = suspects.length ? suspects[suspects.length - 1].cred : null;
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
-      <main className="tv-main mx-auto grid max-w-[1600px] gap-4 px-4 pb-6 pt-3 lg:grid-cols-[minmax(0,7fr)_minmax(320px,5fr)]">
+      <main className={`tv-main mx-auto grid max-w-[1600px] gap-4 px-4 pb-6 pt-3 ${interrogating ? "tv-main-interrogating" : ""}`}>
         <div className="tv-board-col">
           {st.phase === "lobby" ? (
             <div className="tv-lobby relative overflow-hidden rounded-2xl border border-[var(--border)]">
@@ -2972,23 +3088,24 @@ function TvScreen({ st, code, leave }: S) {
               <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/50 text-center">
                 <p className="font-display text-xl font-bold tracking-[.25em] text-[#efe3c8]">CÓDIGO DA MESA</p>
                 <p className="font-display text-8xl font-black tracking-[.25em] text-[var(--accent)]">{code}</p>
-                <p className="px-4 text-2xl italic text-[#efe3c8]">Entrem pelo celular com esse código. As cartas ficam só no celular de cada um.</p>
+                <p className="px-4 text-2xl italic text-[#efe3c8]">Entrem pelo celular com esse código. As cartas ficam só no celular de cada um. Quem quiser só assistir, fica nesta tela e conversa na arquibancada.</p>
               </div>
             </div>
+          ) : interrogating ? (
+            <InterrogationScene st={st} doAct={() => {}} busy={false} myTurn={false}
+              hideRoom={0} setHideRoom={() => {}} tv narration={narration} />
           ) : (
-            <>
-              {st.phase === "interrogacao" && (
-                <InterrogationScene st={st} doAct={() => {}} busy={false} myTurn={false}
-                  hideRoom={0} setHideRoom={() => {}} tv />
-              )}
-              <Board st={st} onMove={() => {}} tv />
-            </>
+            <Board st={st} onMove={() => {}} tv />
           )}
         </div>
-        <aside className="tv-aside space-y-4">
-          <header className="tv-header flex items-center gap-3">
-            <span className="rounded-lg border border-[var(--accent)] px-3 py-1 font-display text-xl font-bold tracking-[.2em] text-[var(--accent)]">{code}</span>
-            <span className="font-display text-xl font-bold">📺 Tela da mesa</span>
+        {interrogating && (
+          <div className="tv-map-strip" aria-label="Faixa do mapa durante a interrogação">
+            <Board st={st} onMove={() => {}} tv />
+          </div>
+        )}
+        <aside className="tv-aside space-y-3">
+          <header className="tv-header flex flex-wrap items-center gap-2">
+            <span className="font-display text-xl font-black tracking-wide">📺 TELA DA MESA · {code}</span>
             <NarrationControls narration={narration} music={music} onExit={leave} />
             <span className="flex-1" />
             <button type="button" onClick={leave}
@@ -2997,7 +3114,7 @@ function TvScreen({ st, code, leave }: S) {
               className="rounded-lg border-2 border-[var(--blood)] bg-[#2c1714] px-3 py-1.5 font-display text-base font-black text-[#f0b8b0]">Sair</button>
           </header>
           {st.phase !== "lobby" && st.phase !== "fim" && (
-            <p className="rounded-2xl bg-[var(--surface)] px-4 py-3 text-2xl leading-snug" role="status">
+            <p className="rounded-2xl bg-[var(--surface)] px-4 py-2.5 text-2xl leading-snug" role="status">
               Rodada {st.round}/{st.totalRounds} · 🔎 {st.proofsFound}/{st.proofsTotal} provas<br />
               <strong>{PHASE_LABEL[st.phase]}</strong>
               {actor && <> — vez de <strong style={{ color: actor.color }}>{actor.name}</strong>{actor.personality ? ` (${actor.personality})` : ""}</>}
@@ -3009,43 +3126,58 @@ function TvScreen({ st, code, leave }: S) {
               <span className="text-xl italic">{st.finalStory}</span>
             </p>
           )}
-          <ul aria-label="Jogadores e credibilidade" className="space-y-2">
+          <ul aria-label="Credibilidade de todos" className="space-y-1.5">
             {st.players.slice().sort((a: S, b: S) => (b.cred ?? -1) - (a.cred ?? -1)).map((p: S) => (
-              <li key={p.id} className={`flex items-center gap-3 rounded-2xl border px-4 py-2.5 text-xl ${st.actorId === p.id ? "border-[var(--accent)] bg-[#241a08]" : "border-[var(--border)] bg-[var(--surface)]"}`}>
-                <PawnFigure color={p.color} letter={p.name.slice(0, 1).toUpperCase()} className="h-12 shrink-0" />
-                <span className="min-w-0 flex-1">
+              <li key={p.id} className={`flex items-center gap-3 rounded-2xl border-2 px-3 py-1.5 text-xl ${
+                p.cred !== null && p.cred === lowest && suspects.length > 1
+                  ? "border-[#e0524a] bg-[#3a1512]"
+                  : st.actorId === p.id ? "border-[var(--accent)] bg-[#241a08]" : "border-[var(--border)] bg-[var(--surface)]"}`}>
+                <CharacterFace player={p} size={44}
+                  mood={p.jailed ? "preso" : p.cred === null ? "confiante" : p.cred <= 3 ? "nervoso" : p.cred >= 8 ? "alegre" : "neutro"} />
+                <span className="min-w-0 flex-1 leading-tight">
                   <strong className="block truncate">{p.name}</strong>
                   <span className="block truncate text-base italic text-[var(--dim)]">
                     {p.isDetective ? "🕵️ O Detetive (mestre da mesa)" : personalityLabel(p)} · {st.rooms[p.room]}
                     {p.jailed ? " · ⛓ preso" : ""}{p.silenced ? " · 🤐 silêncio" : ""}
+                    {p.cred !== null && p.cred === lowest && suspects.length > 1 ? " · ⚠️ risco de prisão" : ""}
                   </span>
                 </span>
-                <span className="font-display text-2xl font-black">{p.cred === null ? "🎩" : `⭐ ${p.cred}`}</span>
+                <span className="font-display text-3xl font-black">{p.cred === null ? "🎩" : p.cred}</span>
               </li>
             ))}
           </ul>
           {st.lastEvent && (
-            <section aria-label="Último Evento" className="layout-event-card p-4 text-center">
-              <p className="font-display text-sm font-bold tracking-[.3em] text-[var(--accent)]">🎴 EVENTO — {String(st.lastEvent.byName).toUpperCase()}</p>
-              <h2 className="font-display text-3xl font-black">{st.lastEvent.name}</h2>
+            <section aria-label="Carta de Evento" className="layout-event-card tv-event-card p-4 text-center">
+              <p className="font-display text-sm font-black tracking-[.3em] text-[var(--accent)]">
+                🎴 EVENTO PUXADO POR {String(st.lastEvent.byName).toUpperCase()}
+              </p>
+              <h2 className="font-display text-4xl font-black leading-tight">{st.lastEvent.name}</h2>
               <p className="text-xl italic text-[var(--dim)]">{st.lastEvent.text}</p>
+              <p className="mt-1 text-sm italic text-[var(--dim)]">Cartas e identidades ficam só no celular de cada jogador.</p>
             </section>
           )}
-          <section aria-label="Conversa pública da mesa" className="rounded-2xl bg-[var(--surface)] p-4">
-            <h2 className="font-display text-lg font-bold text-[var(--accent)]">💬 CONVERSA DA MESA</h2>
-            <div className="mt-2 space-y-2">
-              {st.chat.slice(-6).map((m: S) => (
-                <p key={m.seq} className="text-xl leading-snug">
-                  <strong style={{ color: m.color }}>{m.narrator ? "🎩 Detetive" : `${m.name}${m.personality ? ` · ${m.personality}` : ""}`}:</strong> {m.text}
-                </p>
-              ))}
-              {st.chat.length === 0 && <p className="text-xl italic text-[var(--dim)]">A mesa ainda está em silêncio…</p>}
-            </div>
+          <section aria-label="Lugares dos jogadores" className="tv-seats">
+            {st.players.map((p: S) => (
+              <div key={p.id} className={`tv-seat ${st.actorId === p.id ? "tv-seat-turn" : ""}`}
+                style={{ borderColor: p.color }}>
+                <PawnFigure color={p.color} letter={p.name.slice(0, 1).toUpperCase()} className="h-12" />
+                <strong className="block truncate text-[15px] leading-tight">{p.name}</strong>
+                <span className="block truncate text-[12px] italic leading-tight text-[var(--dim)]">
+                  {p.isDetective ? "🕵️ Detetive" : p.personality ?? ""}
+                </span>
+                <span className="font-display text-lg font-black leading-tight">
+                  {p.cred === null ? "🎩" : `⭐ ${p.cred}`}
+                </span>
+              </div>
+            ))}
+          </section>
+          <section aria-label="Conversa: jogadores ou quem está assistindo" className="rounded-2xl bg-[var(--surface)] p-3">
+            <ChatTabs st={st} mode="tv" onSendSpectator={onSpectatorChat} />
           </section>
           <section aria-label="Biografia da partida" className="rounded-2xl bg-[var(--surface)] p-4">
             <h2 className="font-display text-lg font-bold text-[var(--accent)]">📖 BIOGRAFIA</h2>
             <div className="mt-2 space-y-1.5">
-              {st.biography.slice(-8).map((b: S) => (
+              {st.biography.slice(-6).map((b: S) => (
                 <p key={b.seq} className="text-lg leading-snug"><span className="mr-2 text-sm text-[var(--dim)]">R{b.round}</span>{b.text}</p>
               ))}
             </div>
@@ -3053,11 +3185,15 @@ function TvScreen({ st, code, leave }: S) {
           <p className="text-center text-base italic text-[var(--dim)]">Tela pública: cartas, identidades e provas escondidas ficam só no celular de cada jogador.</p>
         </aside>
       </main>
+      {st.phase !== "lobby" && actor && (
+        <CharacterCorner st={st} player={actor} tv />
+      )}
       {eventOpen && (
         <EventOverlay st={st} onClose={() => { setSeenEventSeq(st.lastEvent.seq); if (st.lastDice) setSeenDiceSeq(st.lastDice.seq); }}
           canAck={false} onAck={() => {}} onExit={leave} />
       )}
-      {diceOpen && <DiceOverlay dice={st.lastDice} onClose={() => setSeenDiceSeq(st.lastDice.seq)} onExit={leave} />}
+      {diceOpen && <DiceOverlay dice={st.lastDice} player={actor} onClose={() => setSeenDiceSeq(st.lastDice.seq)} onExit={leave} />}
+      {sceneOpen && <SceneOverlay scene={st.lastScene} onClose={() => setSeenSceneSeq(st.lastScene.seq)} />}
     </div>
   );
 }

@@ -1012,3 +1012,320 @@ html, body { overflow-x: clip; }
 .landscape-compact .layout-editor-body {
   grid-template-columns: minmax(0, 1fr) minmax(262px, 312px);
 }
+
+/* ================================================================
+   Cenas do Yuri (2026-12-26): campo nas proporções do print,
+   dados em 2 partes, personagem reagindo no canto, títulos
+   grandes animados, TV de mesa com arquibancada e interrogação
+   expandida com carta verde.
+   ================================================================ */
+
+/* Campo: cabeçalho fininho, mapa grande, coluna direita com
+   credibilidade no topo, mão grande no meio, ação embaixo
+   (padrão do Modo Desenvolvedor Visual: mapa 57%, ação embaixo). */
+.landscape-layout .game-header { padding-block: 0.22rem; gap: 0.4rem; }
+.landscape-layout .game-header button { padding-block: 0.28rem; }
+.landscape-layout .area-side { display: flex; flex-direction: column; }
+.landscape-layout .hand-cards { flex-wrap: nowrap; overflow-x: visible; }
+.hand-card-btn { min-height: 118px; display: flex; flex-direction: column; }
+.landscape-layout .hand-card-btn { min-height: calc(var(--land-h) * 0.30); }
+.landscape-compact .hand-card-btn { min-height: calc(var(--land-h) * 0.26); }
+.cred-list > li { padding-block: 0.22rem; }
+.landscape-compact .cred-list svg { height: 1.55rem; }
+
+/* Conversa/Menu como painel lateral, sem cobrir o campo. */
+.landscape-layout .drawer-panel {
+  position: fixed; right: 0; top: 0; bottom: 0;
+  width: min(430px, 46%);
+  height: auto; max-height: none;
+  margin-inline: 0; border-radius: 1.25rem 0 0 1.25rem;
+  border-left: 2px solid var(--accent); border-top: none;
+  box-shadow: -18px 0 44px rgba(0,0,0,.55);
+}
+.forced-landscape-shell .drawer-panel { height: var(--forced-h); }
+
+/* Títulos grandes animados nas fontes. */
+.animated-title-word { display: inline-block; white-space: nowrap; }
+.animated-title-letter {
+  display: inline-block;
+  animation: title-letter-in .55s cubic-bezier(.2,1.6,.4,1) both;
+}
+@keyframes title-letter-in {
+  0% { opacity: 0; transform: translateY(26px) scale(.6) rotate(-4deg); }
+  60% { opacity: 1; transform: translateY(-4px) scale(1.12) rotate(1deg); }
+  100% { opacity: 1; transform: translateY(0) scale(1) rotate(0); }
+}
+.scene-overlay {
+  background: radial-gradient(ellipse at center, rgba(0,0,0,.55), rgba(0,0,0,.88) 78%);
+  animation: scene-darken .45s ease-out both;
+}
+@keyframes scene-darken { from { opacity: 0; } to { opacity: 1; } }
+.scene-overlay-title {
+  font-size: clamp(2.4rem, 11vw, 6.5rem);
+  text-shadow: 0 4px 0 rgba(0,0,0,.55), 0 0 44px rgba(201,162,39,.35);
+  margin-top: .4rem;
+}
+.scene-overlay-subtitle {
+  font-size: clamp(1.3rem, 5.5vw, 3rem);
+  margin-top: .5rem;
+  text-shadow: 0 3px 0 rgba(0,0,0,.55);
+}
+.scene-overlay-btn { animation: scene-btn-in .5s .55s ease-out both; }
+@keyframes scene-btn-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+.event-scene-kicker { animation: scene-darken .4s ease-out both; }
+
+/* Cena dos dados em 2 partes. */
+.dice-roll-slot {
+  transition: opacity .7s ease, transform .7s ease, max-width .7s ease, margin .7s ease;
+  max-width: 220px; overflow: hidden;
+}
+.dice-loser-out {
+  opacity: 0; transform: translateY(34px) scale(.35) rotate(-14deg);
+  max-width: 0; margin-inline: -10px; pointer-events: none;
+}
+.dice-winner-in { animation: dice-winner-pop .65s cubic-bezier(.2,1.7,.4,1) both; }
+@keyframes dice-winner-pop {
+  0% { transform: scale(.8); }
+  55% { transform: scale(1.14) rotate(-2deg); }
+  100% { transform: scale(1) rotate(0); }
+}
+.dice-result { animation: scene-btn-in .5s ease-out both; }
+.dice-scene-character {
+  position: absolute; left: 10px; bottom: 8px; z-index: 5;
+  display: flex; flex-direction: column; align-items: center; gap: 1px;
+  color: #efe3c8; font-size: 13px; font-weight: 700;
+  text-shadow: 0 2px 6px #000; pointer-events: none;
+}
+.proof-unlocked {
+  background: linear-gradient(to bottom, #1d3a28, #0e2417);
+  border: 3px solid var(--accent); border-radius: 18px; color: #efe3c8;
+}
+
+/* Personagem no canto reagindo a tudo. */
+.character-corner {
+  position: fixed; left: 8px; bottom: calc(var(--bottom-padding, 0px) + 8px);
+  z-index: 35; display: flex; flex-direction: column; align-items: flex-start;
+  gap: 4px; max-width: min(300px, 62vw); pointer-events: none;
+}
+.forced-landscape-shell .character-corner { position: absolute; bottom: 8px; }
+.character-corner > * { pointer-events: auto; }
+.character-bubble {
+  background: #f5ecd2; color: #241a08; border: 2px solid #8a6d1f;
+  border-radius: 14px 14px 14px 3px; padding: 6px 10px;
+  font-size: 15px; font-weight: 600; line-height: 1.25;
+  box-shadow: 0 8px 22px rgba(0,0,0,.5);
+  animation: bubble-pop .4s cubic-bezier(.2,1.6,.4,1) both;
+}
+@keyframes bubble-pop {
+  0% { opacity: 0; transform: translateY(10px) scale(.85); }
+  100% { opacity: 1; transform: none; }
+}
+.character-corner-btn {
+  display: flex; align-items: center; gap: 7px; text-align: left;
+  background: rgba(11,16,13,.82); border: 2px solid var(--accent);
+  border-radius: 16px; padding: 4px 10px 4px 4px;
+  box-shadow: 0 10px 26px rgba(0,0,0,.55);
+}
+.character-corner-name {
+  font-family: var(--font-display); font-weight: 900; font-size: 15px; line-height: 1.1;
+}
+.character-corner-name small {
+  display: block; color: var(--dim); font-family: var(--font-body);
+  font-weight: 600; font-size: 12px;
+}
+.character-corner-min {
+  background: rgba(11,16,13,.82); border: 2px solid var(--accent);
+  border-radius: 9999px; padding: 2px; pointer-events: auto;
+}
+.character-face { animation: character-bob 2.6s ease-in-out infinite; flex-shrink: 0; }
+@keyframes character-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+.character-face-nervoso { animation: character-shake .32s ease-in-out infinite; }
+@keyframes character-shake {
+  0%, 100% { transform: translateX(0) rotate(0); }
+  25% { transform: translateX(-1.6px) rotate(-1.4deg); }
+  75% { transform: translateX(1.6px) rotate(1.4deg); }
+}
+.character-face-alegre, .character-face-vitoria { animation: character-hop .7s ease-in-out infinite; }
+@keyframes character-hop {
+  0%, 100% { transform: translateY(0) scale(1); }
+  40% { transform: translateY(-6px) scale(1.04); }
+}
+.character-face-pensativo { animation: character-think 1.8s ease-in-out infinite; }
+@keyframes character-think {
+  0%, 100% { transform: rotate(-2.4deg); }
+  50% { transform: rotate(2.4deg); }
+}
+.character-nail { animation: character-shake .22s ease-in-out infinite; transform-origin: 58px 66px; }
+.landscape-compact .character-corner { max-width: 240px; }
+.landscape-compact .character-bubble { font-size: 13px; padding: 4px 8px; }
+.landscape-compact .character-face { width: 56px; height: 56px; }
+
+/* Chat jogadores / quem está assistindo. */
+.chat-tabs { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.chat-tabs-head { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+.chat-tab {
+  flex: 1; border: 1px solid var(--border); background: var(--bg); color: var(--text);
+  border-radius: 9999px; padding: 7px 10px; white-space: nowrap;
+  font-family: var(--font-display); font-weight: 900; font-size: 14px;
+}
+.chat-tab-on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.chat-tabs-list {
+  min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 8px; padding-right: 2px;
+  max-height: 46dvh;
+}
+.landscape-layout .chat-tabs-list { max-height: none; }
+
+/* Interrogação expandida: detetive grande, dedo apontando,
+   frases uma por uma, carta verde valendo. */
+.detective-portrait-wrap { position: relative; }
+.detective-point {
+  position: absolute; right: -34px; top: 34%; font-size: 52px; z-index: 6;
+  filter: drop-shadow(0 4px 6px rgba(0,0,0,.6));
+  animation: detective-point .55s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+@keyframes detective-point {
+  from { transform: translateX(0) rotate(-6deg); }
+  to { transform: translateX(14px) rotate(4deg) scale(1.12); }
+}
+.detective-bang {
+  position: absolute; right: -16px; bottom: 16%; font-size: 44px; z-index: 6;
+  animation: detective-bang .8s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes detective-bang {
+  0%, 100% { transform: scale(.8) rotate(-8deg); opacity: .75; }
+  45% { transform: scale(1.25) rotate(6deg); opacity: 1; }
+}
+.detective-phrases { display: flex; flex-direction: column; gap: 5px; margin-top: 4px; }
+.detective-phrase {
+  font-weight: 700; line-height: 1.25; font-size: 19px;
+  animation: phrase-in .45s cubic-bezier(.2,1.5,.4,1) both;
+}
+.detective-phrase-tv { font-size: 30px; }
+.detective-phrase-now { color: #7a1f16; }
+.detective-phrases-angry .detective-phrase-now {
+  text-transform: uppercase; letter-spacing: .01em;
+}
+@keyframes phrase-in {
+  0% { opacity: 0; transform: translateX(26px) scale(.94); }
+  100% { opacity: 1; transform: none; }
+}
+.detective-green-card {
+  box-shadow: 0 0 34px rgba(46,125,91,.55), 0 12px 28px rgba(0,0,0,.5);
+}
+.landscape-compact .interrogation-scene img { max-height: none; }
+.landscape-layout .interrogation-scene .detective-portrait-wrap img {
+  max-height: calc(var(--land-h) * 0.52); width: auto; aspect-ratio: 4/5;
+}
+.landscape-compact .detective-phrase { font-size: 16px; }
+.landscape-compact .detective-point { font-size: 38px; right: -24px; }
+
+/* TV de mesa: mapa ~57%, lugares dos jogadores, faixa do mapa
+   na interrogação (detetive | mapa | mesa). */
+.landscape-layout .tv-main {
+  grid-template-columns: minmax(0, var(--layout-map-fr, 1.33fr)) minmax(320px, 1fr);
+}
+.landscape-layout .tv-main-interrogating {
+  grid-template-columns: minmax(0, 1.25fr) minmax(150px, .5fr) minmax(320px, 1fr);
+}
+.tv-map-strip {
+  min-height: 0; min-width: 0; display: flex; flex-direction: column;
+  overflow: hidden; border-radius: 14px;
+}
+.tv-map-strip .board-section { flex: 1; min-height: 0; }
+.tv-map-strip .board-controls, .tv-map-strip .board-legend,
+.tv-map-strip .board-minimap { display: none; }
+.landscape-layout .tv-board-col:has(.interrogation-scene) .board-section { display: flex; }
+.tv-seats {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(86px, 1fr)); gap: 8px;
+}
+.tv-seat {
+  border: 3px solid var(--accent); border-radius: 12px; text-align: center;
+  padding: 8px 4px 6px; background: linear-gradient(to bottom, #c9a227, #8a6d1f);
+  color: #241a08; display: flex; flex-direction: column; align-items: center;
+}
+.tv-seat .text-\[12px\] { color: #4a3a10; }
+.tv-seat-turn { outline: 3px solid #ffd94d; outline-offset: 2px; animation: character-bob 1.6s ease-in-out infinite; }
+.tv-event-card { box-shadow: 0 0 44px rgba(201,162,39,.3); }
+.landscape-compact .tv-seat { padding: 4px 2px; }
+.landscape-compact .tv-seat svg { height: 1.8rem; }
+.landscape-compact .tv-aside .chat-tabs-list { max-height: 30dvh; }
+
+@media (prefers-reduced-motion: reduce) {
+  .animated-title-letter, .scene-overlay, .scene-overlay-btn,
+  .dice-winner-in, .dice-result, .character-face, .character-bubble,
+  .detective-point, .detective-bang, .detective-phrase, .tv-seat-turn {
+    animation: none;
+  }
+  .dice-roll-slot { transition: none; }
+}
+
+/* Ajuste de cabimento no deitado: cabeçalho fininho sem estourar,
+   credibilidade + mão grande + ação embaixo numa tela só. */
+.landscape-compact .game-header .hide-narrow:not(.keep-label) { display: none; }
+.landscape-compact .game-header .round-chip { font-size: 11px; padding-inline: 6px; }
+.landscape-compact .game-header button { font-size: 12.5px; padding-inline: 8px; }
+.event-scene-kicker { letter-spacing: .18em; overflow-wrap: anywhere; }
+.landscape-layout .hand-section {
+  display: flex; flex-direction: column; flex: 1; min-height: 0; margin-top: 0.35rem;
+}
+.landscape-layout .hand-cards { flex: 1; min-height: 0; align-items: stretch; }
+.landscape-layout .hand-card-btn { min-height: 0; height: auto; }
+.landscape-compact .hand-hint { display: none; }
+.landscape-compact .hand-section h3 { margin-top: 0.35rem; }
+.landscape-compact .area-side .layout-card { padding-block: 0.3rem; }
+.landscape-compact .area-side .layout-identity-card { padding-block: 0.3rem; }
+.landscape-compact .personality-strip { display: none; }
+.landscape-compact .cred-list { gap: 0.25rem; }
+.landscape-compact .cred-list > li { padding-block: 0.12rem; padding-inline: 0.45rem; border-radius: 0.6rem; }
+.landscape-compact .cred-list svg { height: 1.35rem; }
+.landscape-compact .cred-list .text-\[14px\] { font-size: 13px; }
+.landscape-compact .cred-list .text-\[12px\] { font-size: 11px; }
+.landscape-compact .cred-list .text-\[26px\] { font-size: 20px; }
+.landscape-compact .hand-card-btn { padding: 0.4rem; }
+.landscape-compact .hand-card-btn .text-\[14px\] { font-size: 12.5px; }
+.landscape-compact .hand-card-btn .text-\[13\.5px\] { font-size: 11.5px; line-height: 1.2; }
+.landscape-compact .area-side .layout-identity-card .text-\[17px\] { font-size: 14px; }
+/* Celular deitado: credibilidade em 2 colunas no topo da coluna,
+   pra mão ficar grande no meio como no print. */
+.landscape-compact .cred-list {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 0.25rem;
+}
+.landscape-compact .cred-list > li { min-width: 0; }
+.landscape-compact .hand-section h3 { font-size: 12px; margin-bottom: 0.25rem; }
+.landscape-compact .cred-list > li .text-\[12px\] { display: none; }
+.landscape-compact .cred-list > li { padding-block: 0.2rem; }
+.landscape-compact .hand-cards { flex: none; }
+.landscape-compact .hand-card-btn { min-height: 92px; }
+.landscape-compact .area-action { padding: 0.5rem 0.75rem; }
+.landscape-compact .area-action p[role="status"] { font-size: 15px; }
+.landscape-compact .area-action button { padding-block: 0.45rem; font-size: 15px; }
+.dice-scene-kicker, .scene-kicker, .event-scene-kicker {
+  max-width: 92vw; text-align: center; overflow-wrap: anywhere;
+}
+.landscape-compact .area-action > div:first-of-type { padding-block: 0.35rem; }
+.landscape-compact .area-action .font-display.text-\[11px\] { display: none; }
+.landscape-compact .hand-section h3 { display: none; }
+.landscape-compact .hand-card-btn { min-height: 116px; }
+.landscape-compact .hand-card-btn .text-\[13\.5px\] {
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+}
+.landscape-compact .hand-card-btn .text-\[11px\] { display: none; }
+.landscape-compact .hand-card-btn .text-\[13\.5px\] { -webkit-line-clamp: 3; }
+.landscape-compact .hand-card-btn { min-height: 104px; }
+.landscape-compact .area-action { max-height: none; overflow: visible; }
+.landscape-compact .hand-card-btn { min-height: 108px; }
+.landscape-compact .hand-card-btn .font-display { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.landscape-compact .hand-card-btn .text-\[13\.5px\] { -webkit-line-clamp: 2; }
+.landscape-compact .area-side .layout-identity-card { padding-block: 0.2rem; }
+.landscape-compact .area-action section { margin-top: 0.35rem; }
+.landscape-compact .area-action .text-\[14px\] { font-size: 12.5px; line-height: 1.25; }
+.landscape-compact .area-action > div { margin-top: 0.35rem; }
+.landscape-compact .area-action > div:first-of-type { margin-top: 0; }
+.landscape-compact .character-corner { bottom: 3.4rem; }
+.landscape-compact .character-corner-face { width: 52px; height: 52px; }
