@@ -248,15 +248,12 @@ const luminance = (hex: string) => {
 // conversa, biografia, regras, menu e TV) lê daqui.
 export function layoutStyle(cfg: S): CSSProperties {
   const c = cfg.colors;
-  const mapFr = cfg.mapWidth / (100 - cfg.mapWidth);
   return {
     "--bg": c.bg, "--surface": c.surface, "--surface2": c.surface2,
     "--text": c.text, "--dim": c.dim, "--border": c.border,
     "--accent": c.accent, "--emerald": c.emerald, "--blood": c.blood,
     "--on-accent": luminance(c.accent) > 0.55 ? "#1a1405" : "#ffffff",
     "--radius": `${cfg.radius}px`,
-    "--layout-map-fr": `${mapFr.toFixed(3)}fr`,
-    "--layout-action-h": String(cfg.actionHeight / 100),
     "--layout-text-scale": String(cfg.textScale),
     "--layout-btn-scale": String(cfg.buttonScale),
     "--layout-hand-scale": String(cfg.handScale),
@@ -291,8 +288,6 @@ export function layoutStyle(cfg: S): CSSProperties {
 export function layoutClasses(cfg: S): string {
   return [
     "layout-root",
-    cfg.mapSide === "right" ? "layout-map-right" : "",
-    cfg.actionBottom ? "layout-action-bottom" : "",
     cfg.textScale !== 1 ? "layout-custom-text" : "",
     cfg.buttonScale !== 1 ? "layout-custom-btn" : "",
     cfg.radius !== DEFAULT_LAYOUT.radius ? "layout-custom-radius" : "",
@@ -337,7 +332,6 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
   const [resetArmed, setResetArmed] = useState(false);
   const [importText, setImportText] = useState("");
   const previewRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<S>(null);
   // ---- Pincel de anotações (Yuri): desenhar/escrever sobre a prévia
   // marcando o que precisa mudar, para mandar a imagem para o Muse.
   const [brushOn, setBrushOn] = useState(false);
@@ -666,86 +660,6 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
     </div>
   );
   const setNested = (key: string, patch: S) => set({ [key]: { ...cfg[key], ...patch } });
-  const setOffset = (block: string, x: number, y: number) =>
-    set({ offsets: { ...cfg.offsets, [block]: { x: clamp(x, -80, 80), y: clamp(y, -80, 80) } } });
-
-  // Dedo/mouse no jogo girado: os eixos da tela trocam em relação
-  // aos eixos do desenho deitado (mesma conversão do mapa).
-  const localDelta = (e: ReactPointerEvent, from: { x: number; y: number }) => {
-    const sx = e.clientX - from.x;
-    const sy = e.clientY - from.y;
-    const rotated = !!(e.currentTarget as HTMLElement).closest(".forced-landscape-shell");
-    return rotated ? { dx: sy, dy: -sx } : { dx: sx, dy: sy };
-  };
-
-  const startDrag = (block: string) => (e: ReactPointerEvent) => {
-    e.preventDefault();
-    setSelected(block);
-    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-    dragRef.current = {
-      mode: "move", block, from: { x: e.clientX, y: e.clientY },
-      start: { ...cfg.offsets[block] }, cfg,
-    };
-  };
-  const startResize = (block: string) => (e: ReactPointerEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setSelected(block);
-    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-    dragRef.current = {
-      mode: "resize", block, from: { x: e.clientX, y: e.clientY }, cfg,
-      w: previewRef.current?.offsetWidth ?? 600,
-      h: previewRef.current?.offsetHeight ?? 400,
-    };
-  };
-  const onDragMove = (e: ReactPointerEvent) => {
-    const d = dragRef.current;
-    if (!d) return;
-    const { dx, dy } = localDelta(e, d.from);
-    const base = d.cfg;
-    if (d.mode === "move") {
-      // Arrastar o mapa para o outro lado troca o lado de verdade;
-      // arrastar ação/mão para cima/baixo troca a ordem dos dois.
-      if (d.block === "board" && Math.abs(dx) > 90) {
-        const side = dx > 0 ? "right" : "left";
-        if (side !== base.mapSide) {
-          onChange(normalizeLayout({
-            ...base, mapSide: side,
-            offsets: { ...base.offsets, board: { x: 0, y: base.offsets.board.y } },
-          }));
-          dragRef.current = { ...d, cfg: { ...base, mapSide: side }, from: { x: e.clientX, y: e.clientY }, start: { x: 0, y: base.offsets.board.y } };
-          return;
-        }
-      }
-      if ((d.block === "action" || d.block === "side") && Math.abs(dy) > 70) {
-        const bottom = d.block === "action" ? dy > 0 : dy < 0;
-        if (bottom !== base.actionBottom) {
-          onChange(normalizeLayout({ ...base, actionBottom: bottom }));
-          dragRef.current = { ...d, cfg: { ...base, actionBottom: bottom }, from: { x: e.clientX, y: e.clientY } };
-          return;
-        }
-      }
-      onChange(normalizeLayout({
-        ...base,
-        offsets: { ...base.offsets, [d.block]: { x: clamp(d.start.x + dx, -80, 80), y: clamp(d.start.y + dy, -80, 80) } },
-      }));
-      return;
-    }
-    // Puxar o canto muda o tamanho de verdade daquele bloco.
-    if (d.block === "board") {
-      const deltaPct = (dx / Math.max(d.w, 1)) * 100 * (base.mapSide === "right" ? -1 : 1);
-      onChange(normalizeLayout({ ...base, mapWidth: clamp(base.mapWidth + deltaPct, 34, 72) }));
-    } else if (d.block === "action") {
-      const deltaPct = (dy / Math.max(d.h, 1)) * 100 * (base.actionBottom ? -1 : 1);
-      onChange(normalizeLayout({ ...base, actionHeight: clamp(base.actionHeight + deltaPct, 26, 72) }));
-    } else if (d.block === "side") {
-      onChange(normalizeLayout({ ...base, handScale: clamp(base.handScale + dx / 160, 0.75, 1.6) }));
-    } else if (d.block === "header") {
-      onChange(normalizeLayout({ ...base, buttonScale: clamp(base.buttonScale + dy / 120, 0.8, 1.5) }));
-    }
-  };
-  const endDrag = () => { dragRef.current = null; };
-
   const exportLayout = async () => {
     const text = JSON.stringify(normalizeLayout(cfg), null, 2);
     try {
@@ -794,25 +708,18 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
 
   const blockBox = (block: string, area: string, content: S, extra: S = {}) => (
     <div key={block}
-      role="button" aria-label={`Bloco ${BLOCK_LABEL[block]} — arrastar para mover`}
+      role="button" aria-label={`Bloco ${BLOCK_LABEL[block]}`}
       tabIndex={0}
-      onPointerDown={startDrag(block)} onPointerMove={onDragMove}
-      onPointerUp={endDrag} onPointerCancel={endDrag}
       onClick={() => setSelected(block)}
       className="layout-editor-block"
       style={{
-        gridArea: area, touchAction: "none", cursor: "grab", position: "relative",
-        transform: `translate(${cfg.offsets[block].x}px, ${cfg.offsets[block].y}px)`,
+        gridArea: area, position: "relative",
         outline: selected === block ? "3px solid var(--accent)" : "1px dashed color-mix(in srgb, var(--accent) 45%, transparent)",
         outlineOffset: 2, borderRadius: cfg.radius, minHeight: 0, minWidth: 0, overflow: "hidden",
         ...extra,
       }}>
       <span className="layout-editor-chip">{BLOCK_LABEL[block]}</span>
       {content}
-      <span role="button" aria-label={`Mudar tamanho: ${BLOCK_LABEL[block]}`}
-        onPointerDown={startResize(block)} onPointerMove={onDragMove}
-        onPointerUp={endDrag} onPointerCancel={endDrag}
-        className="layout-editor-handle" style={{ touchAction: "none" }}>⤡</span>
     </div>
   );
 
@@ -849,8 +756,8 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
   const previewPartida = (
     <div style={{
       height: "100%", display: "grid", gap: 6, padding: 8,
-      gridTemplateColumns: "minmax(0,1.9fr) minmax(0,1fr)",
-      gridTemplateRows: "auto minmax(0,52fr) minmax(0,13fr) minmax(0,35fr)",
+      gridTemplateColumns: "minmax(0,1.42fr) minmax(0,1fr)",
+      gridTemplateRows: "auto minmax(0,60fr) minmax(0,5fr) minmax(0,35fr)",
       gridTemplateAreas: `"header header" "board right" "board cardfull" "bottom cardfull"`,
     }}>
       {blockBox("header", "header", (
@@ -1236,39 +1143,15 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
           {tab === "blocos" && (
             <div>
               <p className="layout-editor-note">
-                Bloco selecionado: <strong>{BLOCK_LABEL[selected]}</strong>. Arraste na prévia da Partida
-                ou use as setas. Puxar o canto ⤡ muda o tamanho.
+                A disposição da partida é uma só, a do desenho: mapa em cima à esquerda,
+                credibilidade à direita, provas e cartas embaixo, carta inteira no painel
+                verde — igual no PC, no telefone e na TV, só escalando para caber.
+                Aqui você ajusta texto, botões e cantos.
               </p>
-              <div className="layout-editor-nudge" aria-label="Mover bloco selecionado">
-                <button type="button" aria-label="Mover bloco para cima"
-                  onClick={() => setOffset(selected, cfg.offsets[selected].x, cfg.offsets[selected].y - 6)}>↑</button>
-                <button type="button" aria-label="Mover bloco para a esquerda"
-                  onClick={() => setOffset(selected, cfg.offsets[selected].x - 6, cfg.offsets[selected].y)}>←</button>
-                <button type="button" aria-label="Centralizar blocos"
-                  onClick={() => set({ offsets: DEFAULT_LAYOUT.offsets })}>◎</button>
-                <button type="button" aria-label="Mover bloco para a direita"
-                  onClick={() => setOffset(selected, cfg.offsets[selected].x + 6, cfg.offsets[selected].y)}>→</button>
-                <button type="button" aria-label="Mover bloco para baixo"
-                  onClick={() => setOffset(selected, cfg.offsets[selected].x, cfg.offsets[selected].y + 6)}>↓</button>
-              </div>
-              {slider("Largura do mapa", cfg.mapWidth, 34, 72, 1, (v) => set({ mapWidth: v }), (v) => `${Math.round(v)}%`)}
-              {slider("Altura da ação da vez", cfg.actionHeight, 26, 72, 1, (v) => set({ actionHeight: v }), (v) => `${Math.round(v)}%`)}
               {slider("Tamanho do texto", cfg.textScale, 0.8, 1.35, 0.01, (v) => set({ textScale: v }), (v) => `${Math.round(v * 100)}%`)}
               {slider("Tamanho dos botões", cfg.buttonScale, 0.8, 1.5, 0.01, (v) => set({ buttonScale: v }), (v) => `${Math.round(v * 100)}%`)}
               {slider("Cantos arredondados", cfg.radius, 0, 30, 1, (v) => set({ radius: v }), (v) => `${Math.round(v)}px`)}
               {slider("Tamanho das cartas da mão", cfg.handScale, 0.75, 1.6, 0.01, (v) => set({ handScale: v }), (v) => `${Math.round(v * 100)}%`)}
-              <div className="layout-editor-toggle-row">
-                <button type="button" aria-pressed={cfg.mapSide === "left"} onClick={() => set({ mapSide: "left" })}
-                  className={`layout-editor-screen-btn ${cfg.mapSide === "left" ? "is-on" : ""}`}>🗺️ Mapa à esquerda</button>
-                <button type="button" aria-pressed={cfg.mapSide === "right"} onClick={() => set({ mapSide: "right" })}
-                  className={`layout-editor-screen-btn ${cfg.mapSide === "right" ? "is-on" : ""}`}>Mapa à direita 🗺️</button>
-              </div>
-              <div className="layout-editor-toggle-row">
-                <button type="button" aria-pressed={!cfg.actionBottom} onClick={() => set({ actionBottom: false })}
-                  className={`layout-editor-screen-btn ${!cfg.actionBottom ? "is-on" : ""}`}>Ação em cima</button>
-                <button type="button" aria-pressed={cfg.actionBottom} onClick={() => set({ actionBottom: true })}
-                  className={`layout-editor-screen-btn ${cfg.actionBottom ? "is-on" : ""}`}>Ação embaixo</button>
-              </div>
             </div>
           )}
 
@@ -1321,14 +1204,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
                 {slider("Posição: para os lados", cfg.die.x, -160, 160, 2, (v) => setNested("die", { x: v }), (v) => `${Math.round(v)}px`)}
                 {slider("Posição: para cima/baixo", cfg.die.y, -160, 160, 2, (v) => setNested("die", { y: v }), (v) => `${Math.round(v)}px`)}
                 {slider("Espaço entre os dados", cfg.die.gap, 4, 64, 1, (v) => setNested("die", { gap: v }), (v) => `${Math.round(v)}px`)}
-                <div className="layout-editor-nudge" aria-label="Mover a cena do dado">
-                  <button type="button" aria-label="Cena do dado para cima" onClick={() => setNested("die", { y: cfg.die.y - 10 })}>↑</button>
-                  <button type="button" aria-label="Cena do dado para a esquerda" onClick={() => setNested("die", { x: cfg.die.x - 10 })}>←</button>
-                  <button type="button" aria-label="Centralizar cena do dado" onClick={() => setNested("die", { x: 0, y: 0 })}>◎</button>
-                  <button type="button" aria-label="Cena do dado para a direita" onClick={() => setNested("die", { x: cfg.die.x + 10 })}>→</button>
-                  <button type="button" aria-label="Cena do dado para baixo" onClick={() => setNested("die", { y: cfg.die.y + 10 })}>↓</button>
-                </div>
-              </fieldset>
+                </fieldset>
               <fieldset className="layout-editor-group">
                 <legend>Cores do dado</legend>
                 {colorRow("Dado: fundo", cfg.die.bg, (v) => setNested("die", { bg: v }))}
@@ -1382,12 +1258,6 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
                 {houseTool === "remover" && "Toque numa casa para apagar ela do campo."}
                 {houseTool === "caminho" && "Toque numa casa para desligar o caminho (X vermelho: o peão não pisa nem atravessa). Toque de novo para ligar."}
               </p>
-              <div className="layout-editor-nudge" aria-label="Mover casa selecionada">
-                <button type="button" aria-label="Mover casa selecionada para cima" onClick={() => moveSelectedHouse(0, -1)}>↑</button>
-                <button type="button" aria-label="Mover casa selecionada para a esquerda" onClick={() => moveSelectedHouse(-1, 0)}>←</button>
-                <button type="button" aria-label="Mover casa selecionada para a direita" onClick={() => moveSelectedHouse(1, 0)}>→</button>
-                <button type="button" aria-label="Mover casa selecionada para baixo" onClick={() => moveSelectedHouse(0, 1)}>↓</button>
-              </div>
               <p className="layout-editor-note" role="status">
                 {houses.length} casas no campo · {housesOn.length} ligadas
                 {housesOff ? ` · ${housesOff} desligada(s)` : ""}

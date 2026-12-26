@@ -430,7 +430,9 @@ export function CharacterCorner({ st, player, tv, inline }: S) {
   return (
     <div className={`character-corner ${tv ? "character-corner-tv" : ""} ${inline ? "character-corner-inline" : ""}`}
       aria-label={`${player.name}, ${player.personality ?? ""}, reagindo: ${line}`}>
-      <p key={reaction?.at ?? "base"} className="character-bubble" role="status">{line}</p>
+      {(!inline || reaction) && (
+        <p key={reaction?.at ?? "base"} className="character-bubble" role="status">{line}</p>
+      )}
       <button type="button" onClick={() => setMinimized(true)}
         aria-label={`Minimizar ${player.name} no canto`}
         className="character-corner-btn">
