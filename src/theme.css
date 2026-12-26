@@ -292,13 +292,15 @@ html.forced-landscape-active, html.forced-landscape-active body {
   /* Medido em px pelo jogo (--vp-w/--vp-h, janela real com a barra
      do navegador): enche a tela exata, sem metade preta. dvh/dvw
      ficam só de reserva. */
-  --forced-w: calc(var(--vp-h, 100dvh) - var(--header-height, 0px)
-    - max(var(--bottom-padding, 0px), env(safe-area-inset-bottom, 0px)));
-  --forced-h: calc(var(--vp-w, 100dvw) - env(safe-area-inset-left, 0px)
-    - env(safe-area-inset-right, 0px));
+  /* Sem descontar env(safe-area-*): no Chrome do telefone isso
+     encolhia a casca e sobrava uma faixa preta (print do Yuri no
+     telefone). Só as barras do Muse (--header-height /
+     --bottom-padding, zero no link oficial) saem da conta. */
+  --forced-w: var(--vp-h, 100dvh);
+  --forced-h: var(--vp-w, 100dvw);
   position: fixed;
-  top: var(--header-height, 0px);
-  left: env(safe-area-inset-left, 0px);
+  top: 0;
+  left: 0;
   width: var(--forced-w);
   height: var(--forced-h);
   transform-origin: top left;
@@ -1329,3 +1331,162 @@ html, body { overflow-x: clip; }
 .landscape-compact .area-action > div:first-of-type { margin-top: 0; }
 .landscape-compact .character-corner { bottom: 3.4rem; }
 .landscape-compact .character-corner-face { width: 52px; height: 52px; }
+
+/* ================================================================
+   Telefone: campo nas proporções do PC preenchendo a tela
+   inteira deitada (print do Yuri no telefone: metade preta,
+   cartas e credibilidade espremidas num canto, texto pequeno;
+   no PC estava bom).
+   Só o deitado compacto (telefone em pé com o jogo girado ou
+   telefone virado) muda — computador/TV ficam como estão.
+   Mapa continua o maior bloco; a coluna da direita ganha largura
+   mínima de verdade, a mão estica até o fim da coluna (nada de
+   preto sobrando embaixo) e os textos sobem de tamanho.
+   ================================================================ */
+.landscape-compact .game-main {
+  padding-inline: 0.5rem;
+  padding-bottom: 0.4rem;
+}
+.landscape-compact .game-header { padding-block: 0.3rem; gap: 0.35rem; }
+.landscape-compact .game-header button {
+  min-height: 38px;
+  padding-block: 0.3rem;
+  padding-inline: 0.55rem;
+  font-size: 13px;
+}
+.landscape-compact .game-grid {
+  grid-template-columns: minmax(0, var(--layout-map-fr, 1.12fr)) minmax(min(352px, 52%), 1fr);
+  column-gap: 0.5rem;
+  row-gap: 0.4rem;
+}
+.landscape-compact.layout-map-right .game-grid {
+  grid-template-columns: minmax(min(352px, 52%), 1fr) minmax(0, var(--layout-map-fr, 1.12fr));
+}
+.landscape-compact.layout-action-bottom .game-grid {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.landscape-compact:not(.layout-action-bottom) .game-grid {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.landscape-compact .game-grid-tv {
+  grid-template-columns: minmax(0, 1fr) minmax(min(352px, 55%), 1.1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+/* Coluna da direita inteira, sem rolagem escondida: credibilidade
+   no topo, identidade numa linha, mão esticando até o fim. */
+.landscape-compact .area-side {
+  overflow: hidden;
+  padding-right: 0;
+  padding-bottom: 0;
+}
+.landscape-compact .area-side > section[aria-label^="Painel de credibilidade"] > p {
+  display: none;
+}
+.landscape-compact .cred-list { gap: 0.3rem; }
+.landscape-compact .cred-list > li {
+  padding-block: 0.28rem;
+  padding-inline: 0.5rem;
+  gap: 0.4rem;
+}
+.landscape-compact .cred-list svg { height: 1.7rem; }
+.landscape-compact .cred-list .text-\[14px\] { font-size: 14.5px; }
+.landscape-compact .cred-list .text-\[26px\] { font-size: 23px; }
+.landscape-compact .hand-section { margin-top: 0.35rem; }
+.landscape-compact .area-side .layout-identity-card {
+  margin-top: 0.35rem;
+  padding-block: 0.32rem;
+  padding-inline: 0.6rem;
+  min-height: 38px;
+}
+.landscape-compact .area-side .layout-identity-card .text-\[11px\] { display: none; }
+.landscape-compact .area-side .layout-identity-card .text-\[17px\] { font-size: 15.5px; }
+.landscape-compact .hand-cards {
+  flex: 1;
+  min-height: 0;
+  margin-top: 0.35rem;
+  padding-bottom: 0;
+  gap: 0.4rem;
+  align-items: stretch;
+}
+.landscape-compact .hand-card-btn {
+  min-height: 0;
+  height: auto;
+  padding: 0.55rem;
+}
+.landscape-compact .hand-card-btn .font-display { font-size: 14px; white-space: normal; }
+.landscape-compact .hand-card-btn .text-\[13\.5px\] {
+  font-size: 13px;
+  line-height: 1.3;
+  -webkit-line-clamp: 7;
+}
+/* Quatro cartas na mão: 2 x 2 grandes em vez de 4 espremidas. */
+.landscape-compact .hand-cards:has(> .hand-card-btn:nth-child(4)) {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-auto-rows: 1fr;
+}
+.landscape-compact .hand-cards:has(> .hand-card-btn:nth-child(4)) .hand-card-btn .text-\[13\.5px\] {
+  -webkit-line-clamp: 3;
+}
+/* Ação da vez embaixo, compacta e tocável (44px). */
+.landscape-compact .area-action { padding: 0; }
+.landscape-compact .area-action > div:first-of-type { padding: 0.4rem 0.6rem; }
+.landscape-compact .area-action p[role="status"] { font-size: 16px; line-height: 1.25; }
+.landscape-compact .area-action section { margin-top: 0.35rem; }
+.landscape-compact .area-action button {
+  min-height: 44px;
+  padding-block: 0.5rem;
+  font-size: 15.5px;
+}
+/* Mapa: controles tocáveis sem roubar altura do tabuleiro. */
+.landscape-compact .board-controls { margin-top: 0.35rem; gap: 0.4rem; }
+.landscape-compact .board-controls button {
+  min-height: 42px;
+  padding-block: 0.45rem;
+  font-size: 15px;
+}
+/* Personagem no canto visível por cima do mapa, acima do Focar. */
+.landscape-compact .character-corner {
+  left: 0.5rem;
+  bottom: 3.6rem;
+  max-width: 250px;
+  z-index: 40;
+}
+.landscape-compact .character-corner-face { width: 60px; height: 60px; }
+.landscape-compact .character-bubble { font-size: 13.5px; padding: 5px 9px; }
+.landscape-compact .character-corner-name { font-size: 14.5px; }
+
+/* Casca girada ocupando a viewport inteira (sem faixa preta):
+   as barras do Muse viram respiro interno das telas, não corte
+   da casca — o fundo do jogo enche a tela toda e nenhum botão
+   fica embaixo da barra. No link oficial as variáveis são zero. */
+.forced-landscape-shell .game-main,
+.forced-landscape-shell .home-main,
+.forced-landscape-shell .tv-main {
+  padding-left: calc(0.5rem + var(--header-height, 0px));
+  padding-right: calc(0.5rem + var(--bottom-padding, 0px));
+}
+.forced-landscape-shell .drawer-panel { right: var(--bottom-padding, 0px); }
+.forced-landscape-shell .overlay-footer {
+  padding-right: calc(1rem + var(--bottom-padding, 0px));
+  padding-left: calc(1rem + var(--header-height, 0px));
+}
+
+/* Sala de espera no telefone: tudo numa tela só, sem botão cortado
+   nem metade preta (captura da prova no celular em pé). */
+.landscape-compact .lobby-banner > svg { height: 62px; width: 100%; }
+.landscape-compact .lobby-status { margin-top: 0.3rem; font-size: 15px; }
+.landscape-compact .lobby-link-actions,
+.landscape-compact .lobby-tv-btn,
+.landscape-compact .lobby-host-actions,
+.landscape-compact .lobby-more-actions { margin-top: 0.4rem; }
+.landscape-compact .lobby-section button,
+.landscape-compact .lobby-section a {
+  min-height: 42px;
+  padding-block: 0.42rem;
+  font-size: 14.5px;
+  line-height: 1.15;
+}
+.landscape-compact .lobby-host-actions button { font-size: 13px; padding-inline: 0.3rem; }
+.landscape-compact .lobby-players > li { padding-block: 0.35rem; }
+.landscape-compact .hand-card-btn .font-display { font-size: 13px; letter-spacing: 0; }

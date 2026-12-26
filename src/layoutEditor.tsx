@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { MansionBoardArt } from "./boardArt";
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -670,8 +671,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
       ))}
       {blockBox("board", "board", (
         <div style={{ position: "relative", height: "100%", minHeight: 120 }}>
-          <img src={images.mapa} alt="" draggable={false}
-            style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", border: `${Math.max(1, cfg.board.radius / 8)}px solid var(--board-border)`, borderRadius: "var(--board-radius)" }} />
+          <MansionBoardArt slice style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: `${Math.max(1, cfg.board.radius / 8)}px solid var(--board-border)`, borderRadius: "var(--board-radius)" }} />
           <span aria-hidden style={{
             position: "absolute", left: "38%", top: "30%", width: 34, height: 34,
             border: `${cfg.house.width + 1}px solid var(--house-color)`, borderRadius: `${cfg.house.radius}%`,
@@ -752,7 +752,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
     <div style={{ height: "100%", display: "grid", gridTemplateColumns: "1.08fr .92fr", gap: 10, padding: 10 }}>
       <div style={{ display: "grid", gap: 7, alignContent: "start" }}>
         <div style={{ position: "relative", borderRadius: cfg.radius, overflow: "hidden", height: 92 }}>
-          <img src={images.mapa} alt="" draggable={false} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
+          <MansionBoardArt slice style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />
           <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,.45)", display: "grid", placeItems: "center", textAlign: "center" }}>
             <div>
               <p style={{ fontFamily: "var(--font-display)", fontSize: fs(11), letterSpacing: 3, color: "#efe3c8" }}>CÓDIGO DA MESA</p>
@@ -920,7 +920,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
   const previewTv = (
     <div style={{ height: "100%", display: "grid", gridTemplateColumns: "1.15fr .85fr", gap: 10, padding: 10 }}>
       <div style={{ position: "relative", borderRadius: "var(--board-radius)", overflow: "hidden", border: "2px solid var(--board-border)", minHeight: 140 }}>
-        <img src={images.mapa} alt="" draggable={false} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
+        <MansionBoardArt slice style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />
         <span aria-hidden style={{ position: "absolute", left: "44%", top: "38%", fontSize: Math.round(30 * cfg.pawnScale) }}>♟️</span>
         <span aria-hidden style={{ position: "absolute", left: "62%", top: "58%", fontSize: Math.round(30 * cfg.pawnScale) }}>♟️</span>
       </div>

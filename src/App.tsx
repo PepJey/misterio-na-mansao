@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./onlineApi";
 import { mansaoImg, mapaImg, detetiveImg } from "./assets";
+import { MansionBoardArt } from "./boardArt";
 import {
   LayoutEditor, loadLayout, saveLayout, normalizeLayout,
   layoutStyle, layoutClasses, blockOffsetStyle, DEFAULT_LAYOUT,
@@ -20,9 +21,9 @@ import {
 } from "./narratorVoice";
 import { noirMusic, duckMusicForSpeech, resetSpeechDuck } from "./noirMusic";
 import { AnimatedTitle, SceneOverlay, CharacterCorner, CharacterFace, DetectivePhrases, ChatTabs } from "./scenes";
-function SafeAreaTopScrim(_: { backgroundColor?: string }) { return null; }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+function SafeAreaTopScrim(_: { backgroundColor?: string }) { return null; }
 type S = any;
 
 const PHASE_LABEL: Record<string, string> = {
@@ -177,11 +178,16 @@ function useHorizontalMode() {
     window.addEventListener("orientationchange", update);
     window.addEventListener("resize", update);
     window.visualViewport?.addEventListener("resize", update);
+    // Barra do navegador aparecendo/sumindo no telefone muda a
+    // altura útil sem sempre disparar resize: remede no scroll da
+    // janela visual para a casca girada continuar enchendo a tela.
+    window.visualViewport?.addEventListener("scroll", update);
     return () => {
       queries.forEach((q) => q.removeEventListener?.("change", update));
       window.removeEventListener("orientationchange", update);
       window.removeEventListener("resize", update);
       window.visualViewport?.removeEventListener("resize", update);
+      window.visualViewport?.removeEventListener("scroll", update);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1557,14 +1563,17 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const MAP_ASPECT = 2400 / 3394;
+  // Campo novo deitado (Yuri): grade 24 x 15 casas, desenho
+  // realista com os quadrados marrons exatamente nas casas
+  // jogáveis. A folha abre mostrando a mansão inteira (contain);
+  // pinça/+/Focar aproximam.
+  const MAP_ASPECT = 24 / 15;
   const planeW = Math.max(frameSize.w, frameSize.h * MAP_ASPECT);
-  // Quadriculado alinhado (Yuri): a casa marrom do desenho tem
-  // 110px dos 2400 da imagem = 4,58% da largura da folha. Destaque,
-  // casas acesas, pinos e peão são medidos por essa casa — nunca
-  // maiores que ela — e borda/brilho/fonte encolhem com o zoom para
-  // não engordar quando aproxima (era o quadrado gigante do print).
-  const CELL_W = 4.58;
+  // Quadriculado alinhado: cada casa é 1/24 da largura da folha.
+  // Destaque, casas acesas, pinos e peão são medidos por essa casa
+  // — nunca maiores que ela — e borda/brilho/fonte encolhem com o
+  // zoom para não engordar quando aproxima.
+  const CELL_W = 100 / 24;
   const cellPx = (planeW * CELL_W) / 100;
   const thin = (px: number) => Math.max(0.7, Math.min(3, px / Math.max(scale, 0.4)));
   const planeH = planeW / MAP_ASPECT;
@@ -1648,6 +1657,15 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
     // não pode disparar zoom/redesenho em cascata.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [follow, st.actorId, myTileNow, animTile]);
+  const boardInitRef = useRef(false);
+  useEffect(() => {
+    if (boardInitRef.current) return;
+    if (frameSize.w === 360 && frameSize.h === 509) return;
+    boardInitRef.current = true;
+    setScale(containScale);
+    setPan({ x: 0, y: 0 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [frameSize]);
   // Virar o telefone muda a área do mapa: nunca deixar a folha menor
   // que a moldura com preto em volta sem o jogador pedir (⌂).
   useEffect(() => {
@@ -1706,7 +1724,7 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
 
   return (
     <section aria-label="Mapa da mansão — casas marrons" className="board-section relative flex min-h-0 flex-col">
-      <div ref={wrapRef} className={`board-frame relative mx-auto aspect-[2400/3394] ${tv ? "w-[min(100%,calc(94vh*2400/3394))]" : "w-[min(100%,calc(72vh*2400/3394))]"} touch-none select-none overflow-hidden border-2 bg-[#3d6b1e] shadow-[inset_0_0_60px_rgba(0,0,0,.5)]`}
+      <div ref={wrapRef} className={`board-frame relative mx-auto aspect-[24/15] ${tv ? "w-[min(100%,calc(94vh*24/15))]" : "w-[min(100%,calc(72vh*24/15))]"} touch-none select-none overflow-hidden border-2 bg-[#23401c] shadow-[inset_0_0_60px_rgba(0,0,0,.5)]`}
         onPointerDown={(e) => { drag.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y, moved: false }; }}
         onPointerMove={(e) => {
           if (pinch.current) return;
@@ -1737,8 +1755,10 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
           transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
           transition: drag.current ? "none" : "transform .25s",
         }}>
-          <img src={mapaImg} alt="Mapa oficial da mansão vista de cima: cômodos mobiliados, hall com escada no centro, pátio com fonte e os quadrados marrons que são as casas do tabuleiro"
-            className="absolute inset-0 h-full w-full" draggable={false} decoding="async" />
+          <div role="img" aria-label="Campo da mansão vista de cima: cômodos mobiliados, hall com escada, pátio com fonte e o caminho de quadrados marrons que são as casas do tabuleiro"
+            className="absolute inset-0">
+            <MansionBoardArt tiles={tiles} className="h-full w-full" />
+          </div>
           {/* room labels + crime + proofs + secret doors */}
           {st.rooms.map((roomName: string, room: number) => {
             const c = roomCenter(room);
@@ -1754,11 +1774,11 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
                   <button type="button" onClick={() => { if (!drag.current?.moved) setSelected(enterHere); }}
                     aria-label={`Entrar em ${roomName}: ${enterHere.dist} passo(s) pelas casas marrons`}
                     className="block min-h-0 rounded border-2 border-[#7be495] bg-black/55 px-1 font-display font-black leading-tight tracking-wide text-[#c8ffd8]"
-                    style={{ fontSize: Math.max(6, cellPx * 0.36), borderWidth: thin(2) }}>
+                    style={{ fontSize: Math.max(7.5, cellPx * 0.4), borderWidth: thin(2) }}>
                     {roomName}
                   </button>
                 ) : (
-                  <span className="pointer-events-none block rounded bg-black/55 px-1 font-display font-bold leading-tight tracking-wide text-[#efe3c8]" style={{ fontSize: Math.max(6, cellPx * 0.36) }}>
+                  <span className="pointer-events-none block rounded bg-black/55 px-1 font-display font-bold leading-tight tracking-wide text-[#efe3c8]" style={{ fontSize: Math.max(7.5, cellPx * 0.4) }}>
                     {st.crimeRoom === room ? "🩸 " : ""}{roomName}
                   </span>
                 )}
@@ -1788,10 +1808,10 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
               </span>
             );
           })}
-          <svg className="pointer-events-none absolute inset-0 z-10 h-full w-full" viewBox="0 0 100 141.4" preserveAspectRatio="none" aria-hidden>
+          <svg className="pointer-events-none absolute inset-0 z-10 h-full w-full" viewBox="0 0 100 62.5" preserveAspectRatio="none" aria-hidden>
             {selected?.path?.length > 1 && (
               <polyline fill="none" stroke="#ffd94d" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round"
-                points={selected.path.map((t: number) => `${tiles[t]?.x},${(tiles[t]?.y ?? 0) * 1.414}`).join(" ")} />
+                points={selected.path.map((t: number) => `${tiles[t]?.x},${(tiles[t]?.y ?? 0) * 0.625}`).join(" ")} />
             )}
           </svg>
           {/* my pawn's brown house, blinking in my colour (the current
@@ -1869,8 +1889,8 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
         </div>
         {/* minimap: whole mansion, pawns + reachable area, click to jump */}
         <div aria-label="Mini mapa da mansão" className="board-minimap absolute bottom-2 left-2 z-40 w-[26%] overflow-hidden rounded-lg border-2 border-[#c9a227] bg-black/60 shadow-lg">
-          <div className="relative aspect-[2400/3394] w-full">
-            <img src={mapaImg} alt="" className="absolute inset-0 h-full w-full" draggable={false} decoding="async" loading="lazy" />
+          <div className="relative aspect-[24/15] w-full">
+            <MansionBoardArt tiles={tiles} className="absolute inset-0 h-full w-full" />
             {reach.map((r: S) => {
               const t = tiles[r.tile];
               return t ? <span key={r.tile} aria-hidden className="absolute h-[7px] w-[7px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#ffd94d] shadow-[0_0_5px_#ffd94d]" style={{ left: `${t.x}%`, top: `${t.y}%` }} /> : null;
@@ -2273,7 +2293,7 @@ function Lobby({ st, code, doAct, busy, onTransmit, onInvite }: S) {
     <section aria-label="Sala de espera" className="lobby-section">
      <div className="lobby-col-main">
       <div className="lobby-banner relative overflow-hidden rounded-2xl border border-[var(--border)]">
-        <img src={mapaImg} alt="Mapa oficial da mansão, com os quadrados marrons que são as casas" className="h-24 w-full object-cover object-[50%_38%]" />
+        <MansionBoardArt slice className="h-24 w-full" />
         <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/45 text-center">
           <p className="font-display text-sm font-bold tracking-[.25em] text-[#efe3c8]">CÓDIGO DA MESA</p>
           <p className="lobby-code font-display text-6xl font-black tracking-[.25em] text-[var(--accent)]">{code}</p>
@@ -3084,7 +3104,7 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
         <div className="tv-board-col">
           {st.phase === "lobby" ? (
             <div className="tv-lobby relative overflow-hidden rounded-2xl border border-[var(--border)]">
-              <img src={mapaImg} alt="Mapa oficial da mansão" className="max-h-[80vh] w-full object-cover object-[50%_38%]" />
+              <MansionBoardArt slice className="max-h-[80vh] w-full" />
               <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/50 text-center">
                 <p className="font-display text-xl font-bold tracking-[.25em] text-[#efe3c8]">CÓDIGO DA MESA</p>
                 <p className="font-display text-8xl font-black tracking-[.25em] text-[var(--accent)]">{code}</p>
@@ -3239,7 +3259,7 @@ function RulesText() {
       <p><strong>Rodadas e provas = jogadores menos o Detetive.</strong> Quem tira maior dado começa e escolhe o sentido; a cada rodada o começo anda, e quem começa puxa o Evento no início — cada suspeito puxa um Evento na partida.</p>
       <p><strong>Cartas de Credibilidade</strong> (+1/−1/+2/−2) moram no baralho de Evento: saiu uma, aplica em quem puxou e puxa outra até sair Evento de verdade. Se o Detetive puxar, ele escolhe dar para todos ou não.</p>
       <p><strong>Mão de 3 cartas:</strong> por rodada, no máximo 1 como Ação (só na sua vez) + 1 como Resposta (na discussão). Depois compra o que falta para 3; se não usou nenhuma, descarta 1 obrigatoriamente.</p>
-      <p><strong>Movimento no mapa oficial:</strong> os quadrados marrons desenhados na mansão são as casas, e cada jogador é uma estatueta/peão de xadrez de base quadrada na sua cor. O botão <strong>🎯 Focar no meu personagem</strong> leva a câmera direto ao seu peão, e <strong>Seguir na minha vez</strong> acompanha você automaticamente. Role o dado e as casas alcançáveis acendem sozinhas em todas as direções dentro do número tirado, cada uma com o custo em passos. O destaque é só o contorno do quadrado, sem tampar o mapa: contorno dourado anda dentro do cômodo; contorno verde — ou tocar no nome verde do cômodo — fica dentro de outro cômodo. Não há porta para abrir: caminho livre pelos quadrados de dentro, é só parar numa casa do cômodo. Toque numa casa para ver o caminho e confirme em Andar/Entrar e andar — o peão anda casa a casa. O cômodo onde ele parar é onde ele está para prova, encontro e votação.</p>
+      <p><strong>Movimento no campo:</strong> os quadrados marrons desenhados na mansão são as casas, e cada jogador é uma estatueta/peão de xadrez de base quadrada na sua cor. O botão <strong>🎯 Focar no meu personagem</strong> leva a câmera direto ao seu peão, e <strong>Seguir na minha vez</strong> acompanha você automaticamente. Role o dado e as casas alcançáveis acendem sozinhas em todas as direções dentro do número tirado, cada uma com o custo em passos. O destaque é só o contorno do quadrado, sem tampar o mapa: contorno dourado anda dentro do cômodo; contorno verde — ou tocar no nome verde do cômodo — fica dentro de outro cômodo. Não há porta para abrir: caminho livre pelos quadrados de dentro, é só parar numa casa do cômodo. Toque numa casa para ver o caminho e confirme em Andar/Entrar e andar — o peão anda casa a casa. O cômodo onde ele parar é onde ele está para prova, encontro e votação.</p>
       <p><strong>Provas:</strong> 1 por cômodo, virada para baixo, cada uma com seu valor de dado (+ tirar mais, − tirar menos). Achou: esconda num cômodo ou entregue ao Detetive na interrogação por +1.</p>
       <p><strong>Encontro</strong> no mesmo cômodo: dado contra dado, maior ganha a influência; empate ninguém ganha; quem perde carregando prova entrega na hora.</p>
       <p><strong>Cena do crime:</strong> quem começa nela perde 3; ninguém acessa o local do assassinato mais de uma vez.</p>

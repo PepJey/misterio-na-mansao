@@ -20,99 +20,79 @@ export const ROOMS = [
   "Cozinha", "Pátio da Fonte", "Banheiro",
   "Sala de Estar", "Sala de Jantar", "Estufa",
 ];
-// Official map (Yuri): the brown squares drawn on the mansion are the
-// board spaces. Coordinates are % of the map image (x, y), each tile
-// belongs to the room it sits in. Pawns walk tile to tile by the die.
-type Tile = { id: number; x: number; y: number; room: number };
-const T = (x: number, y: number, room: number) => ({ x, y, room });
-const TILE_DEFS = [
-  // Biblioteca (right column of brown squares)
-  T(24.8, 25.3, 0), T(24.8, 28.6, 0), T(24.8, 31.9, 0),
-  // Salão do Piano: top row, left cluster, centre platform
-  T(35.2, 22.2, 1), T(39.8, 22.2, 1), T(44.4, 22.2, 1), T(49, 22.2, 1),
-  T(53.6, 22.2, 1), T(58.2, 22.2, 1), T(62.8, 22.2, 1), T(67.4, 22.2, 1), T(72, 22.2, 1),
-  T(32.1, 28.6, 1), T(36.7, 28.6, 1), T(41.3, 28.6, 1),
-  T(50, 30.8, 1), T(50, 35.4, 1),
-  // Escritório: two rows + corner square
-  T(76.3, 21.5, 2), T(80.9, 21.5, 2), T(85.5, 21.5, 2), T(90.1, 21.5, 2), T(94.3, 21.5, 2),
-  T(76.3, 24.8, 2), T(80.9, 24.8, 2), T(85.5, 24.8, 2), T(90.1, 24.8, 2), T(94.3, 24.8, 2),
-  T(93.5, 34.3, 2),
-  // Sala Vermelha (top row)
-  T(23.8, 41.3, 3), T(28.4, 41.3, 3),
-  // Hall da Escada: landing + centre corridor down to the patio
-  T(48.6, 42.3, 4), T(48.6, 45.6, 4), T(50, 52.6, 4), T(50, 55.8, 4),
-  // east corridor (past the Quarto, towards Banheiro/Estufa)
-  T(60.6, 55.6, 4), T(65.2, 55.6, 4), T(69.8, 55.6, 4), T(74.4, 55.6, 4),
-  T(79, 55.6, 4), T(83.6, 55.6, 4), T(88.2, 55.6, 4),
-  // Quarto Principal (left column + foot of the bed)
-  T(72.3, 41.3, 5), T(72.3, 44.5, 5), T(72.3, 47.7, 5), T(72.3, 50.9, 5), T(76.9, 47.7, 5),
-  // Cozinha
-  T(27.6, 63.8, 6), T(23, 67, 6), T(27.6, 67, 6),
-  // Pátio da Fonte: brown path around the fountain + entrance
-  T(37.6, 59.2, 7), T(42.2, 59.2, 7), T(46.8, 59.2, 7), T(51.4, 59.2, 7), T(56, 59.2, 7), T(60.6, 59.2, 7),
-  T(37.6, 62.4, 7), T(37.6, 65.6, 7), T(37.6, 68.8, 7), T(37.6, 72, 7), T(37.6, 75.2, 7),
-  T(60.6, 62.4, 7), T(60.6, 65.6, 7), T(60.6, 68.8, 7), T(60.6, 72, 7), T(60.6, 75.2, 7),
-  T(37.6, 77.6, 7), T(42.2, 77.6, 7), T(46.8, 77.6, 7), T(51.4, 77.6, 7), T(56, 77.6, 7), T(60.6, 77.6, 7),
-  T(50, 81.3, 7),
-  // Banheiro
-  T(79.4, 62.9, 8), T(75.6, 65.6, 8), T(71.9, 68.2, 8),
-  // Sala de Estar
-  T(88.1, 63.4, 9),
-  // Sala de Jantar (right column + left square)
-  T(23, 70.8, 10), T(27.6, 70.8, 10), T(27.6, 74, 10), T(27.6, 77.2, 10), T(9.6, 79.3, 10),
-  // Estufa (dark squares)
-  T(74.4, 76.2, 11), T(80, 76.2, 11), T(85.6, 76.2, 11),
+// Campo novo (Yuri: "refaça o desenho do campo de uma forma
+// realista... cujo os quadrados funcionem certinho"): mansão
+// deitada em grade 24 x 15 casas. Cada cômodo ocupa 6 x 5 casas;
+// o caminho de quadrados marrons contorna os móveis por dentro de
+// cada cômodo e atravessa as portas casa a casa — caminho livre,
+// sem porta barrando, peão sempre dentro do quadrado. As
+// coordenadas são % do campo (x, y); c/r são a coluna/linha da
+// grade, e a vizinhança é só casa encostada em casa.
+export const BOARD_COLS = 24;
+export const BOARD_ROWS = 15;
+// Posição de cada cômodo na grade de cômodos 4 x 3 (coluna, linha),
+// na mesma ordem de ROOMS.
+export const ROOM_GRID: [number, number][] = [
+  [0, 0], [1, 0], [2, 0], // Biblioteca, Salão do Piano, Escritório
+  [0, 1], [1, 1], [3, 0], // Sala Vermelha, Hall da Escada, Quarto Principal
+  [0, 2], [2, 1], [3, 1], // Cozinha, Pátio da Fonte, Banheiro
+  [2, 2], [1, 2], [3, 2], // Sala de Estar, Sala de Jantar, Estufa
 ];
-export const TILES: Tile[] = TILE_DEFS.map((t, id) => ({ id, ...t }));
+type Tile = { id: number; x: number; y: number; room: number; c: number; r: number };
+function buildTiles(): Tile[] {
+  const tiles: Tile[] = [];
+  const seen = new Set<string>();
+  const add = (c: number, r: number, room: number) => {
+    const key = `${c},${r}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    tiles.push({
+      id: tiles.length, c, r, room,
+      x: ((c + 0.5) / BOARD_COLS) * 100,
+      y: ((r + 0.5) / BOARD_ROWS) * 100,
+    });
+  };
+  const roomAt = (gc: number, gr: number) =>
+    ROOM_GRID.findIndex(([c, r]) => c === gc && r === gr);
+  ROOM_GRID.forEach(([gc, gr], room) => {
+    const x0 = gc * 6, y0 = gr * 5;
+    // Anel de casas por dentro do cômodo, contornando os móveis.
+    for (let c = x0 + 1; c <= x0 + 4; c++) { add(c, y0 + 1, room); add(c, y0 + 3, room); }
+    add(x0 + 1, y0 + 2, room); add(x0 + 4, y0 + 2, room);
+    // Soleiras das portas: duas casas atravessando a parede, para
+    // o peão andar casa a casa de um cômodo ao outro.
+    if (gc < 3) {
+      const next = roomAt(gc + 1, gr);
+      add(x0 + 5, y0 + 2, room); add(x0 + 6, y0 + 2, next);
+    }
+    if (gr < 2) {
+      const next = roomAt(gc, gr + 1);
+      add(x0 + 2, y0 + 4, room); add(x0 + 2, y0 + 5, next);
+    }
+  });
+  return tiles;
+}
+export const TILES: Tile[] = buildTiles();
 export const DOORS = [
   { id: "d1", a: 0, b: 11, combo: [3, 6] },
   { id: "d2", a: 2, b: 10, combo: [2, 5] },
   { id: "d3", a: 5, b: 6, combo: [1, 4] },
 ];
-// Adjacency: neighbouring brown squares (image is portrait, so y is
-// scaled by the aspect ratio) plus doorway bridges between rooms.
+// Vizinhança: só casas encostadas (cima/baixo/esquerda/direita) na
+// grade — o caminho desenhado é exatamente o caminho jogável.
 const TILE_ADJ: Record<number, number[]> = {};
-function linkTiles(a: number, b: number) {
-  (TILE_ADJ[a] ??= []).push(b);
-  (TILE_ADJ[b] ??= []).push(a);
-}
-for (const a of TILES) for (const b of TILES) {
-  if (b.id <= a.id) continue;
-  const dx = a.x - b.x, dy = (a.y - b.y) * 1.414;
-  if (Math.hypot(dx, dy) < 6.2) linkTiles(a.id, b.id);
+{
+  const byCell = new Map(TILES.map((t) => [`${t.c},${t.r}`, t.id]));
+  for (const t of TILES) {
+    TILE_ADJ[t.id] = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+      .map(([dc, dr]) => byCell.get(`${t.c + (dc ?? 0)},${t.r + (dr ?? 0)}`))
+      .filter((id): id is number => id !== undefined);
+  }
 }
 const tileAt = (x: number, y: number) =>
-  TILES.reduce((best, t) => (Math.hypot(t.x - x, (t.y - y) * 1.414) < Math.hypot(best.x - x, (best.y - y) * 1.414) ? t : best)).id;
-const BRIDGES: [number, number, number, number][] = [
-  [24.8, 28.6, 32.1, 28.6],   // Biblioteca -> Salão do Piano
-  [24.8, 31.9, 23.8, 41.3],   // Biblioteca -> Sala Vermelha
-  [35.2, 22.2, 32.1, 28.6],     // piano top row -> left cluster
-  [41.3, 28.6, 50, 30.8],     // left cluster -> centre platform
-  [50, 30.8, 50, 35.4],
-  [50, 35.4, 48.6, 42.3],     // Salão do Piano -> Hall da Escada
-  [72, 22.2, 76.3, 21.5],     // Salão do Piano -> Escritório
-  [90.1, 24.8, 93.5, 34.3],     // inside Escritório
-  [93.5, 34.3, 76.9, 47.7],   // Escritório -> Quarto
-  [28.4, 41.3, 48.6, 42.3],   // Sala Vermelha -> Hall
-  [28.4, 41.3, 27.6, 63.8],   // Sala Vermelha -> Cozinha (west side)
-  [48.6, 45.6, 50, 52.6],     // stairs -> centre corridor
-  [50, 55.8, 51.4, 59.2],     // corridor -> patio path
-  [50, 55.8, 60.6, 55.6],     // centre -> east corridor
-  [74.4, 55.6, 72.3, 50.9],   // east corridor -> Quarto
-  [74.4, 55.6, 79.4, 62.9],   // east corridor -> Banheiro
-  [27.6, 63.8, 37.6, 62.4],   // Cozinha -> patio path
-  [27.6, 77.2, 37.6, 77.6],   // Sala de Jantar -> patio path
-  [60.6, 65.6, 71.9, 68.2],   // patio path -> Banheiro
-  [79.4, 62.9, 88.1, 63.4],   // Banheiro -> Sala de Estar
-  [75.6, 65.6, 80, 76.2],   // Banheiro -> Estufa
-  [88.1, 63.4, 85.6, 76.2],     // Sala de Estar -> Estufa
-  [51.4, 77.6, 50, 81.3],     // patio -> entrance
-  [9.6, 79.3, 23, 70.8],      // Sala de Jantar left square -> right column
-];
-for (const [x1, y1, x2, y2] of BRIDGES) {
-  const a = tileAt(x1, y1), b = tileAt(x2, y2);
-  if (a !== b && !(TILE_ADJ[a] ?? []).includes(b)) linkTiles(a, b);
-}
+  TILES.reduce((best, t) =>
+    Math.hypot(t.x - x, (t.y - y) * (BOARD_COLS / BOARD_ROWS)) <
+    Math.hypot(best.x - x, (best.y - y) * (BOARD_COLS / BOARD_ROWS)) ? t : best).id;
 function reachableTiles(fromTile: number, steps: number): number[] {
   return [...tilePaths(fromTile, steps).keys()];
 }
