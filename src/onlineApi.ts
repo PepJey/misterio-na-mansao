@@ -582,15 +582,22 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     abandonOldRoom();
     const keys = await genKeys();
     priv = keys.priv;
-    // Editor de casas: as casas salvas no Modo Desenvolvedor
-    // Visual (neste aparelho) valem na mesa nova, para todos os
-    // jogadores e para a TV. Sem edição, campo padrão.
+    // Editor de casas + editor de cômodos: casas e cômodos salvos
+    // no Modo Desenvolvedor Visual (neste aparelho) valem na mesa
+    // nova, para todos os jogadores e para a TV. Sem edição,
+    // campo da arte deitada.
     let savedHouses: S = null;
+    let savedRooms: S = null;
     try {
       const rawLayout = storage.getItem("mansao-layout-v1");
-      if (rawLayout) savedHouses = JSON.parse(rawLayout)?.houses ?? null;
-    } catch { savedHouses = null; }
-    const st = freshLobby(name, savedHouses);
+      if (rawLayout) {
+        const parsed = JSON.parse(rawLayout);
+        // Casas da grade antiga (layout v1) não valem nos cômodos novos.
+        savedHouses = Number(parsed?.version) >= 2 ? (parsed?.houses ?? null) : null;
+        savedRooms = parsed?.rooms ?? null;
+      }
+    } catch { savedHouses = null; savedRooms = null; }
+    const st = freshLobby(name, savedHouses, savedRooms);
     st.chat = [];
     const host = st.players[0] as S;
     host.token = randomHex(18);

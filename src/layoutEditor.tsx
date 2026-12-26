@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { MansionBoardArt, boardTileCells, ROOM_GRID } from "./boardArt";
+import {
+  MansionBoardArt, boardTileCells, normalizeRoomDefs, roomDefsOrDefault,
+  roomOfCellInDefs, ROOM_NAMES, MAP_ASPECT, type RoomDef,
+} from "./boardArt";
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -22,7 +25,7 @@ type S = any;
 export const LAYOUT_STORAGE_KEY = "mansao-layout-v1";
 
 export const DEFAULT_LAYOUT: S = {
-  version: 1,
+  version: 2,
   colors: {
     bg: "#0b100d", surface: "#14201a", surface2: "#1b2b21",
     text: "#efe3c8", dim: "#b8a888", border: "#3d4a35",
@@ -59,6 +62,10 @@ export const DEFAULT_LAYOUT: S = {
   // casas editadas pelo Yuri (mover/adicionar/remover/ligar e
   // desligar o caminho), salvas e valendo nas mesas que ele criar.
   houses: null,
+  // Editor de cômodos: null = cômodos da arte deitada; lista =
+  // cômodos editados pelo Yuri (nome, posição, tamanho, removido),
+  // salvos e valendo nas mesas que ele criar, para todos e a TV.
+  rooms: null,
   texts: {
     title: "Mistério na Mansão",
     subtitle: "Um de vocês é o Assassino. Descubra quem.",
@@ -117,19 +124,10 @@ function normalizeCard(raw: S, d: S): S {
 // Qualquer configuração (guardada, importada ou editada) passa por
 // aqui: valores fora do limite são aparados e o que faltar volta
 // ao padrão — o jogo nunca quebra por causa do visual.
-const ROOM_NAMES = [
-  "Biblioteca", "Salão do Piano", "Escritório", "Sala Vermelha",
-  "Hall da Escada", "Quarto Principal", "Cozinha", "Pátio da Fonte",
-  "Banheiro", "Sala de Estar", "Sala de Jantar", "Estufa",
-];
-export const roomOfCell = (c: number, r: number): number => {
-  const gc = Math.min(3, Math.max(0, Math.floor(c / 6)));
-  const gr = Math.min(2, Math.max(0, Math.floor(r / 5)));
-  const room = ROOM_GRID.findIndex(([x, y]) => x === gc && y === gr);
-  return room >= 0 ? room : 4;
-};
-export const defaultHouses = (): S[] =>
-  boardTileCells().map((t) => ({ c: t.c, r: t.r }));
+export const roomOfCell = (c: number, r: number, defs: RoomDef[] = roomDefsOrDefault(null)): number =>
+  roomOfCellInDefs(defs, c, r);
+export const defaultHouses = (defs: RoomDef[] = roomDefsOrDefault(null)): S[] =>
+  boardTileCells(defs).map((t) => ({ c: t.c, r: t.r }));
 function normalizeHousesLayout(raw: S): S[] | null {
   if (!Array.isArray(raw) || raw.length < 12 || raw.length > 360) return null;
   const seen = new Set<string>();
@@ -156,7 +154,7 @@ export function normalizeLayout(raw: S): S {
   });
   const t = r.texts && typeof r.texts === "object" ? r.texts : {};
   return {
-    version: 1,
+    version: 2,
     colors: {
       bg: colorOr(c.bg, d.colors.bg), surface: colorOr(c.surface, d.colors.surface),
       surface2: colorOr(c.surface2, d.colors.surface2), text: colorOr(c.text, d.colors.text),
@@ -213,7 +211,10 @@ export function normalizeLayout(raw: S): S {
       borderWidth: clamp(Number(r.board?.borderWidth ?? d.board.borderWidth), 0, 8),
     },
     titleScale: clamp(Number(r.titleScale ?? 1), 0.7, 1.7),
-    houses: normalizeHousesLayout(r.houses),
+    // Casas salvas na grade antiga (antes dos cômodos separados
+    // da arte deitada) não valem mais: voltam às do desenho.
+    houses: Number(r.version) >= 2 ? normalizeHousesLayout(r.houses) : null,
+    rooms: normalizeRoomDefs(r.rooms),
     texts: {
       title: textOr(t.title, d.texts.title, 40),
       subtitle: textOr(t.subtitle, d.texts.subtitle, 80),
@@ -310,6 +311,7 @@ export function blockOffsetStyle(cfg: S, block: string): CSSProperties | undefin
 const SCREENS = [
   { id: "partida", label: "🗺️ Partida" },
   { id: "casas", label: "🏠 Editor de casas" },
+  { id: "comodos", label: "🚪 Editor de cômodos" },
   { id: "inicial", label: "🏰 Inicial" },
   { id: "sala", label: "🪑 Sala de espera" },
   { id: "evento", label: "🎴 Evento" },
@@ -504,10 +506,15 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
   const [selHouse, setSelHouse] = useState<string>("");
   const [houseMsg, setHouseMsg] = useState("");
   const [houseHistory, setHouseHistory] = useState<S[]>([]);
-  const houses: S[] = cfg.houses ?? defaultHouses();
+  const roomDefs: RoomDef[] = roomDefsOrDefault(cfg.rooms);
+  const houses: S[] = cfg.houses ?? defaultHouses(roomDefs);
   const houseAt = (c: number, r: number) => houses.find((h: S) => h.c === c && h.r === r);
+  const roomNameAt = (c: number, r: number) => {
+    const room = roomOfCell(c, r, roomDefs);
+    return room >= 0 ? (roomDefs[room]?.name ?? ROOM_NAMES[room]) : "vão sem cômodo";
+  };
   const onInRoom = (list: S[], room: number) =>
-    list.filter((h: S) => !h.off && roomOfCell(h.c, h.r) === room).length;
+    list.filter((h: S) => !h.off && roomOfCell(h.c, h.r, roomDefs) === room).length;
   const applyHouses = (list: S[], msg: string) => {
     setHouseHistory((prev) => [...prev.slice(-29), houses]);
     setHouseMsg(msg);
@@ -516,33 +523,35 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
   const houseTap = (c: number, r: number) => {
     const key = `${c},${r}`;
     const house = houseAt(c, r);
-    const room = roomOfCell(c, r);
+    const room = roomOfCell(c, r, roomDefs);
+    const roomLabel = roomNameAt(c, r);
     if (houseTool === "adicionar") {
-      if (house) { setHouseMsg(`Já tem uma casa aí, em ${ROOM_NAMES[room]}.`); return; }
-      applyHouses([...houses, { c, r }], `Casa adicionada em ${ROOM_NAMES[room]}. Toque em Salvar layout para valer no jogo.`);
+      if (room < 0) { setHouseMsg("Aí é vão sem cômodo (ou cômodo removido): casa aí não entra no caminho. Adicione dentro de um cômodo de pé."); return; }
+      if (house) { setHouseMsg(`Já tem uma casa aí, em ${roomLabel}.`); return; }
+      applyHouses([...houses, { c, r }], `Casa adicionada em ${roomLabel}. Toque em Salvar layout para valer no jogo.`);
       setSelHouse(key);
       return;
     }
     if (houseTool === "remover") {
       if (!house) { setHouseMsg("Aí não tem casa para remover."); return; }
       if (!house.off && onInRoom(houses, room) <= 1) {
-        setHouseMsg(`Não dá para remover: é a última casa ligada de ${ROOM_NAMES[room]}. Adicione outra casa no cômodo antes.`);
+        setHouseMsg(`Não dá para remover: é a última casa ligada de ${roomLabel}. Adicione outra casa no cômodo antes.`);
         return;
       }
-      applyHouses(houses.filter((h: S) => h !== house), `Casa removida de ${ROOM_NAMES[room]}. Toque em Salvar layout para valer no jogo.`);
+      applyHouses(houses.filter((h: S) => h !== house), `Casa removida de ${roomLabel}. Toque em Salvar layout para valer no jogo.`);
       if (selHouse === key) setSelHouse("");
       return;
     }
     if (houseTool === "caminho") {
       if (!house) { setHouseMsg("Aí não tem casa. Use Adicionar casa primeiro."); return; }
       if (!house.off && onInRoom(houses, room) <= 1) {
-        setHouseMsg(`Não dá para desligar: é a última casa ligada de ${ROOM_NAMES[room]}.`);
+        setHouseMsg(`Não dá para desligar: é a última casa ligada de ${roomLabel}.`);
         return;
       }
       const next = houses.map((h: S) => h === house ? (h.off ? { c, r } : { c, r, off: true }) : h);
       applyHouses(next, house.off
-        ? `Caminho ligado em ${ROOM_NAMES[room]}: o peão volta a passar por essa casa.`
-        : `Caminho desligado em ${ROOM_NAMES[room]}: o peão não pisa nem atravessa por essa casa (X vermelho).`);
+        ? `Caminho ligado em ${roomLabel}: o peão volta a passar por essa casa.`
+        : `Caminho desligado em ${roomLabel}: o peão não pisa nem atravessa por essa casa (X vermelho).`);
       setSelHouse(key);
       return;
     }
@@ -551,7 +560,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
       setSelHouse(selHouse === key ? "" : key);
       setHouseMsg(selHouse === key
         ? "Casa solta. Toque numa casa para pegar e mover."
-        : `Casa de ${ROOM_NAMES[room]} pegada. Agora toque no quadrado vazio para onde ela vai — ou arraste.`);
+        : `Casa de ${roomLabel} pegada. Agora toque no quadrado vazio para onde ela vai — ou arraste.`);
       return;
     }
     if (!selHouse) { setHouseMsg("Toque primeiro numa casa marrom para pegar e mover."); return; }
@@ -561,14 +570,15 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
   const moveHouseTo = (sc: number, sr: number, c: number, r: number) => {
     const moving = houseAt(sc, sr);
     if (!moving) { setSelHouse(""); return; }
-    const room = roomOfCell(c, r);
-    const fromRoom = roomOfCell(sc, sr);
-    if (!moving.off && fromRoom !== room && onInRoom(houses, fromRoom) <= 1) {
-      setHouseMsg(`Não dá para tirar daí: é a última casa ligada de ${ROOM_NAMES[fromRoom]}.`);
+    const room = roomOfCell(c, r, roomDefs);
+    const fromRoom = roomOfCell(sc, sr, roomDefs);
+    if (room < 0) { setHouseMsg("Aí é vão sem cômodo: a casa não pode ir para onde não tem cômodo de pé."); return; }
+    if (!moving.off && fromRoom >= 0 && fromRoom !== room && onInRoom(houses, fromRoom) <= 1) {
+      setHouseMsg(`Não dá para tirar daí: é a última casa ligada de ${roomDefs[fromRoom]?.name}.`);
       return;
     }
     const next = houses.map((h: S) => h === moving ? { c, r, ...(h.off ? { off: true } : {}) } : h);
-    applyHouses(next, `Casa movida para ${ROOM_NAMES[room]}. Toque em Salvar layout para valer no jogo.`);
+    applyHouses(next, `Casa movida para ${roomDefs[room]?.name}. Toque em Salvar layout para valer no jogo.`);
     setSelHouse(`${c},${r}`);
   };
   const moveSelectedHouse = (dc: number, dr: number) => {
@@ -592,7 +602,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
     const r = Math.floor((ly / Math.max(h, 1)) * 15);
     return c >= 0 && c < 24 && r >= 0 && r < 15 ? { c, r } : null;
   };
-  const housesOn = houses.filter((h: S) => !h.off);
+  const housesOn = houses.filter((h: S) => !h.off && roomOfCell(h.c, h.r, roomDefs) >= 0);
   const housesOff = houses.length - housesOn.length;
   const houseComponents = (() => {
     const on = new Set(housesOn.map((h: S) => `${h.c},${h.r}`));
@@ -613,8 +623,12 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
     }
     return parts;
   })();
+  const houseTiles = houses.map((h: S) => {
+    const room = roomOfCell(h.c, h.r, roomDefs);
+    return { c: h.c, r: h.r, room: Math.max(0, room), off: !!h.off || room < 0 };
+  });
   const previewCasas = (
-    <div className="house-editor-board"
+    <div className="house-editor-board" style={{ aspectRatio: String(MAP_ASPECT) }}
       onPointerDown={(e) => {
         if (houseTool !== "mover") return;
         const cell = houseCellFromEvent(e, e.currentTarget as HTMLElement);
@@ -630,25 +644,24 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
         houseDragDoneRef.current = Date.now();
         moveHouseTo(from.c, from.r, cell.c, cell.r);
       }}>
-      <MansionBoardArt
-        tiles={houses.map((h: S) => ({ c: h.c, r: h.r, room: roomOfCell(h.c, h.r), off: !!h.off }))}
+      <MansionBoardArt tiles={houseTiles} rooms={cfg.rooms}
         style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />
-      {ROOM_GRID.map(([gc, gr], room) => (
+      {roomDefs.map((d, room) => !d.removed && (
         <span key={room} aria-hidden className="house-editor-room"
-          style={{ left: `${((gc * 6 + 3) / 24) * 100}%`, top: `${((gr * 5 + 0.32) / 15) * 100}%` }}>
-          {ROOM_NAMES[room]}
+          style={{ left: `${((d.x + d.w / 2) / 24) * 100}%`, top: `${((d.y + 0.36) / 15) * 100}%` }}>
+          {d.name}
         </span>
       ))}
       <div className="house-editor-grid">
         {Array.from({ length: 15 }, (_, r) => Array.from({ length: 24 }, (_, c) => {
           const house = houseAt(c, r);
           const key = `${c},${r}`;
-          const room = roomOfCell(c, r);
+          const roomLabel = roomNameAt(c, r);
           return (
             <button key={key} type="button"
               aria-label={house
-                ? `Casa em ${ROOM_NAMES[room]}, coluna ${c + 1}, linha ${r + 1}${house.off ? ", caminho desligado" : ""}${selHouse === key ? ", selecionada" : ""}`
-                : `Quadrado vazio em ${ROOM_NAMES[room]}, coluna ${c + 1}, linha ${r + 1}`}
+                ? `Casa em ${roomLabel}, coluna ${c + 1}, linha ${r + 1}${house.off ? ", caminho desligado" : ""}${selHouse === key ? ", selecionada" : ""}`
+                : `Quadrado vazio em ${roomLabel}, coluna ${c + 1}, linha ${r + 1}`}
               aria-pressed={selHouse === key}
               onClick={() => { if (Date.now() - houseDragDoneRef.current > 350) houseTap(c, r); }}
               className={`house-editor-cell ${house ? (house.off ? "is-off" : "is-on") : "is-empty"} ${selHouse === key ? "is-selected" : ""}`}>
@@ -657,6 +670,98 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
           );
         }))}
       </div>
+    </div>
+  );
+
+  // ---- Editor de cômodos (Yuri: "poder editar os comodos da casa
+  // ou remover" + "separe so comodos"): cada cômodo da arte
+  // deitada é uma peça — renomear, mover (arrastar ou setas),
+  // mudar o tamanho e remover/restaurar. Salvar vale nas mesas
+  // que ele criar (e nesta, na sala de espera) para todos e a TV:
+  // cômodo removido sai do desenho, das provas, do crime e do
+  // caminho das casas.
+  const [selRoom, setSelRoom] = useState(0);
+  const [roomMsg, setRoomMsg] = useState("");
+  const [roomHistory, setRoomHistory] = useState<S[]>([]);
+  const roomHistoryAt = useRef(0);
+  const activeRoomsCount = roomDefs.filter((d) => !d.removed).length;
+  const roomsWithoutHouse = roomDefs
+    .map((d, i) => ({ d, i }))
+    .filter(({ d, i }) => !d.removed && onInRoom(houses, i) === 0)
+    .map(({ d }) => d.name);
+  const applyRooms = (list: S, msg: string, history = true) => {
+    if (history) {
+      setRoomHistory((prev) => [...prev.slice(-29), cfg.rooms]);
+      roomHistoryAt.current = Date.now();
+    }
+    setRoomMsg(msg);
+    set({ rooms: list });
+  };
+  const updateRoom = (i: number, patch: S, msg: string, history = true) => {
+    const list = roomDefs.map((d, j) => (j === i ? { ...d, ...patch } : d));
+    applyRooms(list, msg, history);
+  };
+  const moveRoomBy = (i: number, dx: number, dy: number) => {
+    const d = roomDefs[i] as RoomDef;
+    const x = Math.min(24 - d.w, Math.max(0, Math.round((d.x + dx) * 10) / 10));
+    const y = Math.min(15 - d.h, Math.max(0, Math.round((d.y + dy) * 10) / 10));
+    if (x === d.x && y === d.y) { setRoomMsg(`${d.name} já está na borda do campo.`); return; }
+    updateRoom(i, { x, y }, `${d.name} movido. Toque em Salvar layout para valer no jogo.`);
+  };
+  const resizeRoom = (i: number, patch: S) => {
+    const d = roomDefs[i] as RoomDef;
+    const history = Date.now() - roomHistoryAt.current > 900;
+    updateRoom(i, patch, `Tamanho de ${d.name} ajustado. Toque em Salvar layout para valer no jogo.`, history);
+  };
+  const toggleRemoveRoom = (i: number) => {
+    const d = roomDefs[i] as RoomDef;
+    if (d.removed) {
+      updateRoom(i, { removed: false }, `${d.name} voltou para a casa. Toque em Salvar layout para valer no jogo.`);
+      return;
+    }
+    if (activeRoomsCount <= 4) {
+      setRoomMsg("Não dá para remover: a casa precisa de pelo menos 4 cômodos de pé para a partida funcionar.");
+      return;
+    }
+    updateRoom(i, { removed: true },
+      `${d.name} removido da casa: sai do desenho, das provas, do crime e do caminho. Toque em Salvar layout para valer no jogo.`);
+  };
+  const roomDragRef = useRef<S>(null);
+  const roomDragDoneRef = useRef(0);
+  const previewComodos = (
+    <div className="house-editor-board" style={{ aspectRatio: String(MAP_ASPECT) }}
+      onPointerUp={(e) => {
+        const from = roomDragRef.current;
+        roomDragRef.current = null;
+        if (!from) return;
+        const cell = houseCellFromEvent(e, e.currentTarget as HTMLElement);
+        if (!cell) return;
+        const dx = cell.c - from.c, dy = cell.r - from.r;
+        if (!dx && !dy) return;
+        roomDragDoneRef.current = Date.now();
+        setSelRoom(from.room);
+        moveRoomBy(from.room, dx, dy);
+      }}>
+      <MansionBoardArt tiles={houseTiles} rooms={cfg.rooms}
+        style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />
+      {roomDefs.map((d, i) => (
+        <button key={i} type="button"
+          aria-label={`Cômodo ${d.name}${d.removed ? ", removido" : ""}, posição coluna ${Math.round(d.x) + 1}, linha ${Math.round(d.y) + 1}, tamanho ${d.w} por ${d.h} casas${selRoom === i ? ", selecionado" : ""}`}
+          aria-pressed={selRoom === i}
+          onPointerDown={(e) => {
+            const board = (e.currentTarget as HTMLElement).closest(".house-editor-board") as HTMLElement;
+            const cell = board ? houseCellFromEvent(e, board) : null;
+            if (cell) roomDragRef.current = { room: i, c: cell.c, r: cell.r };
+          }}
+          onClick={() => { if (Date.now() - roomDragDoneRef.current > 350) setSelRoom(i); }}
+          className={`room-editor-piece ${selRoom === i ? "is-selected" : ""} ${d.removed ? "is-removed" : ""}`}
+          style={{
+            left: `${(d.x / 24) * 100}%`, top: `${(d.y / 15) * 100}%`,
+            width: `${(d.w / 24) * 100}%`, height: `${(d.h / 15) * 100}%`,
+          }}>
+          <span className="room-editor-label">{d.removed ? `✕ ${d.name} (removido)` : d.name}</span>
+        </button>
+      ))}
     </div>
   );
   const setNested = (key: string, patch: S) => set({ [key]: { ...cfg[key], ...patch } });
@@ -772,7 +877,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
       ))}
       {blockBox("board", "board", (
         <div style={{ position: "relative", height: "100%", minHeight: 100 }}>
-          <MansionBoardArt tiles={houses.map((h: S) => ({ c: h.c, r: h.r, room: roomOfCell(h.c, h.r), off: !!h.off }))} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: `${Math.max(1, cfg.board.radius / 8)}px solid var(--board-border)`, borderRadius: "var(--board-radius)" }} />
+          <MansionBoardArt tiles={houseTiles} rooms={cfg.rooms} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: `${Math.max(1, cfg.board.radius / 8)}px solid var(--board-border)`, borderRadius: "var(--board-radius)" }} />
           <span aria-hidden style={{ position: "absolute", left: "42%", top: "36%", fontSize: Math.round(26 * cfg.pawnScale), textShadow: `0 0 3px var(--pawn-outline), 0 2px 2px rgba(0,0,0,.6)` }}>♟️</span>
           <span style={{ position: "absolute", left: 6, bottom: 6, background: "var(--accent)", color: "var(--on-accent)", borderRadius: 8, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(11) }}>🎯 Focar no meu personagem</span>
         </div>
@@ -844,7 +949,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
     <div style={{ height: "100%", display: "grid", gridTemplateColumns: "1.08fr .92fr", gap: 10, padding: 10 }}>
       <div style={{ display: "grid", gap: 7, alignContent: "start" }}>
         <div style={{ position: "relative", borderRadius: cfg.radius, overflow: "hidden", height: 92 }}>
-          <MansionBoardArt slice style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />
+          <MansionBoardArt slice rooms={cfg.rooms} style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />
           <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,.45)", display: "grid", placeItems: "center", textAlign: "center" }}>
             <div>
               <p style={{ fontFamily: "var(--font-display)", fontSize: fs(11), letterSpacing: 3, color: "#efe3c8" }}>CÓDIGO DA MESA</p>
@@ -1011,7 +1116,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
   const previewTv = (
     <div style={{ height: "100%", display: "grid", gridTemplateColumns: "1.15fr .85fr", gap: 10, padding: 10 }}>
       <div style={{ position: "relative", borderRadius: "var(--board-radius)", overflow: "hidden", border: "2px solid var(--board-border)", minHeight: 140 }}>
-        <MansionBoardArt slice style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />
+        <MansionBoardArt slice rooms={cfg.rooms} style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />
         <span aria-hidden style={{ position: "absolute", left: "44%", top: "38%", fontSize: Math.round(30 * cfg.pawnScale) }}>♟️</span>
         <span aria-hidden style={{ position: "absolute", left: "62%", top: "58%", fontSize: Math.round(30 * cfg.pawnScale) }}>♟️</span>
       </div>
@@ -1034,6 +1139,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
     partida: previewPartida, inicial: previewInicial, sala: previewSala,
     evento: previewEvento, dado: previewDado, interrogacao: previewInterrogacao,
     votacao: previewVotacao, conversa: previewConversa, tv: previewTv, casas: previewCasas,
+    comodos: previewComodos,
   };
 
   const slider = (label: string, value: number, min: number, max: number, step: number,
@@ -1089,7 +1195,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
       <div className="layout-editor-screens" role="tablist" aria-label="Tela da prévia">
         {SCREENS.map((s) => (
           <button key={s.id} type="button" role="tab" aria-selected={screen === s.id}
-            onClick={() => { setScreen(s.id); if (s.id === "casas") setTab("casas"); }}
+            onClick={() => { setScreen(s.id); if (s.id === "casas" || s.id === "comodos") setTab(s.id); }}
             className={`layout-editor-screen-btn ${screen === s.id ? "is-on" : ""}`}>{s.label}</button>
         ))}
       </div>
@@ -1132,10 +1238,10 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
           <div className="layout-editor-tabs" role="tablist" aria-label="Parte para editar">
             {[
               ["blocos", "🧩 Blocos"], ["cores", "🎨 Cores"], ["cartas", "🎴 Cartas"], ["dado", "🎲 Cena do dado"],
-              ["pecas", "♟️ Peões e casas"], ["casas", "🏠 Casas do campo"], ["textos", "🔤 Fontes e textos"],
+              ["pecas", "♟️ Peões e casas"], ["casas", "🏠 Casas do campo"], ["comodos", "🚪 Cômodos da casa"], ["textos", "🔤 Fontes e textos"],
             ].map(([id, label]) => (
               <button key={id} type="button" role="tab" aria-selected={tab === id}
-                onClick={() => { setTab(id ?? "blocos"); if (id === "casas") setScreen("casas"); }}
+                onClick={() => { setTab(id ?? "blocos"); if (id === "casas" || id === "comodos") setScreen(id); }}
                 className={`layout-editor-screen-btn ${tab === id ? "is-on" : ""}`}>{label}</button>
             ))}
           </div>
@@ -1285,6 +1391,96 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
               <p className="layout-editor-note">
                 Cada cômodo guarda pelo menos 1 casa ligada, para prova e peão sempre terem onde pisar.
                 Depois de mexer, toque em <strong>💾 Salvar layout</strong> lá em cima.
+              </p>
+            </div>
+          )}
+
+
+          {tab === "comodos" && (
+            <div>
+              <p className="layout-editor-note">
+                <strong>Editor de cômodos:</strong> cada cômodo da arte deitada é uma peça separada.
+                Toque numa peça na prévia (ou arraste para mover) e edite aqui.
+                {cfg.rooms ? " Cômodos editados." : " Cômodos como na arte."}
+              </p>
+              <div className="room-editor-picker" role="group" aria-label="Escolher cômodo para editar">
+                {roomDefs.map((d, i) => (
+                  <button key={i} type="button" aria-pressed={selRoom === i}
+                    onClick={() => { setSelRoom(i); setScreen("comodos"); }}
+                    className={`layout-editor-screen-btn ${selRoom === i ? "is-on" : ""} ${d.removed ? "room-editor-removed-btn" : ""}`}>
+                    {d.removed ? `✕ ${d.name}` : d.name}
+                  </button>
+                ))}
+              </div>
+              {(() => {
+                const d = roomDefs[selRoom] as RoomDef;
+                return (
+                  <div>
+                    <label className="layout-editor-text-row">
+                      <span>Nome do cômodo</span>
+                      <input aria-label="Nome do cômodo" value={d.name} maxLength={28}
+                        onFocus={() => {
+                          setRoomHistory((prev) => [...prev.slice(-29), cfg.rooms]);
+                          roomHistoryAt.current = Date.now();
+                        }}
+                        onChange={(e) => updateRoom(selRoom, { name: e.target.value },
+                          "Nome ajustado. Toque em Salvar layout para valer no jogo.", false)} />
+                    </label>
+                    <p className="layout-editor-note">
+                      Posição: coluna {Math.round(d.x) + 1}, linha {Math.round(d.y) + 1} · tamanho {d.w} × {d.h} casas
+                      {d.removed ? " · removido da casa" : ""}
+                    </p>
+                    <div className="layout-editor-toggle-row" role="group" aria-label={`Mover ${d.name}`}>
+                      <button type="button" aria-label={`Mover ${d.name} para a esquerda`} disabled={!!d.removed}
+                        onClick={() => moveRoomBy(selRoom, -0.5, 0)} className="layout-editor-screen-btn">⬅️ Esquerda</button>
+                      <button type="button" aria-label={`Mover ${d.name} para a direita`} disabled={!!d.removed}
+                        onClick={() => moveRoomBy(selRoom, 0.5, 0)} className="layout-editor-screen-btn">➡️ Direita</button>
+                      <button type="button" aria-label={`Mover ${d.name} para cima`} disabled={!!d.removed}
+                        onClick={() => moveRoomBy(selRoom, 0, -0.5)} className="layout-editor-screen-btn">⬆️ Cima</button>
+                      <button type="button" aria-label={`Mover ${d.name} para baixo`} disabled={!!d.removed}
+                        onClick={() => moveRoomBy(selRoom, 0, 0.5)} className="layout-editor-screen-btn">⬇️ Baixo</button>
+                    </div>
+                    {slider(`Largura de ${d.name}`, d.w, 2.5, 14, 0.1,
+                      (v) => resizeRoom(selRoom, { w: v }), (v) => `${v.toFixed(1)} casas`)}
+                    {slider(`Altura de ${d.name}`, d.h, 2.5, 10, 0.1,
+                      (v) => resizeRoom(selRoom, { h: v }), (v) => `${v.toFixed(1)} casas`)}
+                    <button type="button" onClick={() => toggleRemoveRoom(selRoom)}
+                      aria-label={d.removed ? `Restaurar cômodo ${d.name}` : `Remover cômodo ${d.name}`}
+                      className={`layout-editor-btn ${d.removed ? "layout-editor-btn-main" : "layout-editor-btn-ghost"}`}
+                      style={{ width: "100%", marginTop: 8 }}>
+                      {d.removed ? `↩️ Restaurar ${d.name}` : `🗑️ Remover cômodo ${d.name}`}
+                    </button>
+                  </div>
+                );
+              })()}
+              <p className="layout-editor-note" role="status">
+                {activeRoomsCount} cômodos de pé
+                {activeRoomsCount < 12 ? ` · ${12 - activeRoomsCount} removido(s)` : ""}
+                {roomsWithoutHouse.length
+                  ? ` · ⚠️ sem casa para pisar: ${roomsWithoutHouse.join(", ")} — prova e peão não entram lá até ter casa (editor de casas).`
+                  : " · ✅ todo cômodo de pé tem casa para pisar."}
+                {houseComponents > 1
+                  ? ` · ⚠️ caminho dividido em ${houseComponents} pedaços.`
+                  : " · ✅ caminho todo ligado."}
+              </p>
+              {roomMsg && <p role="status" className="layout-editor-msg">{roomMsg}</p>}
+              <div className="layout-editor-toggle-row">
+                <button type="button" disabled={!roomHistory.length}
+                  onClick={() => {
+                    const prev = roomHistory[roomHistory.length - 1];
+                    setRoomHistory(roomHistory.slice(0, -1));
+                    set({ rooms: prev ?? null });
+                    setRoomMsg("Última mudança nos cômodos desfeita.");
+                  }}
+                  className="layout-editor-btn layout-editor-btn-ghost">↩️ Desfazer cômodo</button>
+                <button type="button" disabled={!cfg.rooms}
+                  onClick={() => applyRooms(null, "Cômodos de volta à arte deitada. Toque em Salvar layout para valer no jogo.")}
+                  className="layout-editor-btn layout-editor-btn-ghost">🚪 Cômodos da arte</button>
+              </div>
+              <p className="layout-editor-note">
+                Cômodo removido sai do desenho, das provas, do crime e do caminho das casas.
+                A casa guarda pelo menos 4 cômodos de pé. Depois de mexer, toque em
+                <strong> 💾 Salvar layout</strong> lá em cima — vale para todos os jogadores e para a TV.
               </p>
             </div>
           )}

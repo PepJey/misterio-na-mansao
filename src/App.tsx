@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { api } from "./onlineApi";
 import { mansaoImg, mapaImg, detetiveImg } from "./assets";
-import { MansionBoardArt, ROOM_GRID } from "./boardArt";
+import { MansionBoardArt, MAP_ASPECT, roomDefsOrDefault } from "./boardArt";
 import {
   LayoutEditor, loadLayout, saveLayout, normalizeLayout,
   layoutStyle, layoutClasses, DEFAULT_LAYOUT,
@@ -1567,11 +1567,10 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  // Campo novo deitado (Yuri): grade 24 x 15 casas, desenho
-  // realista com os quadrados marrons exatamente nas casas
-  // jogáveis. A folha abre mostrando a mansão inteira (contain);
-  // pinça/+/Focar aproximam.
-  const MAP_ASPECT = 24 / 15;
+  // Campo deitado da arte do Yuri, cômodos separados peça por
+  // peça: grade 24 x 15 casas na proporção da arte (sem esticar),
+  // quadrados marrons exatamente nas casas jogáveis. A folha abre
+  // mostrando a mansão inteira (contain); pinça/+/Focar aproximam.
   const planeW = Math.max(frameSize.w, frameSize.h * MAP_ASPECT);
   // Quadriculado alinhado: cada casa é 1/24 da largura da folha.
   // Destaque, casas acesas, pinos e peão são medidos por essa casa
@@ -1617,7 +1616,7 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
     for (const c of map.values()) { const v = c as S; v.x /= v.n; v.y /= v.n; }
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tiles.length]);
+  }, [st.tiles]);
   const roomCenter = (room: number) => roomCenters.get(room) ?? { x: 50, y: 50 };
 
   const clampPan = (x: number, y: number, sc: number) => {
@@ -1781,7 +1780,7 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
 
   return (
     <section aria-label="Mapa da mansão — casas marrons" className="board-section relative flex min-h-0 flex-col">
-      <div ref={wrapRef} className={`board-frame relative mx-auto aspect-[24/15] ${tv ? "w-[min(100%,calc(94vh*24/15))]" : "w-[min(100%,calc(72vh*24/15))]"} touch-none select-none overflow-hidden border-2 bg-[#23401c] shadow-[inset_0_0_60px_rgba(0,0,0,.5)]`}
+      <div ref={wrapRef} className={`board-frame relative mx-auto aspect-[209/100] ${tv ? "w-[min(100%,calc(94vh*209/100))]" : "w-[min(100%,calc(72vh*209/100))]"} touch-none select-none overflow-hidden border-2 bg-[#23401c] shadow-[inset_0_0_60px_rgba(0,0,0,.5)]`}
         onPointerDown={(e) => { drag.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y, moved: false }; }}
         onPointerMove={(e) => {
           if (pinch.current) return;
@@ -1811,7 +1810,7 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
             preenche a área inteira do mapa (desenho do Yuri) — a
             folha jogável por cima mostra a mansão toda, sem faixa
             preta/verde dos lados. */}
-        <MansionBoardArt slice className="board-backdrop pointer-events-none absolute inset-0" />
+        <MansionBoardArt slice rooms={st.roomDefs} className="board-backdrop pointer-events-none absolute inset-0" />
         <div className="board-plane absolute left-1/2 top-1/2" style={{
           width: planeW, height: planeH, marginLeft: -planeW / 2, marginTop: -planeH / 2,
           transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
@@ -1819,14 +1818,15 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
         }}>
           <div role="img" aria-label="Campo da mansão vista de cima: cômodos mobiliados, hall com escada, pátio com fonte e o caminho de quadrados marrons que são as casas do tabuleiro"
             className="absolute inset-0">
-            <MansionBoardArt tiles={tiles} className="h-full w-full" />
+            <MansionBoardArt tiles={tiles} rooms={st.roomDefs} className="h-full w-full" />
           </div>
           {/* room labels + crime + proofs + secret doors */}
           {st.rooms.map((roomName: string, room: number) => {
-            // Placa do cômodo no topo da sala (nome legível sem
-            // cobrir os móveis): posição pela grade de cômodos.
-            const [gc = 0, gr = 0] = ROOM_GRID[room] ?? [];
-            const c = { x: ((gc * 6 + 3) / 24) * 100, y: ((gr * 5 + 0.36) / 15) * 100 };
+            // Placa do cômodo no topo da peça (nome legível sem
+            // cobrir os móveis); cômodo removido não tem placa.
+            const def = roomDefsOrDefault(st.roomDefs)[room];
+            if (!def || def.removed) return null;
+            const c = { x: ((def.x + def.w / 2) / 24) * 100, y: ((def.y + 0.36) / 15) * 100 };
             const proofs = st.proofsOnBoard.filter((pr: S) => pr.room === room);
             // Entrar no cômodo pelo nome: se alguma casa acesa fica
             // dentro dele, tocar no nome escolhe a casa mais perto.
@@ -1867,8 +1867,8 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
             return (
               <span key={pr.id} role="img"
                 aria-label={`Pista escondida em ${st.rooms[pr.room]} — investigue`}
-                className="layout-clue clue-pulse pointer-events-none absolute z-20 flex aspect-square -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 bg-transparent"
-                style={{ left: `${c.x + 3.4 + idx * 3.2}%`, top: `${c.y - 1.6}%`, width: `${CELL_W}%`, fontSize: labelPx(0.62, 10, 18), borderWidth: thin(2), ["--pulse-glow" as S]: "0px" }}>
+                className="layout-clue clue-pulse pointer-events-none absolute z-20 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 bg-transparent"
+                style={{ left: `${c.x + 3.4 + idx * 3.2}%`, top: `${c.y - 1.6}%`, width: `${CELL_W}%`, aspectRatio: "1.305", fontSize: labelPx(0.62, 10, 18), borderWidth: thin(2), ["--pulse-glow" as S]: "0px" }}>
                 🔎
               </span>
             );
@@ -1884,9 +1884,9 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
               hides the pawn or blocks its tap. */}
           {markerPlayer && markerTile && (
             <span aria-hidden
-              className="tile-blink pointer-events-none absolute z-20 aspect-square -translate-x-1/2 -translate-y-1/2 rounded-[14%] border-solid bg-transparent"
+              className="tile-blink pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2 rounded-[14%] border-solid bg-transparent"
               style={{
-                left: `${markerTile.x}%`, top: `${markerTile.y}%`, width: `${CELL_W}%`,
+                left: `${markerTile.x}%`, top: `${markerTile.y}%`, width: `${CELL_W}%`, aspectRatio: "1.305",
                 borderColor: markerPlayer.color, borderWidth: thin(2.6),
                 ["--blink" as S]: markerPlayer.color,
                 ["--blink-spread" as S]: "0px",
@@ -1908,8 +1908,8 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
                   ? `Entrar em ${st.rooms[t.room]} por esta casa: ${r?.dist ?? 0} passo(s)`
                   : `Casa marrom em ${st.rooms[t.room]}: ${r?.dist ?? 0} passo(s)`}
                 onClick={() => { if (!drag.current?.moved) setSelected(r); }}
-                className={`layout-house absolute z-40 flex aspect-square min-h-0 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-[14%] border-solid bg-transparent font-display font-black ${isSel ? "layout-house-sel" : entersRoom ? "layout-house-room" : ""}`}
-                style={{ left: `${t.x}%`, top: `${t.y}%`, width: `${CELL_W}%`, fontSize: labelPx(0.58, 10, 17), borderWidth: `calc(${thin(isSel ? 3.4 : 2.2)}px * var(--house-width, 2.2) / 2.2)`, textShadow: "0 1px 3px rgba(0,0,0,.95), 0 0 6px rgba(0,0,0,.8)" }}>
+                className={`layout-house absolute z-40 flex min-h-0 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-[14%] border-solid bg-transparent font-display font-black ${isSel ? "layout-house-sel" : entersRoom ? "layout-house-room" : ""}`}
+                style={{ left: `${t.x}%`, top: `${t.y}%`, width: `${CELL_W}%`, aspectRatio: "1.305", fontSize: labelPx(0.58, 10, 17), borderWidth: `calc(${thin(isSel ? 3.4 : 2.2)}px * var(--house-width, 2.2) / 2.2)`, textShadow: "0 1px 3px rgba(0,0,0,.95), 0 0 6px rgba(0,0,0,.8)" }}>
                 {r?.dist === 0 ? "•" : r?.dist}
               </button>
             );
@@ -1932,8 +1932,8 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
               <button key={p.id} type="button"
                 aria-label={mine && myTurnDestino ? `Seu peão em ${st.rooms[p.room]} — toque para ver todas as direções do dado ${st.moveRoll}` : `Peão de ${p.name}${p.personality ? `, ${p.personality},` : ""} em ${st.rooms[p.room]}`}
                 onClick={() => { if (mine && myTurnDestino && !drag.current?.moved) { setShowMoves(!showMoves); setSelected(null); } }}
-                className="absolute z-30 flex aspect-square min-h-0 -translate-x-1/2 -translate-y-1/2 items-end justify-center bg-transparent pb-[7%]"
-                style={{ left: `${t.x + offX}%`, top: `${t.y + offY}%`, width: `${CELL_W}%`, zIndex: 30 + idx }}>
+                className="absolute z-30 flex min-h-0 -translate-x-1/2 -translate-y-1/2 items-end justify-center bg-transparent pb-[7%]"
+                style={{ left: `${t.x + offX}%`, top: `${t.y + offY}%`, width: `${CELL_W}%`, aspectRatio: "1.305", zIndex: 30 + idx }}>
                 <span aria-hidden className="absolute -inset-[75%]" />
                 <span className={`relative block transition-transform duration-300 ${mine && myTurnDestino && !showMoves ? "scale-110" : ""}`} style={{ width: figW }}>
                   <PawnFigure color={p.color} letter={p.name.slice(0, 1).toUpperCase()} className="relative block w-full" />
@@ -1959,8 +1959,8 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
         </div>
         {/* minimap: whole mansion, pawns + reachable area, click to jump */}
         <div aria-label="Mini mapa da mansão" className="board-minimap absolute bottom-2 left-2 z-40 w-[26%] overflow-hidden rounded-lg border-2 border-[#c9a227] bg-black/60 shadow-lg">
-          <div className="relative aspect-[24/15] w-full">
-            <MansionBoardArt tiles={tiles} className="absolute inset-0 h-full w-full" />
+          <div className="relative aspect-[209/100] w-full">
+            <MansionBoardArt tiles={tiles} rooms={st.roomDefs} className="absolute inset-0 h-full w-full" />
             {reach.map((r: S) => {
               const t = tiles[r.tile];
               return t ? <span key={r.tile} aria-hidden className="absolute h-[7px] w-[7px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#ffd94d] shadow-[0_0_5px_#ffd94d]" style={{ left: `${t.x}%`, top: `${t.y}%` }} /> : null;
@@ -2110,19 +2110,24 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [actorIsBot, st.actorId, st.phase, st.turnStep, st.round, busy, st.lastDice?.seq, st.lastScene?.seq, st.biography?.length]);
 
-  // Editor de casas: salvou no Modo Desenvolvedor Visual e ainda
-  // está na sala de espera como anfitrião? As casas novas entram
-  // nesta mesa na hora, para todos os jogadores e para a TV.
+  // Editor de casas + editor de cômodos: salvou no Modo
+  // Desenvolvedor Visual e ainda está na sala de espera como
+  // anfitrião? Casas e cômodos novos entram nesta mesa na hora,
+  // para todos os jogadores e para a TV.
   const savedHousesSig = JSON.stringify(savedLayout?.houses ?? null);
+  const savedRoomsSig = JSON.stringify(savedLayout?.rooms ?? null);
   const boardHousesSig = JSON.stringify((st.tiles ?? []).map((t: S) => t.off ? { c: t.c, r: t.r, off: true } : { c: t.c, r: t.r }));
+  const boardRoomsSig = JSON.stringify(st.roomDefs ?? null);
   useEffect(() => {
     if (!me.host || st.phase !== "lobby") return;
-    const saved = savedLayout?.houses ?? null;
-    if (!saved && !st.housesEdited) return;
-    if (saved && JSON.stringify(saved) === boardHousesSig) return;
-    doAct("setHouses", { houses: saved });
+    const savedHouses = savedLayout?.houses ?? null;
+    const savedRooms = savedLayout?.rooms ?? null;
+    if (!savedHouses && !savedRooms && !st.housesEdited && !st.roomsEdited) return;
+    const housesSame = !savedHouses || JSON.stringify(savedHouses) === boardHousesSig;
+    if (housesSame && savedRoomsSig === boardRoomsSig) return;
+    doAct("setHouses", { houses: savedHouses, rooms: savedRooms });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [savedHousesSig, st.phase, me.host, st.housesEdited, boardHousesSig]);
+  }, [savedHousesSig, savedRoomsSig, st.phase, me.host, st.housesEdited, st.roomsEdited, boardHousesSig, boardRoomsSig]);
 
   const onMove = (tile: number) => doAct("move", { tile });
   const instruction = useMemo(() => {
@@ -2399,7 +2404,7 @@ function Lobby({ st, code, doAct, busy, onTransmit, onInvite }: S) {
     <section aria-label="Sala de espera" className="lobby-section">
      <div className="lobby-col-main">
       <div className="lobby-banner relative overflow-hidden rounded-2xl border border-[var(--border)]">
-        <MansionBoardArt slice className="h-24 w-full" />
+        <MansionBoardArt slice rooms={st.roomDefs} className="h-24 w-full" />
         <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/45 text-center">
           <p className="font-display text-sm font-bold tracking-[.25em] text-[#efe3c8]">CÓDIGO DA MESA</p>
           <p className="lobby-code font-display text-6xl font-black tracking-[.25em] text-[var(--accent)]">{code}</p>
@@ -2842,7 +2847,7 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
                 <div className="flex gap-2">
                   <select aria-label="Cômodo para esconder a prova" value={hideRoom} onChange={(e) => setHideRoom(Number(e.target.value))}
                     className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[16px]">
-                    {st.rooms.map((r: string, i: number) => <option key={i} value={i}>Esconder em: {r}</option>)}
+                    {st.rooms.map((r: string, i: number) => roomDefsOrDefault(st.roomDefs)[i]?.removed ? null : <option key={i} value={i}>Esconder em: {r}</option>)}
                   </select>
                   <button type="button" className={btnGhost} disabled={busy} onClick={() => answerWith("esconder", { room: hideRoom })}>
                     Responder e esconder
@@ -3268,7 +3273,7 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
         <div className="tv-board-col">
           {st.phase === "lobby" ? (
             <div className="tv-lobby relative overflow-hidden rounded-2xl border border-[var(--border)]">
-              <MansionBoardArt slice className="max-h-[80vh] w-full" />
+              <MansionBoardArt slice rooms={st.roomDefs} className="max-h-[80vh] w-full" />
               <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/50 text-center">
                 <p className="font-display text-xl font-bold tracking-[.25em] text-[#efe3c8]">CÓDIGO DA MESA</p>
                 <p className="font-display text-8xl font-black tracking-[.25em] text-[var(--accent)]">{code}</p>

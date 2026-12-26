@@ -20,74 +20,174 @@ export const ROOMS = [
   "Cozinha", "Pátio da Fonte", "Banheiro",
   "Sala de Estar", "Sala de Jantar", "Estufa",
 ];
-// Campo novo (Yuri: "refaça o desenho do campo de uma forma
-// realista... cujo os quadrados funcionem certinho"): mansão
-// deitada em grade 24 x 15 casas. Cada cômodo ocupa 6 x 5 casas;
-// o caminho de quadrados marrons contorna os móveis por dentro de
-// cada cômodo e atravessa as portas casa a casa — caminho livre,
-// sem porta barrando, peão sempre dentro do quadrado. As
-// coordenadas são % do campo (x, y); c/r são a coluna/linha da
-// grade, e a vizinhança é só casa encostada em casa.
+// Campo com os cômodos separados da arte deitada do Yuri
+// ("separe so comodos"): grade 24 x 15 casas, cada cômodo é uma
+// peça com nome, posição e tamanho próprios — no editor de
+// cômodos ele renomeia, move, redimensiona e remove peça por
+// peça, e o jogo inteiro (jogadores e TV) usa os cômodos da mesa
+// (st.roomDefs). O caminho de quadrados marrons contorna os
+// móveis por dentro de cada cômodo e atravessa as soleiras casa a
+// casa — caminho livre, sem porta barrando, peão sempre dentro do
+// quadrado. As coordenadas são % do campo (x, y); c/r são a
+// coluna/linha da grade, e a vizinhança é só casa encostada em casa.
 export const BOARD_COLS = 24;
 export const BOARD_ROWS = 15;
-// Posição de cada cômodo na grade de cômodos 4 x 3 (coluna, linha),
-// na mesma ordem de ROOMS.
-export const ROOM_GRID: [number, number][] = [
-  [0, 0], [1, 0], [2, 0], // Biblioteca, Salão do Piano, Escritório
-  [0, 1], [1, 1], [3, 0], // Sala Vermelha, Hall da Escada, Quarto Principal
-  [0, 2], [2, 1], [3, 1], // Cozinha, Pátio da Fonte, Banheiro
-  [2, 2], [1, 2], [3, 2], // Sala de Estar, Sala de Jantar, Estufa
+export type RoomDef = { name: string; x: number; y: number; w: number; h: number; removed?: boolean };
+// Posição e tamanho de cada cômodo como na arte deitada, na
+// mesma ordem de ROOMS.
+export const DEFAULT_ROOM_DEFS: RoomDef[] = [
+  { name: "Biblioteca", x: 0, y: 0, w: 6.1, h: 5.5 },
+  { name: "Salão do Piano", x: 6.1, y: 0, w: 11.6, h: 5.5 },
+  { name: "Escritório", x: 17.7, y: 0, w: 6.3, h: 5.5 },
+  { name: "Sala Vermelha", x: 0, y: 5.5, w: 7.5, h: 4.9 },
+  { name: "Hall da Escada", x: 7.5, y: 5.5, w: 9.2, h: 4.9 },
+  { name: "Quarto Principal", x: 16.7, y: 5.5, w: 7.3, h: 4.9 },
+  { name: "Cozinha", x: 0, y: 10.4, w: 4.3, h: 4.6 },
+  { name: "Pátio da Fonte", x: 8.9, y: 10.4, w: 5.7, h: 4.6 },
+  { name: "Banheiro", x: 14.6, y: 10.4, w: 3.2, h: 4.6 },
+  { name: "Sala de Estar", x: 17.8, y: 10.4, w: 2.9, h: 4.6 },
+  { name: "Sala de Jantar", x: 4.3, y: 10.4, w: 4.6, h: 4.6 },
+  { name: "Estufa", x: 20.7, y: 10.4, w: 3.3, h: 4.6 },
 ];
-type Tile = { id: number; x: number; y: number; room: number; c: number; r: number; off?: boolean };
-function buildTiles(): Tile[] {
-  const tiles: Tile[] = [];
-  const seen = new Set<string>();
-  const add = (c: number, r: number, room: number) => {
-    const key = `${c},${r}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    tiles.push({
-      id: tiles.length, c, r, room,
-      x: ((c + 0.5) / BOARD_COLS) * 100,
-      y: ((r + 0.5) / BOARD_ROWS) * 100,
-    });
-  };
-  const roomAt = (gc: number, gr: number) =>
-    ROOM_GRID.findIndex(([c, r]) => c === gc && r === gr);
-  ROOM_GRID.forEach(([gc, gr], room) => {
-    const x0 = gc * 6, y0 = gr * 5;
-    // Anel de casas por dentro do cômodo, contornando os móveis.
-    for (let c = x0 + 1; c <= x0 + 4; c++) { add(c, y0 + 1, room); add(c, y0 + 3, room); }
-    add(x0 + 1, y0 + 2, room); add(x0 + 4, y0 + 2, room);
-    // Soleiras das portas: duas casas atravessando a parede, para
-    // o peão andar casa a casa de um cômodo ao outro.
-    if (gc < 3) {
-      const next = roomAt(gc + 1, gr);
-      add(x0 + 5, y0 + 2, room); add(x0 + 6, y0 + 2, next);
-    }
-    if (gr < 2) {
-      const next = roomAt(gc, gr + 1);
-      add(x0 + 2, y0 + 4, room); add(x0 + 2, y0 + 5, next);
+export const ROOM_GRID: [number, number][] = DEFAULT_ROOM_DEFS.map(
+  (d) => [Math.round(d.x / 6), Math.round(d.y / 5)] as [number, number],
+);
+const clampNum = (v: number, lo: number, hi: number, fallback: number) =>
+  Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : fallback));
+const round1 = (v: number) => Math.round(v * 10) / 10;
+// Cômodos editados passam por aqui: valores aparados, nome com
+// reserva e pelo menos 4 cômodos de pé — senão vale o desenho da
+// arte (null). Mesmo algoritmo da arte (boardArt.tsx).
+export function normalizeRoomDefs(raw: S): RoomDef[] | null {
+  if (!Array.isArray(raw) || raw.length !== ROOMS.length) return null;
+  const defs = raw.map((r: S, i: number) => {
+    const d = DEFAULT_ROOM_DEFS[i] as RoomDef;
+    const w = round1(clampNum(Number(r?.w), 2.5, BOARD_COLS, d.w));
+    const h = round1(clampNum(Number(r?.h), 2.5, BOARD_ROWS, d.h));
+    const name = typeof r?.name === "string" && r.name.trim()
+      ? r.name.trim().slice(0, 28) : d.name;
+    return {
+      name,
+      x: round1(clampNum(Number(r?.x), 0, BOARD_COLS - w, d.x)),
+      y: round1(clampNum(Number(r?.y), 0, BOARD_ROWS - h, d.y)),
+      w, h,
+      ...(r?.removed ? { removed: true } : {}),
+    };
+  });
+  if (defs.filter((d) => !d.removed).length < 4) return null;
+  return JSON.stringify(defs) === JSON.stringify(DEFAULT_ROOM_DEFS) ? null : defs;
+}
+export function roomDefsFor(st: S): RoomDef[] {
+  return normalizeRoomDefs(st?.roomDefs) ?? DEFAULT_ROOM_DEFS;
+}
+export function roomName(st: S, room: number): string {
+  return roomDefsFor(st)[room]?.name ?? roomName(st, room) ?? "mansão";
+}
+// Cômodo de uma casa: o cômodo de pé cujo retângulo contém o
+// centro da casa (o menor, se dois se sobrepõem). -1 = nenhum
+// (área de cômodo removido ou vão entre cômodos).
+export function roomOfCellInDefs(defs: RoomDef[], c: number, r: number): number {
+  let best = -1, bestArea = Infinity;
+  defs.forEach((d, i) => {
+    if (d.removed) return;
+    if (c + 0.5 >= d.x && c + 0.5 < d.x + d.w && r + 0.5 >= d.y && r + 0.5 < d.y + d.h) {
+      const area = d.w * d.h;
+      if (area < bestArea) { best = i; bestArea = area; }
     }
   });
-  return tiles;
+  return best;
 }
-export const TILES: Tile[] = buildTiles();
+export function roomOfCell(c: number, r: number, defs: RoomDef[] = DEFAULT_ROOM_DEFS): number {
+  return roomOfCellInDefs(defs, c, r);
+}
+type Tile = { id: number; x: number; y: number; room: number; c: number; r: number; off?: boolean };
+// Casas do desenho padrão para os cômodos da mesa: anel de casas
+// por dentro de cada cômodo + soleiras ligando os pedaços até o
+// caminho ficar todo ligado, sem atravessar cômodo removido.
+function buildTiles(defs: RoomDef[]): Tile[] {
+  const cells = new Map<string, { c: number; r: number; room: number }>();
+  const add = (c: number, r: number, room: number) => {
+    if (c < 0 || c >= BOARD_COLS || r < 0 || r >= BOARD_ROWS) return;
+    const key = `${c},${r}`;
+    const prev = cells.get(key);
+    // Sobreposição: a casa fica com o cômodo menor (o de cima).
+    const area = (i: number) => (defs[i]?.w ?? 0) * (defs[i]?.h ?? 0);
+    if (!prev || area(room) < area(prev.room))
+      cells.set(key, { c, r, room });
+  };
+  defs.forEach((d, room) => {
+    if (d.removed) return;
+    const c0 = Math.ceil(d.x + 0.6), c1 = Math.floor(d.x + d.w - 1.6);
+    const r0 = Math.ceil(d.y + 0.6), r1 = Math.floor(d.y + d.h - 1.6);
+    if (c1 < c0 || r1 < r0) {
+      add(Math.min(BOARD_COLS - 1, Math.max(0, Math.floor(d.x + d.w / 2))),
+        Math.min(BOARD_ROWS - 1, Math.max(0, Math.floor(d.y + d.h / 2))), room);
+      return;
+    }
+    for (let c = c0; c <= c1; c++) { add(c, r0, room); add(c, r1, room); }
+    for (let r = r0; r <= r1; r++) { add(c0, r, room); add(c1, r, room); }
+  });
+  const inRemoved = (c: number, r: number) => defs.some((d) => d.removed
+    && c + 0.5 >= d.x && c + 0.5 < d.x + d.w && r + 0.5 >= d.y && r + 0.5 < d.y + d.h);
+  for (let guard = 0; guard < 40; guard++) {
+    const list = [...cells.values()];
+    const comp = new Map<string, number>();
+    let parts = 0;
+    for (const cell of list) {
+      const key = `${cell.c},${cell.r}`;
+      if (comp.has(key)) continue;
+      parts += 1;
+      const queue = [cell];
+      comp.set(key, parts);
+      while (queue.length) {
+        const cur = queue.pop() as { c: number; r: number };
+        for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const n = cells.get(`${cur.c + (dc ?? 0)},${cur.r + (dr ?? 0)}`);
+          if (n && !comp.has(`${n.c},${n.r}`)) { comp.set(`${n.c},${n.r}`, parts); queue.push(n); }
+        }
+      }
+    }
+    if (parts <= 1) break;
+    let bestPair: [S, S] | null = null, bestDist = Infinity;
+    for (const a of list) for (const b of list) {
+      if (comp.get(`${a.c},${a.r}`) === comp.get(`${b.c},${b.r}`)) continue;
+      const dist = Math.abs(a.c - b.c) + Math.abs(a.r - b.r);
+      if (dist < bestDist) { bestDist = dist; bestPair = [a, b]; }
+    }
+    if (!bestPair) break;
+    const [a, b] = bestPair;
+    const path = (horizontalFirst: boolean) => {
+      const pts: [number, number][] = [];
+      let c = a.c, r = a.r;
+      const stepC = () => { while (c !== b.c) { c += Math.sign(b.c - c); pts.push([c, r]); } };
+      const stepR = () => { while (r !== b.r) { r += Math.sign(b.r - r); pts.push([c, r]); } };
+      if (horizontalFirst) { stepC(); stepR(); } else { stepR(); stepC(); }
+      return pts;
+    };
+    const chosen = [path(true), path(false)]
+      .find((pts) => pts.every(([c, r]) => !inRemoved(c, r) || cells.has(`${c},${r}`)));
+    if (!chosen) break;
+    for (const [c, r] of chosen) {
+      const room = roomOfCellInDefs(defs, c, r);
+      add(c, r, room >= 0 ? room : a.room);
+    }
+  }
+  return [...cells.values()].map((cell, id) => ({
+    id, c: cell.c, r: cell.r, room: cell.room,
+    x: ((cell.c + 0.5) / BOARD_COLS) * 100,
+    y: ((cell.r + 0.5) / BOARD_ROWS) * 100,
+  }));
+}
+export const TILES: Tile[] = buildTiles(DEFAULT_ROOM_DEFS);
 
-// Editor de casas (Yuri, no Modo Desenvolvedor Visual): ele move,
-// adiciona, remove e liga/desliga o caminho dos quadrados. As
-// casas editadas ficam guardadas na mesa (st.houses) e valem para
-// todo mundo — jogadores e TV veem o mesmo campo, e o peão anda
-// só pelas casas ligadas, casa encostada em casa. O cômodo de uma
-// casa é o bloco do desenho onde ela está (grade 4 x 3).
+// Editor de casas + editor de cômodos (Yuri, no Modo
+// Desenvolvedor Visual): casas e cômodos editados ficam guardados
+// na mesa (st.houses / st.roomDefs) e valem para todo mundo —
+// jogadores e TV veem o mesmo campo, e o peão anda só pelas casas
+// ligadas, casa encostada em casa. Casa em área de cômodo
+// removido fica desligada: ninguém pisa onde o cômodo saiu.
 export type HouseCell = { c: number; r: number; off?: boolean };
-export function roomOfCell(c: number, r: number): number {
-  const gc = Math.min(3, Math.max(0, Math.floor(c / 6)));
-  const gr = Math.min(2, Math.max(0, Math.floor(r / 5)));
-  const room = ROOM_GRID.findIndex(([x, y]) => x === gc && y === gr);
-  return room >= 0 ? room : 4;
-}
-export function normalizeHouses(raw: S): HouseCell[] | null {
+export function normalizeHouses(raw: S, defs: RoomDef[] = DEFAULT_ROOM_DEFS): HouseCell[] | null {
   if (!Array.isArray(raw) || raw.length < 12 || raw.length > BOARD_COLS * BOARD_ROWS) return null;
   const seen = new Set<string>();
   const houses: HouseCell[] = [];
@@ -100,23 +200,35 @@ export function normalizeHouses(raw: S): HouseCell[] | null {
     seen.add(key);
     houses.push(h?.off ? { c, r, off: true } : { c, r });
   }
-  // Todo cômodo precisa de pelo menos uma casa ligada, senão a
-  // prova/peão daquele cômodo fica sem onde pisar: volta ao padrão.
-  const onRooms = new Set(houses.filter((h) => !h.off).map((h) => roomOfCell(h.c, h.r)));
-  if (houses.length < 12 || onRooms.size < ROOMS.length) return null;
+  // Precisa sobrar caminho de verdade: pelo menos 12 casas ligadas
+  // dentro de cômodos de pé, senão volta às casas do desenho.
+  const onCount = houses.filter((h) => !h.off && roomOfCellInDefs(defs, h.c, h.r) >= 0).length;
+  if (houses.length < 12 || onCount < 12) return null;
   return houses;
 }
-export function tilesFromHouses(houses: HouseCell[]): Tile[] {
-  return houses.map((h, id) => ({
-    id, c: h.c, r: h.r, room: roomOfCell(h.c, h.r),
-    x: ((h.c + 0.5) / BOARD_COLS) * 100,
-    y: ((h.r + 0.5) / BOARD_ROWS) * 100,
-    ...(h.off ? { off: true } : {}),
-  }));
+export function tilesFromHouses(houses: HouseCell[], defs: RoomDef[] = DEFAULT_ROOM_DEFS): Tile[] {
+  return houses.map((h, id) => {
+    const room = roomOfCellInDefs(defs, h.c, h.r);
+    return {
+      id, c: h.c, r: h.r, room: room >= 0 ? room : 4,
+      x: ((h.c + 0.5) / BOARD_COLS) * 100,
+      y: ((h.r + 0.5) / BOARD_ROWS) * 100,
+      ...(h.off || room < 0 ? { off: true } : {}),
+    };
+  });
 }
 export function tilesFor(st: S): Tile[] {
-  const houses = normalizeHouses(st?.houses);
-  return houses ? tilesFromHouses(houses) : TILES;
+  const defs = roomDefsFor(st);
+  const houses = normalizeHouses(st?.houses, defs);
+  return houses ? tilesFromHouses(houses, defs) : buildTiles(defs);
+}
+// Cômodos que valem para o jogo: de pé e com pelo menos uma casa
+// ligada para pisar. Crime, provas e sorteios só caem neles —
+// cômodo removido (ou sem casa) nunca recebe prova nem peão.
+export function playableRooms(st: S): number[] {
+  const defs = roomDefsFor(st);
+  const withTile = new Set(tilesFor(st).filter((t) => !t.off).map((t) => t.room));
+  return defs.map((_, i) => i).filter((i) => !defs[i]?.removed && withTile.has(i));
 }
 export const DOORS = [
   { id: "d1", a: 0, b: 11, combo: [3, 6] },
@@ -160,11 +272,20 @@ function tilesInRoom(st: S, room: number): Tile[] {
   return tilesFor(st).filter((t) => t.room === room && !t.off);
 }
 function setRoom(st: S, p: S, room: number) {
-  p.room = room;
   const tiles = tilesInRoom(st, room);
-  if (tiles.length) p.tile = tiles[Math.floor(Math.random() * tiles.length)]?.id;
+  if (tiles.length) {
+    p.room = room;
+    p.tile = tiles[Math.floor(Math.random() * tiles.length)]?.id;
+    return;
+  }
+  const any = tilesFor(st).filter((t) => !t.off);
+  const tile = any[Math.floor(Math.random() * any.length)];
+  if (tile) { p.tile = tile.id; p.room = tile.room; }
 }
-const randomRoom = () => Math.floor(Math.random() * ROOMS.length);
+const randomRoom = (st: S) => {
+  const rooms = playableRooms(st);
+  return rooms[Math.floor(Math.random() * rooms.length)] ?? 4;
+};
 
 // ---------------------------------------------------------------- cards
 type CardDef = { name: string; text: string; kind: "acao" | "acao-resposta"; role?: string; target?: "outro" | "dois" | "suspeito"; copies: number };
@@ -393,8 +514,8 @@ export function detectiveQuestion(st: S, target: S): string {
   return (DETECTIVE_QUESTIONS[idx] as string)
     .replaceAll("{nome}", target.name)
     .replaceAll("{personalidade}", target.personality ?? "esse personagem")
-    .replaceAll("{comodo}", ROOMS[target.room] ?? "mansão")
-    .replaceAll("{crime}", ROOMS[st.crimeRoom] ?? "mansão");
+    .replaceAll("{comodo}", roomName(st, target.room) ?? "mansão")
+    .replaceAll("{crime}", roomName(st, st.crimeRoom) ?? "mansão");
 }
 // Who still sits for interrogation this round: every suspect, one by
 // one — except the interrogator, whoever is jailed, and the suspended
@@ -421,7 +542,7 @@ function newProof(st: S, def: string, room: number, original: boolean, behindDoo
 }
 
 // ---------------------------------------------------------------- setup
-export function freshLobby(hostName: string, houses?: S): S {
+export function freshLobby(hostName: string, houses?: S, rooms?: S): S {
   const host = makePlayer(hostName, false, true);
   return {
     phase: "lobby", round: 0, totalRounds: 0, seq: 0,
@@ -437,7 +558,8 @@ export function freshLobby(hostName: string, houses?: S): S {
     votes: {}, voteEvent: null, extraRoundUsed: false, extraRound: false,
     endRoundEffects: [], darkRoomNext: false, winner: null, arrestedId: null,
     finalStory: null, wantsVote: {}, falseTestimonyNext: false,
-    houses: normalizeHouses(houses),
+    houses: normalizeHouses(houses, normalizeRoomDefs(rooms) ?? DEFAULT_ROOM_DEFS),
+    roomDefs: normalizeRoomDefs(rooms),
   };
 }
 export function makePlayer(name: string, bot: boolean, host = false) {
@@ -482,7 +604,7 @@ export function startMatch(st: S) {
       p.cred = p.initialRoll;
     }
   });
-  st.crimeRoom = randomRoom();
+  st.crimeRoom = randomRoom(st);
   for (const p of st.players) {
     if (p.room === st.crimeRoom) {
       p.visitedCrime = true;
@@ -493,7 +615,7 @@ export function startMatch(st: S) {
   // (Yuri: sem porta como barreira — só os quadrados de dentro)
   st.proofs = [];
   const proofDefs = shuffle(Object.keys(PROOF_DEFS));
-  const roomsForProofs = shuffle(ROOMS.map((_, i) => i)).slice(0, n - 1);
+  const roomsForProofs = shuffle(playableRooms(st)).slice(0, n - 1);
   roomsForProofs.forEach((room: number, i: number) => {
     newProof(st, proofDefs[i % proofDefs.length] as string, room, true);
   });
@@ -523,7 +645,7 @@ export function startMatch(st: S) {
   }
   st.starterId = (pool[0] ?? others[0])?.id;
   const starter = playerById(st, st.starterId);
-  log(st, `A partida começou na mansão. ${det?.name} é o Detetive. O crime aconteceu em ${ROOMS[st.crimeRoom]}. São ${st.totalRounds} rodadas e ${n - 1} provas escondidas.`, "event");
+  log(st, `A partida começou na mansão. ${det?.name} é o Detetive. O crime aconteceu em ${roomName(st, st.crimeRoom)}. São ${st.totalRounds} rodadas e ${n - 1} provas escondidas.`, "event");
   for (const p of st.players) {
     const info = personalityInfo(p.personality);
     if (info) log(st, `🎭 ${p.name} interpreta ${info.name} ${info.icon} — ${info.trait}`);
@@ -756,7 +878,7 @@ function resolveArrest(st: S, arrested: S) {
   }
   const delivered = st.proofs.filter((pr: S) => pr.status === "detective").length;
   st.finalStory =
-    `Na mansão, o crime aconteceu em ${ROOMS[st.crimeRoom]}. ${detective(st)?.name} conduziu a investigação por ${st.round} rodada(s), ` +
+    `Na mansão, o crime aconteceu em ${roomName(st, st.crimeRoom)}. ${detective(st)?.name} conduziu a investigação por ${st.round} rodada(s), ` +
     `reuniu ${delivered} prova(s) entregue(s) e, no fim, prendeu ${arrested.name} (${arrested.personality}), a pessoa de menor credibilidade. ` +
     (st.winner === "detetive"
       ? `Era mesmo o Assassino. Caso encerrado.`
@@ -833,7 +955,7 @@ function resolveEvent(st: S, def: string, drawer: S) {
       log(st, "Apagão! Na próxima rodada ninguém usa carta de Ação (Resposta ainda vale).", "bad");
       break;
     case "barulho":
-      for (const p of st.players) if (!p.jailed) setRoom(st, p, randomRoom());
+      for (const p of st.players) if (!p.jailed) setRoom(st, p, randomRoom(st));
       log(st, "Todos se espalharam pela mansão com o barulho estranho.");
       break;
     case "pista_perdida": {
@@ -886,10 +1008,10 @@ function resolveEvent(st: S, def: string, drawer: S) {
       for (const p of suspects(st)) applyCred(st, p, Math.random() < 0.5 ? 1 : -1, "Rumores Espalhados");
       break;
     case "porta_trancada": {
-      const room = randomRoom();
+      const room = randomRoom(st);
       const trapped = st.players.filter((p: S) => p.room === room);
       for (const p of trapped) p.lockedRound = st.round;
-      log(st, `A porta de ${ROOMS[room]} trancou! ${trapped.length ? trapped.map((p: S) => p.name).join(", ") + " fica(m) preso(s) lá nesta rodada." : "Ninguém estava lá dentro."}`, "bad");
+      log(st, `A porta de ${roomName(st, room)} trancou! ${trapped.length ? trapped.map((p: S) => p.name).join(", ") + " fica(m) preso(s) lá nesta rodada." : "Ninguém estava lá dentro."}`, "bad");
       break;
     }
     case "mudanca_entrevista":
@@ -947,7 +1069,7 @@ function resolveEvent(st: S, def: string, drawer: S) {
       if (min && min.proofs.length) {
         const oldId = min.proofs.shift();
         const old = st.proofs.find((x: S) => x.id === oldId);
-        if (old) { old.status = "hidden"; old.holder = null; old.room = randomRoom(); }
+        if (old) { old.status = "hidden"; old.holder = null; old.room = randomRoom(st); }
         const hidden = st.proofs.filter((pr: S) => pr.status === "hidden");
         const pr = pick(hidden);
         if (pr) { pr.status = "carried"; pr.holder = min.id; pr.found = true; min.proofs.push(pr.id); }
@@ -959,7 +1081,7 @@ function resolveEvent(st: S, def: string, drawer: S) {
       for (const p of st.players) log(st, `${p.name} declarou: ${p.proofs.length ? "“Carrego uma prova importante.”" : "“Não carrego prova nenhuma.”"}`);
       break;
     case "pista_final": {
-      const room = randomRoom();
+      const room = randomRoom(st);
       newProof(st, pick(Object.keys(PROOF_DEFS)) as string, room, false);
       log(st, `Uma pista final apareceu escondida em algum cômodo da mansão.`);
       break;
@@ -1015,7 +1137,7 @@ function playActionCard(st: S, p: S, def: string, targetId?: string, target2Id?:
       log(st, `${p.name} usou Manipulação: credibilidade congelada nesta rodada.`);
       break;
     case "substituicao": case "troca_lugares":
-      if (target) { [p.room, target.room] = [target.room, p.room]; [p.tile, target.tile] = [target.tile, p.tile]; log(st, `${p.name} trocou de lugar com ${target.name}: agora está em ${ROOMS[p.room]}.`); }
+      if (target) { [p.room, target.room] = [target.room, p.room]; [p.tile, target.tile] = [target.tile, p.tile]; log(st, `${p.name} trocou de lugar com ${target.name}: agora está em ${roomName(st, p.room)}.`); }
       break;
     case "fuga":
       p.silencedUntil = -1; p.blockedRound = -1; p.lockedRound = -1;
@@ -1067,7 +1189,7 @@ function playActionCard(st: S, p: S, def: string, targetId?: string, target2Id?:
       const proofId = p.proofs.shift();
       if (proofId) {
         const pr = st.proofs.find((x: S) => x.id === proofId);
-        if (pr) { pr.status = "hidden"; pr.holder = null; pr.room = randomRoom(); pr.behindDoor = null; }
+        if (pr) { pr.status = "hidden"; pr.holder = null; pr.room = randomRoom(st); pr.behindDoor = null; }
         log(st, `${p.name} escondeu uma prova em algum cômodo da mansão.`);
       } else log(st, `${p.name} não carregava prova para esconder.`);
       break;
@@ -1107,7 +1229,7 @@ function playActionCard(st: S, p: S, def: string, targetId?: string, target2Id?:
       break;
     }
     case "forjar_prova": {
-      const room = randomRoom();
+      const room = randomRoom(st);
       newProof(st, pick(Object.keys(PROOF_DEFS)) as string, room, false);
       log(st, `Uma pista nova apareceu escondida na mansão... será verdadeira?`);
       break;
@@ -1159,7 +1281,7 @@ function playActionCard(st: S, p: S, def: string, targetId?: string, target2Id?:
         const proofId = other.proofs.shift();
         if (proofId) {
           const pr = st.proofs.find((x: S) => x.id === proofId);
-          if (pr) { pr.status = "hidden"; pr.holder = null; pr.room = randomRoom(); }
+          if (pr) { pr.status = "hidden"; pr.holder = null; pr.room = randomRoom(st); }
         }
       }
       log(st, "Última Reviravolta: todos perderam uma prova, que voltou escondida à mansão.", "event");
@@ -1232,7 +1354,7 @@ function maybeEncounter(st: S, p: S) {
   if (other) {
     st.turnStep = "encontro";
     st.encounterWith = other.id;
-    log(st, `${p.name} cruzou com ${other.name} em ${ROOMS[p.room]}! ${p.name} clica para rolar os dados do encontro.`, "event");
+    log(st, `${p.name} cruzou com ${other.name} em ${roomName(st, p.room)}! ${p.name} clica para rolar os dados do encontro.`, "event");
   } else {
     st.turnStep = "acao";
     st.encounterWith = null;
@@ -1245,25 +1367,25 @@ function encounter(st: S, p: S) {
   const mine = d6(), theirs = d6();
   setDice(st, "Confronto na mansão", [{ name: p.name, value: mine }, { name: other.name, value: theirs }],
     mine === theirs ? "Empate: ninguém ganha influência." : `${mine > theirs ? p.name : other.name} tirou o maior dado e ganhou a influência.`,
-    { kind: "confronto", winnerName: mine === theirs ? null : mine > theirs ? p.name : other.name, room: ROOMS[p.room] });
+    { kind: "confronto", winnerName: mine === theirs ? null : mine > theirs ? p.name : other.name, room: roomName(st, p.room) });
   // Com quem cada prova está é segredo (Yuri): só aparece no
   // confronto, para os dois que estão no mesmo cômodo — aviso
   // secreto para cada um, nunca anúncio para a mesa toda.
   if (mine === theirs) {
-    log(st, `Encontro em ${ROOMS[p.room]}: ${p.name} (${mine}) e ${other.name} (${theirs}) empataram nos dados — ninguém ganha influência.`);
+    log(st, `Encontro em ${roomName(st, p.room)}: ${p.name} (${mine}) e ${other.name} (${theirs}) empataram nos dados — ninguém ganha influência.`);
     if (other.proofs.length) { p.knownProofs = p.knownProofs ?? {}; p.knownProofs[other.id] = other.proofs[0]; }
     if (p.proofs.length) { other.knownProofs = other.knownProofs ?? {}; other.knownProofs[p.id] = p.proofs[0]; }
     notice(p, other.proofs.length
-      ? `No confronto em ${ROOMS[p.room]}, você viu: ${other.name} carrega uma prova.`
-      : `No confronto em ${ROOMS[p.room]}, você viu: ${other.name} não carrega prova.`);
+      ? `No confronto em ${roomName(st, p.room)}, você viu: ${other.name} carrega uma prova.`
+      : `No confronto em ${roomName(st, p.room)}, você viu: ${other.name} não carrega prova.`);
     notice(other, p.proofs.length
-      ? `No confronto em ${ROOMS[p.room]}, você viu: ${p.name} carrega uma prova.`
-      : `No confronto em ${ROOMS[p.room]}, você viu: ${p.name} não carrega prova.`);
+      ? `No confronto em ${roomName(st, p.room)}, você viu: ${p.name} carrega uma prova.`
+      : `No confronto em ${roomName(st, p.room)}, você viu: ${p.name} não carrega prova.`);
     return;
   }
   const winner = mine > theirs ? p : other;
   const loser = mine > theirs ? other : p;
-  log(st, `Encontro em ${ROOMS[p.room]}: ${p.name} tirou ${mine}, ${other.name} tirou ${theirs}. ${winner.name} ganhou a influência.`);
+  log(st, `Encontro em ${roomName(st, p.room)}: ${p.name} tirou ${mine}, ${other.name} tirou ${theirs}. ${winner.name} ganhou a influência.`);
   if (loser.proofs.length) {
     const proofId = loser.proofs.shift();
     winner.proofs.push(proofId);
@@ -1271,10 +1393,10 @@ function encounter(st: S, p: S) {
     if (pr) { pr.holder = winner.id; pr.found = true; if (winner.id === st.detectiveId) { pr.status = "detective"; winner.proofs = winner.proofs.filter((id: string) => id !== proofId); } }
     const proofName = pr ? (PROOF_DEFS[pr.def]?.name ?? "uma prova") : "uma prova";
     loser.knownProofs = loser.knownProofs ?? {}; loser.knownProofs[winner.id] = proofId;
-    notice(winner, `No confronto em ${ROOMS[p.room]}, ${loser.name} carregava ${proofName} — agora está com você.`);
-    notice(loser, `No confronto em ${ROOMS[p.room]}, ${winner.name} viu ${proofName} com você e ficou com ela.`);
+    notice(winner, `No confronto em ${roomName(st, p.room)}, ${loser.name} carregava ${proofName} — agora está com você.`);
+    notice(loser, `No confronto em ${roomName(st, p.room)}, ${winner.name} viu ${proofName} com você e ficou com ela.`);
   } else {
-    notice(winner, `No confronto em ${ROOMS[p.room]}, você viu: ${loser.name} não carrega prova.`);
+    notice(winner, `No confronto em ${roomName(st, p.room)}, você viu: ${loser.name} não carrega prova.`);
   }
 }
 export function addRobot(st: S) {
@@ -1309,9 +1431,12 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         // Editor de casas: quem criou a mesa aplica o campo
         // editado enquanto está na sala de espera; valendo para
         // todos os jogadores e para a TV.
-        if (st.phase !== "lobby") return "As casas novas valem na próxima mesa — nesta, a partida já começou.";
-        st.houses = normalizeHouses(a.houses);
-        log(st, st.houses ? "O campo foi editado no editor de casas: as casas novas já valem nesta mesa." : "O campo voltou às casas do desenho padrão.");
+        if (st.phase !== "lobby") return "Casas e cômodos novos valem na próxima mesa — nesta, a partida já começou.";
+        if (a.rooms !== undefined) st.roomDefs = normalizeRoomDefs(a.rooms);
+        st.houses = normalizeHouses(a.houses, roomDefsFor(st));
+        log(st, st.houses || st.roomDefs
+          ? "O campo foi editado no Modo Desenvolvedor Visual: casas e cômodos novos já valem nesta mesa, para todos e para a TV."
+          : "O campo voltou ao desenho padrão da arte.");
       }
       if (type === "setDetective") {
         if (st.phase !== "lobby") return "A partida já começou.";
@@ -1423,8 +1548,8 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       p.tile = destTile;
       p.room = dest;
       log(st, from === dest
-        ? `${p.name}, ${p.personality ?? "o convidado"}, andou pelas casas marrons e ficou em ${ROOMS[dest]}.`
-        : `${p.name}, ${p.personality ?? "o convidado"}, andou pelas casas marrons de ${ROOMS[from]} até ${ROOMS[dest]}.`);
+        ? `${p.name}, ${p.personality ?? "o convidado"}, andou pelas casas marrons e ficou em ${roomName(st, dest)}.`
+        : `${p.name}, ${p.personality ?? "o convidado"}, andou pelas casas marrons de ${roomName(st, from)} até ${roomName(st, dest)}.`);
       if (dest === st.crimeRoom && !p.visitedCrime) {
         p.visitedCrime = true;
         applyCred(st, p, -3, "entrou na cena do crime");
@@ -1441,7 +1566,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       const pr = st.proofs.find((x: S) => x.status === "hidden" && x.room === p.room);
       if (!pr) { maybeEncounter(st, p); return null; }
       if (a.skip) {
-        log(st, `${p.name} viu algo suspeito em ${ROOMS[p.room]}, mas preferiu não investigar.`);
+        log(st, `${p.name} viu algo suspeito em ${roomName(st, p.room)}, mas preferiu não investigar.`);
         maybeEncounter(st, p); return null;
       }
       if (st.darkRoomNext) {
@@ -1456,10 +1581,10 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         setDice(st, "Pista na mansão", [{ name: p.name, value: roll }],
           ok ? `${p.name} desbloqueou a pista!` : `Precisava ${def?.req}. A pista continua escondida desta vez.`,
           { kind: "pista", winnerName: ok ? p.name : null,
-            proof: ok ? { forId: p.id, name: def?.name, req: def?.req, room: ROOMS[p.room], unlocked: true }
-                      : { forId: p.id, name: null, req: def?.req, room: ROOMS[p.room], unlocked: false } });
+            proof: ok ? { forId: p.id, name: def?.name, req: def?.req, room: roomName(st, p.room), unlocked: true }
+                      : { forId: p.id, name: null, req: def?.req, room: roomName(st, p.room), unlocked: false } });
         if (!ok) {
-          log(st, `${p.name} investigou em ${ROOMS[p.room]}, tirou ${roll} (precisava ${def?.req}) e não conseguiu a prova.`, "bad");
+          log(st, `${p.name} investigou em ${roomName(st, p.room)}, tirou ${roll} (precisava ${def?.req}) e não conseguiu a prova.`, "bad");
           maybeEncounter(st, p); return null;
         }
       }
@@ -1467,11 +1592,11 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       pr.behindDoor = null;
       if (p.id === st.detectiveId) {
         pr.status = "detective"; pr.holder = p.id; pr.room = null;
-        log(st, `${p.name}, o Detetive, encontrou a prova ${PROOF_DEFS[pr.def]?.name} em ${ROOMS[p.room]}.`, "good");
+        log(st, `${p.name}, o Detetive, encontrou a prova ${PROOF_DEFS[pr.def]?.name} em ${roomName(st, p.room)}.`, "good");
       } else {
         pr.status = "carried"; pr.holder = p.id; pr.room = null;
         p.proofs.push(pr.id);
-        log(st, `${p.name} encontrou uma prova em ${ROOMS[p.room]} e está carregando escondida. Cruzar com alguém agora é perigoso!`, "good");
+        log(st, `${p.name} encontrou uma prova em ${roomName(st, p.room)} e está carregando escondida. Cruzar com alguém agora é perigoso!`, "good");
         notice(p, `Você achou a prova: ${PROOF_DEFS[pr.def]?.name}. Entregue ao Detetive na interrogação por +1, ou esconda.`);
       }
       maybeEncounter(st, p);
@@ -1554,7 +1679,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       st.interrogatedIds.push(target.id);
       target.interrogateNext = false;
       const falseDet = st.detectiveId !== st.originalDetectiveId;
-      log(st, `🪑 ${target.name} (${target.personality}) sentou para o interrogatório em ${ROOMS[target.room]}. ${st.interrogatedIds.length} de ${st.interrogatedIds.length + st.interrogationQueue.length} interrogado(s) nesta rodada.`, "event");
+      log(st, `🪑 ${target.name} (${target.personality}) sentou para o interrogatório em ${roomName(st, target.room)}. ${st.interrogatedIds.length} de ${st.interrogatedIds.length + st.interrogationQueue.length} interrogado(s) nesta rodada.`, "event");
       // One fresh card from the top of the shuffled Detective deck
       // for THIS player — flipped in front of the table and applied
       // to him. The Detective never chooses which card comes.
@@ -1626,7 +1751,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       } else if (a.choice === "esconder" && p.proofs.length) {
         const proofId = p.proofs.shift();
         const pr = st.proofs.find((x: S) => x.id === proofId);
-        const room = typeof a.room === "number" && a.room >= 0 && a.room < ROOMS.length ? a.room : p.room;
+        const room = typeof a.room === "number" && playableRooms(st).includes(a.room) ? a.room : p.room;
         if (pr) { pr.status = "hidden"; pr.holder = null; pr.room = room; pr.behindDoor = null; }
         log(st, `${p.name} não entregou nada ao Detetive... e escondeu uma prova em algum cômodo.`);
       } else if (!answer) {
@@ -1782,7 +1907,7 @@ export function botStep(st: S): boolean {
         "Pergunte aos outros. Alguém aqui está mentindo, e não sou eu.",
         "Eu só quero sair desta mansão com a minha credibilidade inteira.",
       ];
-      doAct(st, p, "interrogationAnswer", { choice, room: randomRoom(), text: pick(answers) });
+      doAct(st, p, "interrogationAnswer", { choice, room: randomRoom(st), text: pick(answers) });
       return true;
     }
     case "descarte": {
@@ -1843,8 +1968,9 @@ export function viewFor(st: S, me: S) {
   const actor = currentActor(st);
   return {
     phase: st.phase, round: st.round, totalRounds: st.totalRounds,
-    direction: st.direction, crimeRoom: st.crimeRoom, rooms: ROOMS,
-    doors: [], tiles: tilesFor(st), housesEdited: !!normalizeHouses(st.houses), hostId: st.hostId, detectiveId: st.detectiveId,
+    direction: st.direction, crimeRoom: st.crimeRoom, rooms: roomDefsFor(st).map((d) => d.name),
+    roomDefs: normalizeRoomDefs(st.roomDefs), roomsEdited: !!normalizeRoomDefs(st.roomDefs),
+    doors: [], tiles: tilesFor(st), housesEdited: !!normalizeHouses(st.houses, roomDefsFor(st)), hostId: st.hostId, detectiveId: st.detectiveId,
     originalDetectiveId: st.originalDetectiveId, suspendedId: suspendedId(st),
     detectiveChoice: st.detectiveChoice, starterId: st.starterId,
     roundStarterId: st.roundStarterId ?? null, drawerId: st.drawerId,

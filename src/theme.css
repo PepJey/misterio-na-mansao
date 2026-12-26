@@ -1826,3 +1826,74 @@ html, body { overflow-x: clip; }
   left: calc(100% - 14px); bottom: 42%;
   max-width: clamp(128px, calc(var(--land-h) * .4), 230px);
 }
+
+/* ================================================================
+   Editor de cômodos (Modo Desenvolvedor Visual): cada cômodo da
+   arte deitada é uma peça separada — tocar seleciona, arrastar
+   move, removido fica riscado no vão escuro.
+   ================================================================ */
+.house-editor-board {
+  position: absolute; inset: 0; margin: auto; min-height: 0;
+  width: min(100%, 66dvw);
+}
+.room-editor-piece {
+  position: absolute; z-index: 3; padding: 0; margin: 0;
+  background: transparent; cursor: grab; touch-action: none;
+  border: 2px dashed rgba(255, 232, 190, .35);
+  display: grid; place-items: start center;
+}
+.room-editor-piece.is-selected {
+  border: 3px solid #22c55e; z-index: 4;
+  background: rgba(34, 197, 94, .14);
+}
+.room-editor-piece.is-removed { border-color: rgba(224, 82, 74, .8); }
+.room-editor-label {
+  margin-top: 3px; pointer-events: none; white-space: nowrap;
+  font-family: var(--font-display); font-weight: 900;
+  font-size: clamp(8px, 1.35vw, 13px); letter-spacing: .06em;
+  text-transform: uppercase; color: #f3e5c3;
+  background: rgba(18, 11, 5, .82); border: 1px solid rgba(201, 162, 39, .65);
+  border-radius: 6px; padding: 1px 6px;
+}
+.room-editor-piece.is-removed .room-editor-label {
+  color: #ffb3ab; border-color: rgba(224, 82, 74, .8);
+  text-decoration: line-through;
+}
+.room-editor-picker {
+  display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0.4rem 0;
+}
+.room-editor-removed-btn { opacity: .65; text-decoration: line-through; }
+
+/* Editor no telefone com o jogo girado na tela: a janela continua
+   em pé para as media queries, mas o desenho local é deitado.
+   Sem isto, as regras de tela estreita empilham prévia e controles
+   na mesma coluna, a linha dos controles toma a altura toda e a
+   prévia (casas/cômodos) colapsa para zero — folha preta. Dentro
+   da casca girada vale a mesma disposição do PC/telefone virado:
+   prévia à esquerda, controles à direita, uma linha só. */
+.forced-landscape-shell .layout-editor-body {
+  grid-template-columns: minmax(0, 1fr) minmax(262px, 312px);
+  grid-template-rows: minmax(0, 1fr);
+}
+.forced-landscape-shell .layout-editor-preview { grid-column: 1; grid-row: 1; }
+.forced-landscape-shell .layout-editor-controls {
+  grid-column: 2; grid-row: 1;
+  border-left: 1px solid var(--border); border-top: none;
+}
+/* Telefone em pé sem giro (Voltar ao normal): prévia em cima com
+   altura garantida, controles embaixo rolando. */
+@media (orientation: portrait) and (max-width: 760px) {
+  .layout-editor-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 46%) minmax(0, 54%);
+  }
+  .layout-editor-preview { grid-column: 1; grid-row: 1; }
+  .layout-editor-controls { grid-column: 1; grid-row: 2; }
+}
+/* Folha dos editores de casas/cômodos: altura pela proporção da
+   arte (nunca estica), largura cabendo na prévia e na altura
+   deitada — igual no PC, no telefone e na TV. */
+.house-editor-board {
+  height: auto;
+  width: min(100%, calc(var(--land-h) * 1.45));
+}
