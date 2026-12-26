@@ -1,4 +1,5 @@
-// Imagens do jogo (mapa oficial da mansão, salão e Detetive).
+// Imagens e áudios do jogo (mapa oficial da mansão, salão,
+// Detetive e cenas sonoras com emoção aprovadas pelo Yuri).
 // Elas viajam em assets.js como texto base64 (o repositório foi
 // enviado por uma rota que só aceita arquivos de texto) e são
 // carregadas antes do app.js pelo index.html. As fontes em base64
@@ -18,3 +19,18 @@ export const characterImgs: string[] = Array.from({ length: 10 }, (_, i) => asse
 
 // Arte da votação final: Detetive de costas olhando a fileira.
 export const votacaoImg = assets?.votacao ?? "";
+
+// Áudios novos com emoção (Yuri, 2026-12-26): entram um pouco mais
+// rápidos (sceneAudio.ts) e as narrações antigas saíram do jogo.
+export const audioClips = {
+  inicioRodada: assets?.audioInicioRodada ?? "",
+  votacaoFinal: assets?.audioVotacaoFinal ?? "",
+  prisao: assets?.audioPrisao ?? "",
+  pistaEncontrada: assets?.audioPistaEncontrada ?? "",
+  intervencao: assets?.audioIntervencao ?? "",
+  vitoriaDetetive: assets?.audioVitoriaDetetive ?? "",
+  vitoriaAssassino: assets?.audioVitoriaAssassino ?? "",
+  confrontoEmocao: assets?.audioConfrontoEmocao ?? "",
+  interrogacaoEmocao: assets?.audioInterrogacaoEmocao ?? "",
+  eventoEmocao: assets?.audioEventoEmocao ?? "",
+};

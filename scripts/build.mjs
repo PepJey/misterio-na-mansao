@@ -5,7 +5,7 @@ import tailwind from "bun-plugin-tailwind";
 
 const root = new URL("..", import.meta.url).pathname;
 
-// assets.js: imagens em base64 (fontes de texto em assets-src/)
+// assets.js: imagens e áudios em base64 (fontes de texto em assets-src/)
 const img = (file, mime) =>
   `data:${mime};base64,` + readFileSync(`${root}assets-src/${file}.base64.txt`, "utf8").replace(/\s/g, "");
 writeFileSync(
@@ -16,6 +16,16 @@ writeFileSync(
     detetive: img("detetive.webp", "image/webp"),
     campo: img("campo-iso.webp", "image/webp"),
     votacao: img("votacao-fundo.webp", "image/webp"),
+    audioInicioRodada: img("audio-01-inicio-rodada.mp3", "audio/mpeg"),
+    audioVotacaoFinal: img("audio-05-votacao-final.mp3", "audio/mpeg"),
+    audioPrisao: img("audio-06-prisao.mp3", "audio/mpeg"),
+    audioPistaEncontrada: img("audio-07-pista-encontrada.mp3", "audio/mpeg"),
+    audioIntervencao: img("audio-08-intervencao.mp3", "audio/mpeg"),
+    audioVitoriaDetetive: img("audio-09-vitoria-detetive.mp3", "audio/mpeg"),
+    audioVitoriaAssassino: img("audio-10-vitoria-assassino.mp3", "audio/mpeg"),
+    audioConfrontoEmocao: img("audio-11-confronto-emocao.mp3", "audio/mpeg"),
+    audioInterrogacaoEmocao: img("audio-12-interrogacao-emocao.mp3", "audio/mpeg"),
+    audioEventoEmocao: img("audio-13-evento-emocao.mp3", "audio/mpeg"),
     ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`comodo${i}`, img(`comodo-${i}.webp`, "image/webp")])),
     ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`personagem${i}`, img(`personagem-${i}.webp`, "image/webp")])),
   }) + ";\n",

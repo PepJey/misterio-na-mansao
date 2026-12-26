@@ -1,6 +1,6 @@
-import { mansaoImg, mapaImg, detetiveImg } from "./assets";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { mansaoImg, mapaImg, detetiveImg } from "./assets";
 import { api } from "./onlineApi";
 import { MansionBoardArt, MAP_ASPECT, roomDefsOrDefault } from "./boardArt";
 import {
@@ -15,10 +15,9 @@ const FIELDS = {
   act: { text: { maxLength: 400 }, reason: { maxLength: 280 } },
 };
 import {
-  classifyVoice, selectNarratorVoice, voiceKey, NARRATOR_TEST_PHRASE,
-  splitNarration, deliveryFor,
-  type VoiceLike,
-} from "./narratorVoice";
+  playSceneClip, stopSceneClips, SCENE_CLIP_LABELS, SCENE_CLIP_RATE,
+  type SceneClipKey,
+} from "./sceneAudio";
 import { noirMusic, duckMusicForSpeech, resetSpeechDuck } from "./noirMusic";
 import { AnimatedTitle, SceneOverlay, CharacterCorner, CharacterFace, DetectivePhrases, ChatTabs, ConfrontoActors, VotingScene } from "./scenes";
 
@@ -1129,151 +1128,95 @@ function AppScreens({ horizontal, layout, savedLayout, onEditLayout }: S) {
 }
 
 
-// ------------------------------------------------------------------ narration
-// Spoken narration in a deep, calm, serious male voice — Nanami /
-// Dumbledore style (style only, never a clone of a dubber). The voice
-// selector in narratorVoice.ts never auto-picks a known-female voice
-// (the old fallback grabbed the female Google voice on Android); with
-// no male pt voice on the device it drops the pitch hard and the voice
-// panel warns about it. Only public biography entries are narrated —
-// never identities, hands or hidden proofs.
-function narrationText(text: string): string {
-  return text
-    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, "")
-    .replace(/\s*[·—]\s*/g, ", ")
-    .replace(/(\d)\s*-\s*(\d)/g, "$1 e $2")
-    .replace(/([.!?])\s+/g, "$1 ... ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 300);
+// ------------------------------------------------------------------ áudios das cenas
+// Áudios gravados aprovados pelo Yuri (2026-12-26): as versões com
+// emoção entram um pouco mais rápidas (SCENE_CLIP_RATE) e as antigas
+// saíram — não existe mais narração por voz do aparelho/TTS. Cada
+// cena nova da história no bate-papo dispara o áudio daquela cena,
+// em fila, sem sobrepor e sem repetir o que já tinha acontecido
+// antes de abrir a mesa.
+function clipForStoryScene(scene: S): SceneClipKey | null {
+  if (!scene || scene.kind !== "historia") return null;
+  if (scene.mode === "final") return "prisao";
+  if (scene.mode === "votacao" && /Votação final/i.test(scene.title)) return "votacaoFinal";
+  if (scene.mode === "interrogacao" && /Acabou a brincadeira/i.test(scene.title)) return "interrogacaoEmocao";
+  if (scene.mode === "evento") return "eventoEmocao";
+  if (scene.confronto || scene.mode === "rebate") return "confrontoEmocao";
+  if (scene.mode === "pista" && /encontrou|descobriu|desbloqueou/i.test(`${scene.title} ${scene.outcome}`)) return "pistaEncontrada";
+  if (/^Rodada \d+/i.test(scene.title)) return "inicioRodada";
+  return null;
 }
-function useNarration(st: S) {
-  const [on, setOn] = useState(() => { try { return localStorage.getItem("mansao-narracao") === "1"; } catch { return false; } });
-  const [voices, setVoices] = useState<VoiceLike[]>([]);
-  const [savedKey, setSavedKey] = useState<string | null>(() => {
-    try { return localStorage.getItem("mansao-voz-narrador"); } catch { return null; }
-  });
-  const lastSeq = useRef<number | null>(null);
-  const voicesRef = useRef<VoiceLike[]>([]);
-  const savedRef = useRef<string | null>(savedKey);
-  savedRef.current = savedKey;
-
-  // Device voices load asynchronously (voiceschanged), especially on
-  // Android; keep listening and retry briefly so the male voice is
-  // found before the first line is spoken.
-  useEffect(() => {
-    if (!("speechSynthesis" in window)) return;
-    const load = () => {
-      const list = window.speechSynthesis.getVoices().map((v) => ({
-        name: v.name, lang: v.lang, localService: v.localService, default: v.default,
-      }));
-      if (list.length) { voicesRef.current = list; setVoices(list); }
-    };
-    load();
-    window.speechSynthesis.addEventListener?.("voiceschanged", load);
-    const timers = [300, 900, 2000].map((ms) => setTimeout(load, ms));
-    return () => {
-      window.speechSynthesis.removeEventListener?.("voiceschanged", load);
-      timers.forEach(clearTimeout);
-    };
-  }, []);
-
-  const selection = selectNarratorVoice(voices, savedKey);
-
-  const speakNow = (text: string) => {
+function useSceneAudio(st: S) {
+  const [on, setOn] = useState(() => {
     try {
-      const clean = narrationText(text);
-      if (!clean || !("speechSynthesis" in window)) return;
-      const sel = selectNarratorVoice(voicesRef.current, savedRef.current);
-      const real = sel.voice
-        ? window.speechSynthesis.getVoices()
-            .find((v) => v.name === sel.voice!.name && v.lang === sel.voice!.lang)
-        : undefined;
-      // Human delivery: short chained phrases with natural pauses
-      // between them, tone shifting with the moment (suspense at the
-      // Event, tension at an arrest, solemnity at the final story) —
-      // never one giant robotic read.
-      const delivery = deliveryFor(clean, { pitch: sel.pitch, rate: sel.rate });
-      for (const phrase of splitNarration(clean)) {
-        const u = new SpeechSynthesisUtterance(phrase);
-        u.lang = sel.voice?.lang?.toLowerCase().startsWith("pt") ? sel.voice.lang : "pt-BR";
-        if (real) u.voice = real;
-        u.pitch = delivery.pitch;
-        u.rate = delivery.rate;
-        u.onstart = () => duckMusicForSpeech(true);
-        u.onend = () => duckMusicForSpeech(false);
-        u.onerror = () => duckMusicForSpeech(false);
-        window.speechSynthesis.speak(u);
-      }
-    } catch { /* narration is optional */ }
+      const saved = localStorage.getItem("mansao-audios-cenas");
+      if (saved !== null) return saved === "1";
+      return localStorage.getItem("mansao-narracao") === "1";
+    } catch { return false; }
+  });
+  const seenStorySeq = useRef<number | null>(null);
+  const seenPauseKey = useRef<string>("");
+  const seenFinalKey = useRef<string>("");
+  const play = (key: SceneClipKey) => {
+    void playSceneClip(key, {
+      onStart: () => duckMusicForSpeech(true),
+      onEnd: () => duckMusicForSpeech(false),
+    });
   };
-  const speak = (text: string) => {
-    // Voices not loaded yet: wait for them (briefly) instead of letting
-    // the device default — the female Google voice — speak untreated.
-    if ("speechSynthesis" in window && !voicesRef.current.length) {
-      let done = false;
-      const go = () => { if (!done) { done = true; speakNow(text); } };
-      const onVoices = () => {
-        const list = window.speechSynthesis.getVoices();
-        if (list.length) {
-          voicesRef.current = list.map((v) => ({
-            name: v.name, lang: v.lang, localService: v.localService, default: v.default,
-          }));
-          setVoices(voicesRef.current);
-        }
-        window.speechSynthesis.removeEventListener?.("voiceschanged", onVoices);
-        go();
-      };
-      window.speechSynthesis.addEventListener?.("voiceschanged", onVoices);
-      setTimeout(go, 1200);
+  useEffect(() => {
+    const scenes: S[] = (st?.chat ?? []).filter((m: S) => m.kind === "historia");
+    const maxSeq = scenes.length ? scenes[scenes.length - 1].seq : 0;
+    const pause = st?.intervention;
+    const pauseKey = pause ? `${st.round}-${pause.reason}-${pause.resumeStep}-${(pause.waitingIds ?? []).join(",")}` : "";
+    const finalKey = st?.phase === "fim" && st?.winner ? `${st.round}-${st.winner}-${st.arrestedId ?? ""}` : "";
+    if (seenStorySeq.current === null) {
+      seenStorySeq.current = maxSeq;
+      seenPauseKey.current = pauseKey;
+      seenFinalKey.current = finalKey;
       return;
     }
-    speakNow(text);
-  };
-
-  useEffect(() => {
-    const entries: S[] = st?.biography ?? [];
-    const maxSeq = entries.length ? entries[entries.length - 1].seq : 0;
-    if (lastSeq.current === null) { lastSeq.current = maxSeq; return; }
-    if (!on) { lastSeq.current = maxSeq; return; }
-    const fresh = entries.filter((b: S) => b.seq > (lastSeq.current ?? 0) && b.kind !== "fala");
-    lastSeq.current = maxSeq;
-    // Pouca informação por vez (Yuri): as cenas (rodada, Evento,
-    // carta, interrogação, votação, prisão) já são narradas curtas
-    // pela própria cena — a biografia não repete a mesma coisa por
-    // cima, nem lê credibilidade + Evento + efeito em fila. Da
-    // biografia só sai o beat mais recente, um de cada vez.
-    const spoken = fresh.filter((b: S) => b.kind !== "event"
-      && !/Evento puxado por/i.test(b.text));
-    const last = spoken[spoken.length - 1];
-    if (last && !fresh.some((b: S) => /Evento puxado por/i.test(b.text))) speak(last.text);
+    const fresh = scenes.filter((m: S) => m.seq > (seenStorySeq.current ?? 0));
+    seenStorySeq.current = maxSeq;
+    const pauseIsNew = !!pauseKey && pauseKey !== seenPauseKey.current;
+    seenPauseKey.current = pauseKey;
+    const finalIsNew = !!finalKey && finalKey !== seenFinalKey.current;
+    seenFinalKey.current = finalKey;
+    if (!on) return;
+    for (const scene of fresh) {
+      const clip = clipForStoryScene(scene);
+      if (clip) play(clip);
+      if (scene.mode === "final" && st?.winner) {
+        play(st.winner === "detetive" ? "vitoriaDetetive" : "vitoriaAssassino");
+      }
+    }
+    if (pauseIsNew) play("intervencao");
+    if (finalIsNew && !fresh.some((m: S) => m.mode === "final")) {
+      play("prisao");
+      play(st.winner === "detetive" ? "vitoriaDetetive" : "vitoriaAssassino");
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [st?.biography, on]);
-
+  }, [st?.chat, st?.intervention, st?.phase, st?.winner, on]);
   const toggle = () => {
     const next = !on;
     setOn(next);
-    try { localStorage.setItem("mansao-narracao", next ? "1" : "0"); } catch { /* ignore */ }
     try {
-      if (!next) { window.speechSynthesis.cancel(); resetSpeechDuck(); }
-      else speak("Narração ligada. Naquela noite, a mansão guardava um segredo... e a mesa vai descobri-lo.");
+      localStorage.setItem("mansao-audios-cenas", next ? "1" : "0");
+      localStorage.removeItem("mansao-narracao");
+      localStorage.removeItem("mansao-voz-narrador");
     } catch { /* ignore */ }
+    if (!next) {
+      stopSceneClips();
+      resetSpeechDuck();
+    } else {
+      // Ao ligar, toca só o áudio curto de início — sem repetir cena antiga.
+      play("inicioRodada");
+    }
   };
-  const testVoice = () => {
-    try { window.speechSynthesis.cancel(); resetSpeechDuck(); } catch { /* ignore */ }
-    speak(NARRATOR_TEST_PHRASE);
+  const testClip = () => {
+    stopSceneClips();
+    play("confrontoEmocao");
   };
-  const chooseVoice = (key: string | null) => {
-    setSavedKey(key);
-    savedRef.current = key;
-    try {
-      if (key) localStorage.setItem("mansao-voz-narrador", key);
-      else localStorage.removeItem("mansao-voz-narrador");
-    } catch { /* ignore */ }
-    try { window.speechSynthesis.cancel(); resetSpeechDuck(); } catch { /* ignore */ }
-    speak(NARRATOR_TEST_PHRASE);
-  };
-  return { on, toggle, voices, selection, savedKey, chooseVoice, testVoice, speak };
+  return { on, toggle, testClip };
 }
 
 // Detective-noir background music (original, generated in-game).
@@ -1320,28 +1263,18 @@ function useMusic(st: S) {
   return { on, toggle, volume, changeVolume };
 }
 
-function NarrationControls({ narration, music, onExit }: S) {
+function SceneAudioControls({ sceneAudio, music, onExit }: S) {
   const [panelOpen, setPanelOpen] = useState(false);
-  const { on, toggle, voices, selection, savedKey, chooseVoice, testVoice } = narration;
-  const ptVoices = voices.filter((v: VoiceLike) => v.lang.toLowerCase().startsWith("pt"));
-  const listed: VoiceLike[] = ptVoices.length ? ptVoices : voices;
-  const genderLabel = (v: VoiceLike) => {
-    const g = classifyVoice(v);
-    return g === "male" ? "♂ masculina" : g === "female" ? "♀ feminina (tom mais baixo)" : "gênero não identificado";
-  };
-  const sorted = listed.slice().sort((a: VoiceLike, b: VoiceLike) => {
-    const rank = (v: VoiceLike) => (classifyVoice(v) === "male" ? 0 : classifyVoice(v) === "unknown" ? 1 : 2);
-    return rank(a) - rank(b);
-  });
+  const { on, toggle, testClip } = sceneAudio;
   return (
     <>
       <button type="button" aria-pressed={on} onClick={toggle}
-        aria-label={on ? "Desligar a narração com voz" : "Ligar a narração com voz grave estilo Nanami ou Dumbledore"}
+        aria-label={on ? "Desligar os áudios das cenas" : "Ligar os áudios das cenas com emoção"}
         className={`rounded-lg px-2.5 py-1 font-display text-[13px] font-bold ${on ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)]"}`}>
-        {on ? "🔊 Voz" : "🔇 Voz"}
+        {on ? "🔊 Áudios" : "🔇 Áudios"}
       </button>
       <button type="button" onClick={() => setPanelOpen(true)}
-        aria-label="Abrir configurações da voz do narrador e da música"
+        aria-label="Abrir configurações dos áudios das cenas e da música"
         className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 font-display text-[13px] font-bold">
         🎙️
       </button>
@@ -1351,42 +1284,21 @@ function NarrationControls({ narration, music, onExit }: S) {
         {music.on ? "🎵 Música" : "🔕 Música"}
       </button>
       {panelOpen && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 px-3 pt-3 pb-safe-offset-3 sm:items-center" role="dialog" aria-modal="true" aria-label="Voz do narrador">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 px-3 pt-3 pb-safe-offset-3 sm:items-center" role="dialog" aria-modal="true" aria-label="Áudios das cenas">
           <div className="max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-2xl border-2 border-[var(--accent)] bg-[var(--surface)] p-4 text-[var(--text)]">
-            <h2 className="font-display text-xl font-black">🎙️ Voz do narrador</h2>
+            <h2 className="font-display text-xl font-black">🎙️ Áudios das cenas</h2>
             <p className="mt-1 text-[15px] italic text-[var(--dim)]">
-              Voz masculina grave, calma e pausada, estilo Nanami ou Dumbledore.
+              São os áudios novos com emoção, tocando um pouco mais rápidos
+              ({String(SCENE_CLIP_RATE).replace(".", ",")}×). As narrações antigas saíram do jogo.
             </p>
             <p className="mt-3 rounded-xl bg-[var(--surface2)] px-3 py-2 text-[16px]" role="status">
-              Voz escolhida: <strong>{selection.voice ? selection.voice.name : "voz do aparelho"}</strong>
-              {selection.voice && <> ({genderLabel(selection.voice)}, {selection.voice.lang})</>}
+              Áudios das cenas: <strong>{on ? "ligados" : "desligados"}</strong>
             </p>
-            {selection.noMalePtVoice && (
-              <p className="mt-2 rounded-xl border border-[var(--accent)] bg-[#241a08] px-3 py-2 text-[15px]" role="alert">
-                ⚠️ Este aparelho não tem voz masculina em português. A narração usa a voz
-                disponível com o tom mais baixo, para soar grave e masculina, sem distorcer. Se aparecer uma
-                voz masculina na lista abaixo, escolha ela.
-              </p>
-            )}
-            <label className="mt-3 block text-[15px] font-semibold" htmlFor="voz-narrador-select">
-              Vozes deste aparelho
-            </label>
-            <select id="voz-narrador-select" aria-label="Escolher a voz do narrador"
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[16px] text-[var(--text)]"
-              value={savedKey ?? "auto"}
-              onChange={(e) => chooseVoice(e.target.value === "auto" ? null : e.target.value)}>
-              <option value="auto">Automática — a masculina mais grave</option>
-              {sorted.map((v: VoiceLike) => (
-                <option key={voiceKey(v)} value={voiceKey(v)}>
-                  {v.name} — {genderLabel(v)} · {v.lang}
-                </option>
+            <ul className="mt-3 space-y-1 text-[15px] leading-snug">
+              {(Object.keys(SCENE_CLIP_LABELS) as SceneClipKey[]).map((key) => (
+                <li key={key} className="rounded-lg bg-[var(--surface2)] px-3 py-1.5">🎧 {SCENE_CLIP_LABELS[key]}</li>
               ))}
-            </select>
-            {!voices.length && (
-              <p className="mt-2 text-[15px] italic text-[var(--dim)]">
-                Carregando as vozes do aparelho... toque em Testar e a lista aparece.
-              </p>
-            )}
+            </ul>
             <div className="mt-4 border-t border-[var(--border)] pt-3">
               <div className="flex items-center gap-2">
                 <h3 className="flex-1 font-display text-[16px] font-black">🎵 Música de detetive</h3>
@@ -1397,7 +1309,7 @@ function NarrationControls({ narration, music, onExit }: S) {
                 </button>
               </div>
               <p className="mt-1 text-[14px] italic text-[var(--dim)]">
-                Piano noir baixinha por baixo da narração e da conversa. Sobe um pouco
+                Piano noir baixinha por baixo dos áudios e da conversa. Sobe um pouco
                 no Evento, na prisão e na votação final.
               </p>
               <label className="mt-2 block text-[15px] font-semibold" htmlFor="musica-volume">
@@ -1409,11 +1321,16 @@ function NarrationControls({ narration, music, onExit }: S) {
                 value={Math.round(music.volume * 100)}
                 onChange={(e) => music.changeVolume(Number(e.target.value) / 100)} />
             </div>
-            <button type="button" onClick={testVoice}
-              aria-label="Testar voz do narrador"
+            <button type="button" onClick={testClip}
+              aria-label="Testar o áudio de confronto com emoção"
               className="mt-4 w-full rounded-xl bg-[var(--accent)] px-4 py-3 font-display text-[16px] font-black text-[var(--on-accent)]">
-              ▶ Testar voz do narrador
+              ▶ Testar confronto com emoção
             </button>
+            {!on && (
+              <p className="mt-2 text-center text-[14px] italic text-[var(--dim)]">
+                Ligue os áudios para eles tocarem sozinhos nas cenas.
+              </p>
+            )}
             <div className="mt-2">
               <BackExitRow onBack={() => setPanelOpen(false)} onExit={onExit ? () => { setPanelOpen(false); onExit(); } : undefined} backLabel="← Voltar" />
             </div>
@@ -2216,7 +2133,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   const [credGiveAll, setCredGiveAll] = useState(true);
 
   const me = st.me;
-  const narration = useNarration(st);
+  const sceneAudio = useSceneAudio(st);
   const music = useMusic(st);
   const myTurn = st.actorId === me.id;
   const actor = st.players.find((p: S) => p.id === st.actorId);
@@ -2227,21 +2144,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   // Título grande animado (rodada, acabou a brincadeira, votação,
   // prisão, carta): na ordem em que aconteceu, some sozinho.
   const sceneOpen = overlay === "scene";
-  const narratedSceneRef = useRef(0);
-  useEffect(() => {
-    if (!sceneOpen || !narration.on) return;
-    if (narratedSceneRef.current === st.lastScene.seq) return;
-    narratedSceneRef.current = st.lastScene.seq;
-    const fala = st.lastScene.text || `${st.lastScene.title}. ${st.lastScene.subtitle}.`;
-    // Carta na tela (Yuri): primeiro só a carta limpa, depois o
-    // narrador explica curto — uma informação de cada vez.
-    if (st.lastScene.cards?.length) {
-      const t = setTimeout(() => narration.speak(fala), 1250);
-      return () => clearTimeout(t);
-    }
-    narration.speak(fala);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sceneOpen, st.lastScene?.seq, narration.on]);
+  // Áudio da cena: quem toca é o useSceneAudio, a partir da cena da história.
 
 
   // Vigia anti-travamento: vez de robô parada por mais de 12s
@@ -2342,8 +2245,8 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
           <button type="button" onClick={onEditLayout} aria-label="Modo Desenvolvedor Visual"
             className="rounded-lg border-2 border-[var(--accent)] bg-[var(--surface)] px-3 py-1.5 font-display text-sm font-black text-[var(--accent)]">🛠️<span className="hide-narrow"> Modo Desenvolvedor Visual</span></button>
           {st.phase !== "lobby" && (
-            <button type="button" onClick={() => setDrawer("mesa")} aria-label="Abrir a conversa e o menu da mesa"
-              className="rounded-full bg-[var(--accent)] px-4 py-1.5 font-display text-sm font-black text-[var(--on-accent)]">💬<span className="hide-narrow keep-label"> Conversa/Menu</span></button>
+            <button type="button" onClick={() => setDrawer("mesa")} aria-label="Abrir o bate-papo da história e o menu da mesa"
+              className="rounded-full bg-[var(--accent)] px-4 py-1.5 font-display text-sm font-black text-[var(--on-accent)]">📖<span className="hide-narrow keep-label"> História/Menu</span></button>
           )}
           {st.phase !== "lobby" && (
             <button type="button" onClick={() => setDrawer("menu")} aria-label="Abrir o menu da mesa"
@@ -2390,7 +2293,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                 {st.phase === "interrogacao" && (
                   <InterrogationScene st={st} doAct={doAct} busy={busy} myTurn={myTurn}
                     hideRoom={hideRoom} setHideRoom={setHideRoom}
-                    narration={narration} />
+                    />
                 )}
                 {(!tvMode || (st.phase === "turnos" && st.turnStep === "destino" && myTurn)) && (
                   <Board st={st} onMove={onMove} holdPawnAnim={!!(eventOpen || diceOpen || sceneOpen)} />
@@ -2402,8 +2305,8 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                     className="horizontal-btn rounded-lg bg-[var(--accent)] px-3 py-1.5 font-display text-sm font-black text-[var(--on-accent)] disabled:opacity-50" />
                   <button type="button" onClick={onEditLayout} aria-label="Modo Desenvolvedor Visual"
                     className="rounded-lg border-2 border-[var(--accent)] bg-[var(--surface)] px-3 py-1.5 font-display text-sm font-black text-[var(--accent)]">🛠️</button>
-                  <button type="button" onClick={() => setDrawer("mesa")} aria-label="Abrir a conversa e o menu da mesa"
-                    className="rounded-full bg-[var(--accent)] px-4 py-1.5 font-display text-sm font-black text-[var(--on-accent)]">💬 Conversa</button>
+                  <button type="button" onClick={() => setDrawer("mesa")} aria-label="Abrir o bate-papo da história e o menu da mesa"
+                    className="rounded-full bg-[var(--accent)] px-4 py-1.5 font-display text-sm font-black text-[var(--on-accent)]">📖 História</button>
                   <button type="button" onClick={() => setDrawer("menu")} aria-label="Abrir o menu da mesa"
                     className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 font-display text-sm font-black">☰</button>
                   <span className="flex-1" />
@@ -2435,7 +2338,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                   onOpenVoting={() => setVoteSceneOpen(true)}
                   credGiveAll={credGiveAll} setCredGiveAll={setCredGiveAll} />
                 {!tvMode && <PlayersStrip st={st} layout={layout} />}
-                {st.phase === "fim" && <Finale st={st} doAct={doAct} busy={busy} onBack={onBack} onExit={requestExit} />}
+                {st.phase === "fim" && <Finale st={st} doAct={doAct} busy={busy} onBack={onBack} onExit={requestExit} onOpenChat={() => setDrawer("mesa")} />}
               </div>
               <div className="area-bottom">
                 <BottomStrip st={st} selIdx={Math.min(selCardIdx, Math.max(0, me.hand.length - 1))}
@@ -2455,7 +2358,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
         )}
       </main>
       {eventOpen && (
-        <EventOverlay st={st} narration={narration} onClose={() => { setSeenEventSeq(st.lastEvent.seq); if (st.lastDice) setSeenDiceSeq(st.lastDice.seq); }}
+        <EventOverlay st={st}  onClose={() => { setSeenEventSeq(st.lastEvent.seq); if (st.lastDice) setSeenDiceSeq(st.lastDice.seq); }}
           canAck={st.phase === "evento" && st.eventDrawn && myTurn} onExit={requestExit}
           onAck={() => { setSeenEventSeq(st.lastEvent.seq); if (st.lastDice) setSeenDiceSeq(st.lastDice.seq); doAct("ackEvent"); }} />
       )}
@@ -2469,13 +2372,13 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
         <RebatePrompt key={st.rebate.seq} st={st} doAct={doAct} busy={busy} />
       )}
       {drawer && (
-        <div className="fixed inset-0 z-50 flex items-end bg-black/60" role="dialog" aria-label={drawer === "menu" ? "Menu da mesa" : drawer === "mesa" ? "Conversa da mesa" : drawer === "biografia" ? "Biografia da partida" : "Regras"}
+        <div className="fixed inset-0 z-50 flex items-end bg-black/60" role="dialog" aria-label={drawer === "menu" ? "Menu da mesa" : drawer === "mesa" ? "Bate-papo da história" : drawer === "biografia" ? "Biografia da partida" : "Regras"}
           onClick={() => setDrawer(null)}>
           <div className="drawer-panel mx-auto flex max-h-[92dvh] w-full max-w-2xl flex-col rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-safe-offset-4"
             onClick={(e) => e.stopPropagation()}>
             <div className="mb-2 flex items-center gap-2">
               <h2 className="font-display text-lg font-bold">
-                {drawer === "menu" ? "☰ Menu da mesa" : drawer === "mesa" ? "💬 Conversa da mesa" : drawer === "biografia" ? "📖 Biografia" : "❓ Como jogar"}
+                {drawer === "menu" ? "☰ Menu da mesa" : drawer === "mesa" ? "📖 Bate-papo da história" : drawer === "biografia" ? "📖 Biografia" : "❓ Como jogar"}
               </h2>
               <span className="flex-1" />
               <button type="button" aria-label="Fechar painel" onClick={() => setDrawer(null)} className="h-10 w-10 rounded-full border border-[var(--border)] text-xl">×</button>
@@ -2483,7 +2386,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
             {drawer === "menu" && (
               <div className="drawer-menu grid grid-cols-2 gap-2">
                 <button type="button" onClick={() => setDrawer("mesa")}
-                  className="rounded-xl bg-[var(--emerald)] px-3 py-3.5 font-display text-base font-black text-white">💬 Conversa da mesa</button>
+                  className="rounded-xl bg-[var(--emerald)] px-3 py-3.5 font-display text-base font-black text-white">📖 Bate-papo da história</button>
                 <button type="button" onClick={() => setDrawer("biografia")}
                   className="rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-3.5 font-display text-base font-black">📖 Biografia</button>
                 <button type="button" onClick={() => setDrawer("regras")}
@@ -2508,21 +2411,24 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                 </button>
                 <div className="col-span-2 flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5">
                   <span className="font-display text-sm font-bold text-[var(--dim)]">Som:</span>
-                  <NarrationControls narration={narration} music={music} onExit={requestExit} />
+                  <SceneAudioControls sceneAudio={sceneAudio} music={music} onExit={requestExit} />
                 </div>
               </div>
             )}
             {drawer === "mesa" && (
               <>
                 <ChatTabs st={st} mode="player" busy={busy}
-                  onSendPlayer={(text: string) => doAct("chat", { text })} />
-                <p className="mt-1 text-sm italic text-[var(--dim)]">Tudo que a mesa fala entra na biografia e vira a história final. Quem assiste pela TV conversa na aba 👀.</p>
+                  onSendPlayer={(msg: S) => doAct("chat", { text: msg.text, replyToSeq: msg.replyToSeq })} />
+                <p className="drawer-chat-note mt-1 text-sm italic text-[var(--dim)]">Cada carta jogada vira uma cena aqui, com fala da personalidade e reação do alvo. Responda interpretando seu personagem — continua sendo um RPG. Quem assiste pela TV conversa na aba 👀.</p>
               </>
             )}
             {drawer === "biografia" && (
               <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-1">
+                <p className="biography-story-count" role="status">
+                  📖 {st.storySceneCount ?? 0} cena(s) da história escritas pelas cartas e pela mesa.
+                </p>
                 {st.biography.map((b: S) => (
-                  <p key={b.seq} className={`rounded-lg px-3 py-1.5 text-[16px] leading-snug ${b.kind === "event" ? "bg-[#241a08] font-semibold" : b.kind === "bad" ? "bg-[#2c1714]" : b.kind === "good" ? "bg-[#17301f]" : b.kind === "fala" ? "italic text-[var(--dim)]" : "bg-[var(--surface2)]"}`}>
+                  <p key={b.seq} className={`rounded-lg px-3 py-1.5 text-[16px] leading-snug ${b.kind === "historia" ? "biography-historia" : b.kind === "event" ? "bg-[#241a08] font-semibold" : b.kind === "bad" ? "bg-[#2c1714]" : b.kind === "good" ? "bg-[#17301f]" : b.kind === "fala" ? "italic text-[var(--dim)]" : "bg-[var(--surface2)]"}`}>
                     <span className="mr-2 text-sm text-[var(--dim)]">R{b.round}</span>{b.text}
                   </p>
                 ))}
@@ -2806,7 +2712,7 @@ function DetectiveDeckVisual({ left, discard, shuffleKey, big }: S) {
   );
 }
 
-function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv, narration }: S) {
+function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv }: S) {
   const me = st.me;
   const det = st.players.find((p: S) => p.id === st.detectiveId);
   const inter = st.interrogation;
@@ -2818,20 +2724,11 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
   const falseDet = st.detectiveId !== st.originalDetectiveId;
   const [answer, setAnswer] = useState("");
   useEffect(() => { setAnswer(""); }, [inter?.seq]);
-  // Agressividade da rodada + frases aparecendo uma por uma,
-  // junto da narração (Yuri).
+  // Agressividade da rodada + frases aparecendo uma por uma (Yuri).
+  // O áudio novo de interrogação com emoção toca na abertura da roda.
   const aggression = inter?.aggression ?? (st.round >= st.totalRounds || st.round >= 3 ? 3 : st.round >= 2 ? 2 : 1);
   const phrases: string[] = inter?.phrases ?? (inter ? [inter.question] : []);
-  const narratedPhrasesRef = useRef(0);
-  useEffect(() => {
-    if (!inter || !narration?.on) return;
-    if (narratedPhrasesRef.current === inter.seq) return;
-    narratedPhrasesRef.current = inter.seq;
-    phrases.forEach((phrase, i) => {
-      setTimeout(() => narration.speak(phrase), 950 * i);
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inter?.seq, narration?.on]);
+  // Áudio de interrogação com emoção: useSceneAudio toca na abertura da roda.
   const sceneRef = useRef<HTMLElement>(null);
   useEffect(() => {
     // Deitado, a cena já está na tela: rolar a página arrastaria o
@@ -2892,6 +2789,13 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
             )}
           </div>
 
+          {inter && target && inter.targetQuote && (
+            <p className="interrogation-target-quote" role="status">
+              <strong style={{ color: target.color }}>{target.name}</strong>
+              {target.personality ? <span className="text-[var(--dim)]"> · {target.personality}</span> : null}
+              : “{inter.targetQuote}”
+            </p>
+          )}
           {inter && target && (
             <div className="mt-2.5 flex items-center gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
               <CharacterFace player={target} mood={aggression >= 3 ? "assustado" : "nervoso"} size={tv ? 64 : 48} />
@@ -3524,22 +3428,23 @@ function RebatePrompt({ st, doAct, busy }: S) {
   );
 }
 
-function EventOverlay({ st, onClose, canAck, onAck, onExit, narration }: S) {
+function EventOverlay({ st, onClose, canAck, onAck, onExit }: S) {
   const ev = st.lastEvent;
   // Cena da carta em ritmo pausado (Yuri): primeiro só a carta
   // bonitinha sozinha na tela, sem nada por cima; depois o
-  // narrador explica o que ela faz (fala curta, uma informação de
+  // história explica o que ela faz (fala curta, uma informação de
   // cada vez); só então aparece o OK pequeno. Nada gigante, nada
   // vazando do fundo — o fundo é fechado e limpo.
   const [stage, setStage] = useState<"carta" | "explica" | "ok">("carta");
-  const spokenRef = useRef(0);
   // Só os dados rolados resolvendo ESTE Evento entram na carta
   // (o motor marca ev.diceSeq), e pequenos, dentro dela.
   const dice = ev.diceSeq && st.lastDice?.seq === ev.diceSeq ? st.lastDice : null;
+  const story = [...(st.chat ?? [])].reverse().find((m: S) =>
+    m.kind === "historia" && m.mode === "evento" && m.card?.name === ev.name && m.round === st.round);
   useEffect(() => {
     setStage("carta");
-    // Tempo 1: só a carta (nome). Tempo 2: a explicação aparece
-    // na carta e o narrador fala curto. Tempo 3: o OK pequeno.
+    // Tempo 1: só a carta (nome). Tempo 2: a explicação e a cena
+    // da história aparecem. Tempo 3: o OK pequeno.
     const explainMs = 1250;
     const readMs = Math.min(5200, 2400 + String(ev.text ?? "").length * 42);
     const t1 = setTimeout(() => setStage("explica"), explainMs);
@@ -3547,14 +3452,7 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, narration }: S) {
     return () => { clearTimeout(t1); clearTimeout(t2); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ev.seq]);
-  useEffect(() => {
-    if (stage !== "explica" || !narration?.on) return;
-    if (spokenRef.current === ev.seq) return;
-    spokenRef.current = ev.seq;
-    // Narração curta: só o nome da carta e o que ela faz.
-    narration.speak(ev.forVoting ? `${ev.name}. ${ev.text}` : `${ev.byName} puxou a carta de Evento. ${ev.name}. ${ev.text}`);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stage, ev.seq, narration?.on]);
+  // Áudio de Evento com emoção: useSceneAudio toca a partir da cena.
   return (
     <div className="card-scene fixed inset-0 z-40" role="dialog" aria-modal="true"
       aria-label={`Evento: ${ev.name}. ${ev.text}`}>
@@ -3577,6 +3475,14 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, narration }: S) {
                 🎲 {dice.rolls.map((r: S) => `${r.name}: ${r.value}`).join(" · ")}
               </p>
             )}
+            {story?.actor?.quote && (
+              <p className="card-scene-note">
+                <strong style={{ color: story.actor.color }}>{story.actor.name}</strong>
+                {story.actor.personality ? ` · ${story.actor.personality}` : ""}: “{story.actor.quote}”
+              </p>
+            )}
+            {story?.outcome && <p className="card-scene-note">Resultado: {story.outcome}</p>}
+            {story && <p className="card-scene-note">📖 Cena {story.sceneNo} entrou no bate-papo da história.</p>}
           </div>
         </div>
         {/* O OK só aparece depois da explicação — pequeno. */}
@@ -3609,7 +3515,7 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
   // link da TV assiste e conversa sem entrar na partida.
   // Na interrogação: detetive grande à esquerda com as frases,
   // faixa do mapa no meio, tela da mesa à direita.
-  const narration = useNarration(st);
+  const sceneAudio = useSceneAudio(st);
   const music = useMusic(st);
   const actor = st.players.find((p: S) => p.id === st.actorId);
   const [seenEventSeq, setSeenEventSeq] = useState(() => initialSeenEventSeq(st));
@@ -3619,21 +3525,7 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
   const eventOpen = overlay === "event";
   const diceOpen = overlay === "dice";
   const sceneOpen = overlay === "scene";
-  const narratedSceneRef = useRef(0);
-  useEffect(() => {
-    if (!sceneOpen || !narration.on) return;
-    if (narratedSceneRef.current === st.lastScene.seq) return;
-    narratedSceneRef.current = st.lastScene.seq;
-    const fala = st.lastScene.text || `${st.lastScene.title}. ${st.lastScene.subtitle}.`;
-    // Carta na tela (Yuri): primeiro só a carta limpa, depois o
-    // narrador explica curto — uma informação de cada vez.
-    if (st.lastScene.cards?.length) {
-      const t = setTimeout(() => narration.speak(fala), 1250);
-      return () => clearTimeout(t);
-    }
-    narration.speak(fala);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sceneOpen, st.lastScene?.seq, narration.on]);
+  // Áudio da cena: quem toca é o useSceneAudio, a partir da cena da história.
   const interrogating = st.phase === "interrogacao";
   const suspects = st.players.filter((p: S) => p.cred !== null)
     .slice().sort((a: S, b: S) => b.cred - a.cred);
@@ -3656,7 +3548,7 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
             <VotingScene st={st} me={null} doAct={() => {}} busy={false} tv embedded />
           ) : interrogating ? (
             <InterrogationScene st={st} doAct={() => {}} busy={false} myTurn={false}
-              hideRoom={0} setHideRoom={() => {}} tv narration={narration} />
+              hideRoom={0} setHideRoom={() => {}} tv />
           ) : (
             <Board st={st} onMove={() => {}} tv holdPawnAnim={!!(eventOpen || diceOpen || sceneOpen)} />
           )}
@@ -3669,7 +3561,7 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
         <aside className="tv-aside space-y-3">
           <header className="tv-header flex flex-wrap items-center gap-2">
             <span className="font-display text-xl font-black tracking-wide">📺 TELA DA MESA · {code}</span>
-            <NarrationControls narration={narration} music={music} onExit={leave} />
+            <SceneAudioControls sceneAudio={sceneAudio} music={music} onExit={leave} />
             <span className="flex-1" />
             <button type="button" onClick={leave}
               className="rounded-lg border-2 border-[var(--accent)] bg-[#241a08] px-3 py-1.5 font-display text-base font-black text-[var(--accent)]">← Voltar</button>
@@ -3736,14 +3628,19 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
               </div>
             ))}
           </section>
-          <section aria-label="Conversa: jogadores ou quem está assistindo" className="rounded-2xl bg-[var(--surface)] p-3">
+          <section aria-label="Som da TV" className="flex flex-wrap items-center gap-2 rounded-2xl bg-[var(--surface)] p-3">
+            <span className="font-display text-sm font-bold text-[var(--dim)]">Som:</span>
+            <SceneAudioControls sceneAudio={sceneAudio} music={music} onExit={leave} />
+          </section>
+          <section aria-label="História e conversa: jogadores ou quem está assistindo" className="rounded-2xl bg-[var(--surface)] p-3">
             <ChatTabs st={st} mode="tv" onSendSpectator={onSpectatorChat} />
           </section>
           <section aria-label="Biografia da partida" className="rounded-2xl bg-[var(--surface)] p-4">
             <h2 className="font-display text-lg font-bold text-[var(--accent)]">📖 BIOGRAFIA</h2>
+            <p className="mt-1 text-base italic text-[var(--dim)]">📖 {st.storySceneCount ?? 0} cena(s) escritas pelas cartas no bate-papo.</p>
             <div className="mt-2 space-y-1.5">
               {st.biography.slice(-6).map((b: S) => (
-                <p key={b.seq} className="text-lg leading-snug"><span className="mr-2 text-sm text-[var(--dim)]">R{b.round}</span>{b.text}</p>
+                <p key={b.seq} className={`text-lg leading-snug ${b.kind === "historia" ? "biography-historia rounded-lg px-2 py-1" : ""}`}><span className="mr-2 text-sm text-[var(--dim)]">R{b.round}</span>{b.text}</p>
               ))}
             </div>
           </section>
@@ -3754,7 +3651,7 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
         <CharacterCorner st={st} player={actor} tv />
       )}
       {eventOpen && (
-        <EventOverlay st={st} narration={narration} onClose={() => { setSeenEventSeq(st.lastEvent.seq); if (st.lastDice) setSeenDiceSeq(st.lastDice.seq); }}
+        <EventOverlay st={st}  onClose={() => { setSeenEventSeq(st.lastEvent.seq); if (st.lastDice) setSeenDiceSeq(st.lastDice.seq); }}
           canAck={false} onAck={() => {}} onExit={leave} />
       )}
       {diceOpen && <DiceOverlay dice={st.lastDice} player={actor} onClose={() => setSeenDiceSeq(st.lastDice.seq)} onExit={leave} />}
@@ -3763,7 +3660,7 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
   );
 }
 
-function Finale({ st, doAct, busy, onBack, onExit }: S) {
+function Finale({ st, doAct, busy, onBack, onExit, onOpenChat }: S) {
   return (
     <section aria-label="História final" className="mt-4 rounded-2xl border-2 border-[var(--accent)] bg-[var(--surface)] p-4">
       <p className="text-center text-4xl" aria-hidden>{st.winner === "detetive" ? "🕵️🏆" : "🔪🌙"}</p>
@@ -3771,6 +3668,11 @@ function Finale({ st, doAct, busy, onBack, onExit }: S) {
         {st.winner === "detetive" ? "O Detetive venceu!" : "O Assassino venceu!"}
       </h2>
       <p className="mt-2 text-[18px] italic leading-snug">🎩 O Detetive conta a história final: {st.finalStory}</p>
+      <button type="button" onClick={onOpenChat}
+        aria-label="Ler a história que as cartas criaram no bate-papo"
+        className="mt-3 w-full rounded-xl border-2 border-[var(--accent)] bg-[#241a08] px-4 py-3 font-display text-base font-black text-[var(--accent)]">
+        📖 Ler a história no bate-papo ({st.storySceneCount ?? 0} cena(s))
+      </button>
       <ul className="mt-3 space-y-1.5">
         {st.players.map((p: S) => (
           <li key={p.id} className="flex items-center gap-2 rounded-lg bg-[var(--surface2)] px-3 py-2 text-[16px]">
@@ -3787,7 +3689,7 @@ function Finale({ st, doAct, busy, onBack, onExit }: S) {
           🕯️ Revanche na mesma mesa
         </button>
       ) : (
-        <p className="mt-3 text-center italic text-[var(--dim)]">Quem abriu a mesa pode pedir revanche. A biografia completa está no botão 📖.</p>
+        <p className="mt-3 text-center italic text-[var(--dim)]">Quem abriu a mesa pode pedir revanche. A história completa está no bate-papo 📖.</p>
       )}
       <div className="mt-4"><BackExitRow onBack={onBack} onExit={onExit} backLabel="← Voltar" /></div>
     </section>
@@ -3798,12 +3700,14 @@ function RulesText() {
   return (
     <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1 text-[16px] leading-snug">
       <p><strong>O Detetive é o mestre da mesa:</strong> conduz, interroga, lê os Eventos e conta a história final. Ele não tem credibilidade.</p>
+      <p><strong>📖 História viva no bate-papo:</strong> conforme as cartas são jogadas, cada uma vira uma cena escrita na aba do bate-papo — quem usou, em quem foi usada, o que aconteceu, a fala com a personalidade de quem jogou e a reação do alvo. Evento, confronto, pista, interrogação e votação também entram como cenas. Toque em <strong>🎭 Interpretar esta cena</strong> e responda como seu personagem: acusando, defendendo-se ou provocando. Continua sendo um RPG. A única exceção é a Fuga Estratégica, que pela regra dela não entra na biografia nem na história.</p>
+      <p><strong>🎙️ Áudios das cenas:</strong> os áudios novos com emoção tocam um pouco mais rápidos no início da rodada, Evento, confronto/rebate, interrogação, votação, prisão, pista e pausa de intervenção. As narrações antigas saíram; ligue ou desligue no botão 🔊 Áudios.</p>
       <p><strong>Papéis secretos:</strong> um Assassino entre os suspeitos. A carta do Cúmplice está no baralho de Ação — quem puxar vira Cúmplice, ela ocupa 1 dos 3 lugares da mão e nunca pode ser descartada.</p>
       <p><strong>Personalidades:</strong> ao começar, cada suspeito recebe uma carta de personalidade (a Viúva Elegante, o Mordomo Fiel, a Jornalista Curiosa, o Herdeiro Arrogante…) com traço e frase para interpretar na mesa. É pública, aparece na ficha, no painel e na conversa — e não revela o papel secreto de ninguém.</p>
       <p><strong>Credibilidade</strong> inicial é o número do dado, na cartela junto da personalidade. Zerou: voz de prisão, uma rodada sem jogar; na saída, dado contra o Detetive e fica com a diferença (empatou/perdeu, volta com 1), protegido na rodada do retorno e na seguinte.</p>
       <p><strong>Rodadas e provas = jogadores menos o Detetive.</strong> Quem tira maior dado começa e escolhe o sentido; a cada rodada o começo anda, e quem começa puxa o Evento no início — cada suspeito puxa um Evento na partida.</p>
       <p><strong>Cartas de Credibilidade</strong> (+1/−1/+2/−2) moram no baralho de Evento: saiu uma, aplica em quem puxou e puxa outra até sair Evento de verdade. Se o Detetive puxar, ele escolhe dar para todos ou não.</p>
-      <p><strong>Mão de 3 cartas e intervenção com pausa:</strong> antes de cada vez e antes de rolar o encontro, o jogo <strong>para e pergunta para todos</strong> se alguém vai querer usar alguma carta antes de continuar. Jogador pode <strong>intervir a qualquer momento</strong> com a carta de Ação — na vez dos outros, no Evento, na discussão — <strong>menos na hora da investigação</strong> (interrogação e investigar a prova), quando não tem pausa nem intervenção. Continua <strong>1 carta de Ação por pessoa por rodada</strong>: intervir gasta a sua; quem não for intervir passa na pausa, e quando todos responderam o jogo continua. A carta jogada aparece limpa na tela <strong>dizendo quem usou e em quem foi usada</strong> (carta sem jogador alvo diz isso também), na tela, na narração e na biografia; se foi em quem está no mesmo cômodo, abre o rebate e as duas aparecem lado a lado, cada uma com seu alvo. Além da Ação, por rodada cabe 1 carta como Resposta (na discussão ou rebatendo). Depois compra o que falta para 3; se não usou nenhuma, descarta 1 obrigatoriamente.</p>
+      <p><strong>Mão de 3 cartas e intervenção com pausa:</strong> antes de cada vez e antes de rolar o encontro, o jogo <strong>para e pergunta para todos</strong> se alguém vai querer usar alguma carta antes de continuar. Jogador pode <strong>intervir a qualquer momento</strong> com a carta de Ação — na vez dos outros, no Evento, na discussão — <strong>menos na hora da investigação</strong> (interrogação e investigar a prova), quando não tem pausa nem intervenção. Continua <strong>1 carta de Ação por pessoa por rodada</strong>: intervir gasta a sua; quem não for intervir passa na pausa, e quando todos responderam o jogo continua. A carta jogada aparece limpa na tela <strong>dizendo quem usou e em quem foi usada</strong> (carta sem jogador alvo diz isso também), na tela, na cena da história do bate-papo e na biografia; se foi em quem está no mesmo cômodo, abre o rebate e as duas aparecem lado a lado, cada uma com seu alvo. Além da Ação, por rodada cabe 1 carta como Resposta (na discussão ou rebatendo). Depois compra o que falta para 3; se não usou nenhuma, descarta 1 obrigatoriamente.</p>
       <p><strong>Movimento no campo:</strong> os quadrados marrons desenhados na mansão são as casas, e cada jogador é uma estatueta/peão de xadrez de base quadrada na sua cor. O botão <strong>🎯 Focar</strong> dá zoom no cômodo onde você está — tocar de novo (<strong>⌂ Mapa todo</strong>) mostra a mansão inteira — e <strong>Seguir na minha vez</strong> acompanha você automaticamente. As casas são poucas, mas o caminho é todo ligado: onde faltar ligação entre cômodos vizinhos, entram só as casas de passagem do caminho mais curto, sem casa ilhada. Role o dado e as casas alcançáveis acendem sozinhas em todas as direções dentro do número tirado, cada uma com o custo em passos. O destaque é só o contorno do quadrado, sem tampar o mapa: contorno dourado anda dentro do cômodo; contorno verde — ou tocar no nome verde do cômodo — fica dentro de outro cômodo. Não há porta para abrir: caminho livre pelos quadrados de dentro, é só parar numa casa do cômodo. Toque numa casa para ver o caminho e confirme em Andar/Entrar e andar — o peão anda casa a casa. O cômodo onde ele parar é onde ele está para prova, encontro e votação.</p>
       <p><strong>Provas:</strong> 1 por cômodo, virada para baixo, cada uma com seu valor de dado (+ tirar mais, − tirar menos). Achou: esconda num cômodo ou entregue ao Detetive na interrogação por +1.</p>
       <p><strong>Encontro e confronto — só contam os cômodos:</strong> entrada (Hall da Escada) e jardim (Pátio da Fonte) não contam. O encontro acontece <strong>só quando alguém entra num cômodo ocupado — 1 vez</strong>: se na próxima rodada os dois ainda estiverem juntos no mesmo cômodo, <strong>não confronta de novo</strong>; só se alguém novo aparecer (entrar) é que tem encontro, e quem entrou <strong>escolhe um</strong> dos que já estavam lá para confrontar. Antes de rolar, a tela explica o que está valendo: se um dos dois estiver carregando a prova do crime, pode ser pego — rolem os dados e veremos o que acontece. Maior dado fica com a prova se o outro carregar; empate, os dois veem se o outro carrega; só os dois sabem o resultado sobre a prova. Robô contra robô segue a mesma ordem, um passo de cada vez: entra, explica, rola, e só então o próximo joga. Carta de Ação jogada em quem está no mesmo cômodo aparece limpa na tela e abre o <strong>rebate</strong>: o alvo pode rebater com 1 carta de Resposta (vale o efeito dela, gasta a Resposta da rodada) ou passar — rebatendo, as <strong>duas cartas aparecem lado a lado</strong> na tela de todos. No confronto aparecem <strong>quem está confrontando</strong>: os dois personagens como <strong>hologramas</strong>, as duas fotos projetadas frente a frente, com nome e personalidade — são <strong>10 personagens</strong>, um de cada personalidade, e o seu reage no canto com as expressões (alegre/confiante com credibilidade alta, nervoso roendo as unhas com credibilidade baixa, confronto, dado, evento, prisão e vitória).</p>

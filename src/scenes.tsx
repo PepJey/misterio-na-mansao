@@ -1,6 +1,12 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { characterImg } from "./characters";
+import { personalityLineFor } from "./engine";
 import { votacaoImg as votacaoFundo } from "./assets";
+// Limites dos campos do bate-papo (mesmos do servidor do Space).
+const FIELDS = {
+  act: { text: { maxLength: 400 }, reason: { maxLength: 280 } },
+  spectatorChat: { name: { maxLength: 24, required: true }, text: { maxLength: 400, required: true } },
+};
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type S = any;
@@ -37,7 +43,7 @@ export function AnimatedTitle({ text, className }: S) {
 //
 // Carta jogada (Yuri): a carta aparece limpa na tela, só ela,
 // sem nada por cima; ritmo pausado — primeiro só a carta,
-// depois a explicação (o narrador fala curto), só então o OK
+// depois a explicação com fala e reação, só então o OK
 // pequeno. No rebate do confronto, as DUAS cartas lado a lado:
 // a que foi jogada e a que rebateu.
 
@@ -97,8 +103,9 @@ export function SceneOverlay({ scene, onClose }: S) {
       const t = setTimeout(() => closeRef.current(), ms);
       return () => clearTimeout(t);
     }
-    const readMs = Math.min(5200, 2400
-      + cards.reduce((n: number, c: S) => n + String(c.text ?? "").length, 0) * 34);
+    const readMs = Math.min(7200, 2800
+      + cards.reduce((n: number, c: S) => n + String(c.text ?? "").length, 0) * 30
+      + String(scene.story?.outcome ?? "").length * 14);
     const t1 = setTimeout(() => setStage("explica"), 1250);
     const t2 = setTimeout(() => setStage("ok"), 1250 + readMs);
     const t3 = setTimeout(() => closeRef.current(), 1250 + readMs + 3800);
@@ -145,6 +152,22 @@ export function SceneOverlay({ scene, onClose }: S) {
               </Fragment>
             ))}
           </div>
+          {scene.story && stage !== "carta" && (
+            <div className="card-scene-story" role="status">
+              <p className="card-scene-story-kicker">📖 Cena {scene.story.sceneNo} da história — entrou no bate-papo</p>
+              {scene.story.actor?.quote && (
+                <p><strong style={{ color: scene.story.actor.color }}>{scene.story.actor.name}</strong>
+                  {scene.story.actor.personality ? <span className="card-scene-story-personality"> · {scene.story.actor.personality}</span> : null}
+                  : “{scene.story.actor.quote}”</p>
+              )}
+              {scene.story.target?.quote && (
+                <p><strong style={{ color: scene.story.target.color }}>{scene.story.target.name} reagiu</strong>
+                  {scene.story.target.personality ? <span className="card-scene-story-personality"> · {scene.story.target.personality}</span> : null}
+                  : “{scene.story.target.quote}”</p>
+              )}
+              {scene.story.outcome && <p className="card-scene-story-outcome">Resultado: {scene.story.outcome}</p>}
+            </div>
+          )}
           <div className="card-scene-actions" aria-hidden={stage !== "ok"}>
             {stage === "ok" && (
               <button type="button" onClick={onClose} aria-label="OK, voltar à mesa"
@@ -374,7 +397,10 @@ const GENERIC: Record<string, string> = {
 };
 
 const lineFor = (personality: string | null, key: string) =>
-  (personality && FLAVOR[personality]?.[key]) || GENERIC[key] || GENERIC.neutro;
+  (personality && FLAVOR[personality]?.[key])
+  || (["carta", "alvo", "rebate", "voto"].includes(key)
+    ? personalityLineFor(personality, key, String(personality ?? "").length)
+    : GENERIC[key] || GENERIC.neutro);
 
 // Rosto expressivo desenhado: sobrancelha, olhos, boca e mãos
 // mudam com o humor — alegre/confiante, pensativo com as mãos na
@@ -505,8 +531,8 @@ function baseMood(st: S, player: S): { mood: Mood; key: string } {
 export function CharacterCorner({ st, player, tv, inline }: S) {
   const [reaction, setReaction] = useState<S>(null);
   const [minimized, setMinimized] = useState(false);
-  const seen = useRef<{ dice: number; event: number; phase: string; cred: number | null }>(
-    { dice: st.lastDice?.seq ?? 0, event: st.lastEvent?.seq ?? 0, phase: st.phase, cred: player?.cred ?? null });
+  const seen = useRef<{ dice: number; event: number; scene: number; phase: string; cred: number | null }>(
+    { dice: st.lastDice?.seq ?? 0, event: st.lastEvent?.seq ?? 0, scene: st.lastScene?.seq ?? 0, phase: st.phase, cred: player?.cred ?? null });
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const react = (mood: Mood, key: string) => {
@@ -514,12 +540,17 @@ export function CharacterCorner({ st, player, tv, inline }: S) {
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => setReaction(null), 7000);
   };
+  const reactLine = (mood: Mood, line: string) => {
+    setReaction({ mood, line, at: Date.now() });
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setReaction(null), 8000);
+  };
 
   useEffect(() => {
     const d = st.lastDice;
     if (d && d.seq > seen.current.dice) {
       seen.current.dice = d.seq;
-      const mine = (d.rolls ?? []).some((r: S) => String(r.name).startsWith(player?.name ?? " "));
+      const mine = (d.rolls ?? []).some((r: S) => String(r.name).startsWith(player?.name ?? "\u0000"));
       if (d.kind === "confronto") react(mine && d.winnerName === player?.name ? "alegre" : "assustado", "confronto");
       else if (d.kind === "pista") react(d.proof?.unlocked ? "alegre" : "pensativo", d.proof?.unlocked ? "pista" : "dados");
       else if (mine) react(d.winnerName === player?.name ? "confiante" : "pensativo", "dados");
@@ -527,6 +558,18 @@ export function CharacterCorner({ st, player, tv, inline }: S) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [st.lastDice?.seq]);
+  useEffect(() => {
+    const scene = st.lastScene;
+    if (scene && scene.seq > seen.current.scene) {
+      seen.current.scene = scene.seq;
+      const story = scene.story;
+      if (story?.actor?.id === player?.id && story.actor.quote) reactLine("confiante", story.actor.quote);
+      else if (story?.target?.id === player?.id && story.target.quote) reactLine("assustado", story.target.quote);
+      else if (scene.cards?.length) react(scene.confronto || scene.kind === "rebate" ? "assustado" : "pensativo",
+        scene.confronto || scene.kind === "rebate" ? "confronto" : "carta");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [st.lastScene?.seq]);
   useEffect(() => {
     const ev = st.lastEvent;
     if (ev && ev.seq > seen.current.event) {
@@ -588,7 +631,7 @@ export function CharacterCorner({ st, player, tv, inline }: S) {
 }
 
 // Frases do Detetive aparecendo uma por uma na tela, com animação,
-// junto da narração (quem chama fala cada frase).
+// uma por uma, com a pressão subindo.
 export function DetectivePhrases({ phrases, aggression, tv, speakKey }: S) {
   const [shown, setShown] = useState(1);
   useEffect(() => {
@@ -609,13 +652,31 @@ export function DetectivePhrases({ phrases, aggression, tv, speakKey }: S) {
   );
 }
 
-// Chat com duas opções (Yuri): conversa dos jogadores ou de quem
-// está assistindo. Na TV, quem assiste escreve na arquibancada e
-// só lê a dos jogadores; na mesa, o jogador escreve na dele e lê
-// a arquibancada.
+// Bate-papo da história (Yuri): conforme as cartas são jogadas,
+// cada uma vira uma cena escrita aqui — quem usou, em quem, o que
+// aconteceu, fala com personalidade e reação do alvo — e os
+// jogadores respondem interpretando o personagem, porque continua
+// sendo um RPG. A outra aba é quem está assistindo pela TV.
+function StoryPersonChip({ person, label }: S) {
+  if (!person) return null;
+  const img = characterImg(person.personality);
+  return (
+    <span className="story-person">
+      {img
+        ? <img src={img} alt={`${person.name} — ${person.personality ?? ""}`} className="story-person-img" />
+        : <span className="story-person-img story-person-fallback" aria-hidden>🎭</span>}
+      <span className="story-person-text">
+        <strong style={{ color: person.color }}>{person.name}</strong>
+        <small>{label}{person.personality ? ` · ${person.personality}` : ""}</small>
+      </span>
+    </span>
+  );
+}
+
 export function ChatTabs({ st, mode, busy, onSendPlayer, onSendSpectator }: S) {
   const [tab, setTab] = useState<"jogadores" | "espectadores">(mode === "tv" ? "espectadores" : "jogadores");
   const [playerText, setPlayerText] = useState("");
+  const [replyTo, setReplyTo] = useState<S>(null);
   const [specText, setSpecText] = useState("");
   const [specName, setSpecName] = useState(() => {
     try { return localStorage.getItem("mansao-espectador-nome") ?? ""; } catch { return ""; }
@@ -623,15 +684,34 @@ export function ChatTabs({ st, mode, busy, onSendPlayer, onSendSpectator }: S) {
   const [specError, setSpecError] = useState("");
   const [sending, setSending] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const players = st.chat ?? [];
   const spectators = st.spectatorChat ?? [];
+  const storyScenes = players.filter((m: S) => m.kind === "historia");
+  const latestScene = storyScenes[storyScenes.length - 1] ?? null;
+  const me = st.me ?? null;
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); },
     [players.length, spectators.length, tab]);
 
   const sendPlayer = () => {
     if (!playerText.trim()) return;
-    onSendPlayer?.(playerText.trim());
+    onSendPlayer?.({ text: playerText.trim(), replyToSeq: replyTo?.seq ?? undefined });
     setPlayerText("");
+    setReplyTo(null);
+  };
+  const interpret = (scene: S, starter = "") => {
+    setReplyTo(scene);
+    if (starter) setPlayerText((cur) => cur.trim() ? cur : starter);
+    setTimeout(() => inputRef.current?.focus(), 60);
+  };
+  const starterFor = (kind: string, scene?: S) => {
+    if (kind === "acusar") return "Eu acuso: ";
+    if (kind === "defender") return "Eu me defendo: ";
+    if (kind === "provocar") {
+      const moment = scene?.target?.id === me?.id ? "alvo" : "carta";
+      return `${personalityLineFor(me?.personality, moment, scene?.seq ?? 1)} `;
+    }
+    return "";
   };
   const sendSpec = async () => {
     setSpecError("");
@@ -650,11 +730,11 @@ export function ChatTabs({ st, mode, busy, onSendPlayer, onSendSpectator }: S) {
 
   return (
     <div className="chat-tabs">
-      <div className="chat-tabs-head" role="tablist" aria-label="Escolher conversa: jogadores ou quem está assistindo">
+      <div className="chat-tabs-head" role="tablist" aria-label="Escolher conversa: história e mesa ou quem está assistindo">
         <button type="button" role="tab" aria-selected={tab === "jogadores"}
           onClick={() => setTab("jogadores")}
           className={`chat-tab ${tab === "jogadores" ? "chat-tab-on" : ""}`}>
-          💬 Jogadores{players.length ? ` (${players.length})` : ""}
+          📖 História e mesa{storyScenes.length ? ` (${storyScenes.length} cena${storyScenes.length > 1 ? "s" : ""})` : ""}
         </button>
         <button type="button" role="tab" aria-selected={tab === "espectadores"}
           onClick={() => setTab("espectadores")}
@@ -662,20 +742,79 @@ export function ChatTabs({ st, mode, busy, onSendPlayer, onSendSpectator }: S) {
           👀 Quem está assistindo{spectators.length ? ` (${spectators.length})` : ""}
         </button>
       </div>
+      {tab === "jogadores" && (
+        <div className="story-progress" role="status">
+          <strong>📖 História da mansão</strong>
+          <span>{storyScenes.length
+            ? `${storyScenes.length} cena(s) escrita(s) pelas cartas e pela mesa${latestScene ? ` · última: ${latestScene.title}` : ""}`
+            : "A primeira carta jogada escreve a primeira cena aqui."}</span>
+        </div>
+      )}
       <div className="chat-tabs-list">
         {tab === "jogadores" ? (
           <>
             {players.length === 0 && (
-              <p className="italic text-[var(--dim)]">A mesa está em silêncio… por enquanto. Acuse, blefe, interprete seu personagem.</p>
+              <p className="italic text-[var(--dim)]">A mansão está em silêncio… por enquanto. Quando a partida começar e as cartas caírem na mesa, a história nasce aqui, cena por cena.</p>
             )}
             {players.map((m: S) => {
+              if (m.kind === "historia") {
+                return (
+                  <article key={m.seq} className="story-scene" aria-label={`Cena ${m.sceneNo} da história: ${m.title}`}>
+                    <p className="story-scene-kicker">
+                      📖 {m.chapter} · Cena {m.sceneNo} · rodada {m.round}
+                      {m.room ? ` · ${m.room}` : ""}
+                      {m.card ? ` · 🎴 ${m.card.name}` : ""}
+                    </p>
+                    <h3 className="story-scene-title">{m.title}</h3>
+                    {(m.actor || m.target) && (
+                      <div className="story-people">
+                        <StoryPersonChip person={m.actor} label="jogou / conduziu" />
+                        {m.target && <span className="story-arrow" aria-hidden>{m.confronto ? "⚔️" : "🎯"}</span>}
+                        <StoryPersonChip person={m.target} label="em quem foi / reagiu" />
+                        {m.target2 && <StoryPersonChip person={m.target2} label="também alvo" />}
+                      </div>
+                    )}
+                    <p className="story-scene-text">{m.text}</p>
+                    {(m.actor?.quote || m.target?.quote) && (
+                      <div className="story-quotes">
+                        {m.actor?.quote && (
+                          <p><strong style={{ color: m.actor.color }}>{m.actor.name}</strong>
+                            {m.actor.personality ? <span className="story-quote-personality"> · {m.actor.personality}</span> : null}
+                            : “{m.actor.quote}”</p>
+                        )}
+                        {m.target?.quote && (
+                          <p><strong style={{ color: m.target.color }}>{m.target.name} reagiu</strong>
+                            {m.target.personality ? <span className="story-quote-personality"> · {m.target.personality}</span> : null}
+                            : “{m.target.quote}”</p>
+                        )}
+                      </div>
+                    )}
+                    {m.outcome && <p className="story-outcome"><strong>Resultado:</strong> {m.outcome}</p>}
+                    {m.prompt && <p className="story-prompt">🎭 {m.prompt}</p>}
+                    {mode === "player" && (
+                      <div className="story-actions">
+                        <button type="button" onClick={() => interpret(m)}
+                          aria-label={`Interpretar a cena ${m.sceneNo}: ${m.title}`}
+                          className="story-action story-action-main">🎭 Interpretar esta cena</button>
+                        <button type="button" onClick={() => interpret(m, starterFor("acusar", m))}
+                          aria-label={`Acusar respondendo à cena ${m.sceneNo}`} className="story-action">☝️ Acusar</button>
+                        <button type="button" onClick={() => interpret(m, starterFor("defender", m))}
+                          aria-label={`Defender-se respondendo à cena ${m.sceneNo}`} className="story-action">🛡️ Defender-me</button>
+                        <button type="button" onClick={() => interpret(m, starterFor("provocar", m))}
+                          aria-label={`Provocar com a fala do seu personagem na cena ${m.sceneNo}`} className="story-action">🔥 Provocar</button>
+                      </div>
+                    )}
+                  </article>
+                );
+              }
               const mp = st.players.find((x: S) => x.id === m.playerId);
               return (
-                <div key={m.seq} className={`rounded-xl px-3 py-2 ${m.narrator ? "border border-[var(--accent)] bg-[#241a08]" : "bg-[var(--surface2)]"}`}>
+                <div key={m.seq} className={`chat-fala rounded-xl px-3 py-2 ${m.narrator ? "border border-[var(--accent)] bg-[#241a08]" : "bg-[var(--surface2)]"}`}>
                   <p className="text-sm font-bold" style={{ color: m.color }}>
                     {m.narrator ? "🎩 Detetive (mestre da mesa)" : `${m.name}${m.personality ? ` · ${mp?.personalityInfo?.icon ? `${mp.personalityInfo.icon} ` : ""}${m.personality}` : ""}`}
                     <span className="ml-2 font-normal text-[var(--dim)]">rodada {m.round}</span>
                   </p>
+                  {m.replyTitle && <p className="chat-reply-chip">↩️ respondendo à cena: {m.replyTitle}</p>}
                   <p className="text-[17px] leading-snug">{m.text}</p>
                 </div>
               );
@@ -700,28 +839,39 @@ export function ChatTabs({ st, mode, busy, onSendPlayer, onSendSpectator }: S) {
         <div ref={endRef} />
       </div>
       {tab === "jogadores" && mode === "player" && (
-        <div className="mt-3 flex gap-2">
-          <input aria-label="Falar na mesa" value={playerText} maxLength={400}
-            onChange={(e) => setPlayerText(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") sendPlayer(); }}
-            placeholder="Fale como seu personagem…"
-            className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[17px]" />
-          <button type="button" onClick={sendPlayer} disabled={busy || !playerText.trim()}
-            className="rounded-xl bg-[var(--accent)] px-4 font-display font-bold text-[var(--on-accent)] disabled:opacity-40">Falar</button>
+        <div className="mt-3">
+          {replyTo && (
+            <div className="chat-replying" role="status">
+              <span className="min-w-0 flex-1">🎭 Interpretando a cena {replyTo.sceneNo}: <strong>{replyTo.title}</strong></span>
+              <button type="button" onClick={() => setReplyTo(null)} aria-label="Cancelar resposta à cena"
+                className="chat-replying-cancel">×</button>
+            </div>
+          )}
+          <div className="flex gap-2">
+            <input ref={inputRef} aria-label="Falar na mesa como seu personagem" value={playerText} {...FIELDS.act.text}
+              onChange={(e) => setPlayerText(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") sendPlayer(); }}
+              placeholder={replyTo
+                ? `Responda à cena como ${me?.personality ?? "seu personagem"}…`
+                : `Fale como ${me?.personality ?? "seu personagem"}… acuse, blefe, interprete`}
+              className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[17px]" />
+            <button type="button" onClick={sendPlayer} disabled={busy || !playerText.trim()}
+              className="rounded-xl bg-[var(--accent)] px-4 font-display font-bold text-[var(--on-accent)] disabled:opacity-40">Falar</button>
+          </div>
         </div>
       )}
       {tab === "jogadores" && mode === "tv" && (
         <p className="mt-2 text-sm italic text-[var(--dim)]">
-          Conversa pública dos jogadores — quem assiste só lê aqui e conversa na aba 👀.
+          História pública da mesa: cada carta jogada vira cena aqui. Quem assiste só lê nesta aba e conversa na arquibancada 👀.
         </p>
       )}
       {tab === "espectadores" && mode === "tv" && (
         <div className="mt-3 space-y-2">
           <div className="flex gap-2">
-            <input aria-label="Seu nome de espectador" value={specName} maxLength={24}
+            <input aria-label="Seu nome de espectador" value={specName} {...FIELDS.spectatorChat.name}
               onChange={(e) => setSpecName(e.target.value)} placeholder="Seu nome"
               className="w-36 shrink-0 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[16px]" />
-            <input aria-label="Conversar assistindo" value={specText} maxLength={400}
+            <input aria-label="Conversar assistindo" value={specText} {...FIELDS.spectatorChat.text}
               onChange={(e) => setSpecText(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") void sendSpec(); }}
               placeholder="Torça, comente, acuse da arquibancada…"
@@ -736,7 +886,7 @@ export function ChatTabs({ st, mode, busy, onSendPlayer, onSendSpectator }: S) {
       )}
       {tab === "espectadores" && mode === "player" && (
         <p className="mt-2 text-sm italic text-[var(--dim)]">
-          Arquibancada de quem assiste pela TV — responda para eles na conversa dos jogadores.
+          Arquibancada de quem assiste pela TV — responda para eles na história e mesa.
         </p>
       )}
     </div>
@@ -868,7 +1018,7 @@ export function VotingScene({ st, me, doAct, busy, tv, embedded, onClose }: S) {
           {canVote && (
             <div className="voting-scene-row voting-scene-vote">
               <input aria-label="Por que você vota nessa pessoa" value={reason}
-                onChange={(e) => setReason(e.target.value)} maxLength={280}
+                onChange={(e) => setReason(e.target.value)} {...FIELDS.act.reason}
                 placeholder={selectedP ? `Fale o porquê e escreva: voto em ${selectedP.name} porque…` : "Clique num jogador, fale o porquê e escreva aqui…"}
                 className="voting-scene-reason" />
               <button type="button" className="voting-scene-btn" disabled={busy || !selected || !reason.trim()}

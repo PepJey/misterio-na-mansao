@@ -667,6 +667,370 @@ function setScene(st: S, kind: string, title: string, subtitle: string, text = "
 }
 const actorOf = (p: S) => p ? { name: p.name, personality: p.personality ?? null, color: p.color } : null;
 export const playerById = (st: S, id: string) => st.players.find((p: S) => p.id === id);
+
+// ---------------------------------------------------------------- história viva (RPG)
+// Yuri: frases com mais emoção e personalidade; conforme as cartas
+// são jogadas, elas vão criando a história na aba do bate-papo.
+// Cada carta pública vira uma cena escrita no chat — quem usou, em
+// quem, o que aconteceu, a fala de quem jogou e a reação do alvo —
+// e a mesma cena entra na biografia viva. Os jogadores respondem e
+// interpretam no próprio bate-papo, então a história continua sendo
+// RPG, não só um registro frio. Segredos continuam segredos: a cena
+// só conta o que a mesa já viu (nunca papel secreto nem prova
+// escondida), e a Fuga Estratégica continua fora da biografia.
+export const PERSONALITY_LINES: Record<string, Record<string, string[]>> = {
+  "A Viúva Elegante": {
+    carta: ["Não confundam meu silêncio com fraqueza. Esta é a minha resposta.", "O luto me ensinou a esperar… e a escolher a hora de ferir."],
+    alvo: ["Você ousa apontar para mim? Então sustente o meu olhar.", "Cuidado, querido. Quem me subestima costuma se arrepender."],
+    rebate: ["Achou que eu ficaria calada? Que falta de imaginação."],
+    evento: ["Mais um drama nesta casa. A mansão adora plateia."],
+    confronto: ["Não se aproxime. O luto não me fez fraca."],
+    interrogacao: ["Pergunte, Detetive. Minha dor não é confissão."],
+    voto: ["Eu observo em silêncio há muito tempo. É você."],
+    pista: ["Interessante… isso muda tudo, queridos."],
+    prisao: ["Isso é um ultraje. Vocês vão lembrar deste erro."],
+    vitoria: ["Em silêncio, eu observava tudo. E venci."],
+  },
+  "O Mordomo Fiel": {
+    carta: ["Com licença. A casa pediu uma providência, e eu obedeci.", "Sirvo esta mansão há décadas. Sei exatamente onde apertar."],
+    alvo: ["Senhor, por favor. A casa exige compostura — e verdade.", "Se vai me acusar, faça-o olhando nos meus olhos."],
+    rebate: ["Perdão pela ousadia, mas a casa não aceita essa jogada."],
+    evento: ["Como a casa desejar… embora eu tema o que vem agora."],
+    confronto: ["Por favor, sem escândalo. A mansão já ouviu demais."],
+    interrogacao: ["Estou à disposição, Detetive. Como sempre estive."],
+    voto: ["A casa falou comigo a noite inteira. Eu apenas escutei."],
+    pista: ["A casa deixou um sinal. E eu reconheci."],
+    prisao: ["Se é a vontade da casa… eu aceito, de cabeça erguida."],
+    vitoria: ["A casa fala. Eu apenas escutei até o fim."],
+  },
+  "A Jornalista Curiosa": {
+    carta: ["Segura essa manchete: eu não vou deixar essa história escapar!", "Anota aí, Brasil: a mesa acabou de virar notícia!"],
+    alvo: ["Você quer me calar? Ótimo, isso só confirma a matéria!", "Conta tudo! Quem, onde, quando — e por que eu?"],
+    rebate: ["Plantão urgente: reviravolta na mansão, ao vivo!"],
+    evento: ["Isso vai dar manchete de primeira página!"],
+    confronto: ["Fala, fala! Quem cala numa hora dessas esconde o quê?"],
+    interrogacao: ["Detetive, posso gravar? Minha inocência merece registro."],
+    voto: ["As provas, os olhares, os silêncios… a manchete é você."],
+    pista: ["EXCLUSIVO! Achei a pista, Brasil!"],
+    prisao: ["Censura! Vou escrever tudo, nem que seja da cadeia!"],
+    vitoria: ["Manchete pronta: a verdade venceu na mansão!"],
+  },
+  "O Médico da Família": {
+    carta: ["Respirem. Eu vou tratar esta mesa antes que o mal se espalhe.", "Diagnóstico feito. Agora vem o remédio — e ele é amargo."],
+    alvo: ["Calma. Acusar sem exame é assim que inocentes morrem.", "Meu pulso está firme. O seu, nem tanto."],
+    rebate: ["Não. Esse sintoma eu não deixo passar."],
+    evento: ["Quadro clínico da casa: piorando rapidamente."],
+    confronto: ["Ninguém precisa se machucar. Mas ninguém sai sem responder."],
+    interrogacao: ["Pode perguntar, Detetive. Sem anestesia."],
+    voto: ["Todos os sintomas apontam para a mesma pessoa."],
+    pista: ["Isso é um sintoma claro do que aconteceu aqui."],
+    prisao: ["Preso? E quem cuida dos doentes desta casa?"],
+    vitoria: ["Caso tratado. Paciente: a verdade."],
+  },
+  "O Herdeiro Arrogante": {
+    carta: ["Você sabe com quem está falando? Então assista e aprenda.", "Esta mansão já é minha. A mesa também vai ser."],
+    alvo: ["Você ousa? Eu compro esta casa e mando te calar!", "Acusar o herdeiro? Que ousadia… e que erro."],
+    rebate: ["Ninguém me encurrala na minha própria casa!"],
+    evento: ["Outra palhaçada? Resolvam isso, eu tenho uma herança a proteger."],
+    confronto: ["Sai da frente. Herdeiro não pede licença."],
+    interrogacao: ["Detetive, escolha bem as palavras. Meu sobrenome pesa."],
+    voto: ["Eu não erro pessoas. E você fede a culpa."],
+    pista: ["Até que enfim algo à altura da minha inteligência."],
+    prisao: ["Preso?! Meu advogado vai destruir vocês!"],
+    vitoria: ["Como eu disse: esta casa sempre foi minha."],
+  },
+  "A Governanta Silenciosa": {
+    carta: ["Eu vejo tudo nesta casa. Agora vocês vão ver também.", "As chaves passam por mim. E os segredos também."],
+    alvo: ["Eu só cuido da casa… mas sei onde cada um pisou.", "Fale baixo. As paredes desta mansão têm memória."],
+    rebate: ["Não. Eu tranquei essa porta por um motivo."],
+    evento: ["Pronto. A casa virou de cabeça para baixo de novo."],
+    confronto: ["Eu limpei esse canto. Sei o que não estava aqui."],
+    interrogacao: ["Eu falo pouco, Detetive. Mas quando falo, é verdade."],
+    voto: ["Vi o que ninguém viu. E foi você."],
+    pista: ["Isso não estava aqui ontem. Eu arrumei este cômodo."],
+    prisao: ["Presa eu? Quem vai cuidar desta mansão agora?"],
+    vitoria: ["Eu disse pouco. Mas vi tudo."],
+  },
+  "O Padre Visitante": {
+    carta: ["Que a verdade nos liberte — mesmo que doa.", "Vim abençoar esta casa, mas antes preciso expor o mal."],
+    alvo: ["Filho, acusar sem prova também é pecado.", "Que Deus me perdoe, mas eu não vou me calar."],
+    rebate: ["O mal se revela quando é confrontado. Continue."],
+    evento: ["Senhor, dai-nos força. Esta noite ficou mais escura."],
+    confronto: ["Olhe nos meus olhos e diga que sua alma está limpa."],
+    interrogacao: ["Detetive, minha consciência está diante de Deus."],
+    voto: ["Rezei por esta resposta. E ela tem o seu nome."],
+    pista: ["Até nas trevas, uma luz aparece."],
+    prisao: ["Se esta é a minha cruz, eu a carrego sem mentir."],
+    vitoria: ["A verdade libertou esta casa. Amém."],
+  },
+  "A Atriz Famosa": {
+    carta: ["Queridos, segurem o aplauso: a cena é minha agora!", "Isso é melhor que teatro — e eu sou a protagonista!"],
+    alvo: ["Você quer roubar minha cena? Nunca, meu bem!", "Lágrimas? Posso chorar sob encomenda, mas isto é real!"],
+    rebate: ["Reviravolta, queridos! O público vai amar!"],
+    evento: ["Que entrada dramática! A mansão sabe fazer espetáculo."],
+    confronto: ["Olhos em mim! Quem desvia o olhar está atuando."],
+    interrogacao: ["Detetive, minha atuação é impecável. Minha inocência também."],
+    voto: ["Conheço atuação quando vejo. E a sua foi péssima."],
+    pista: ["Uma pista! O roteiro finalmente ficou interessante!"],
+    prisao: ["Presa em cena? Que final injusto para uma estrela!"],
+    vitoria: ["E a estrela vence outra vez. Podem aplaudir!"],
+  },
+  "A Herdeira Rebelde": {
+    carta: ["Não nasci para obedecer ninguém. Assiste aí.", "Voltei para esta casa para quebrar as regras — começando agora."],
+    alvo: ["Quer me controlar? Boa sorte, ninguém conseguiu.", "Aponta de novo e eu mostro quem manda aqui."],
+    rebate: ["Achou que eu ia baixar a cabeça? Nunca."],
+    evento: ["Finalmente a casa acordou. Eu estava entediada."],
+    confronto: ["Vem. Eu não fujo de ninguém nesta família."],
+    interrogacao: ["Detetive, eu fugi das regras, não da verdade."],
+    voto: ["Conheço a podridão desta família. E ela é você."],
+    pista: ["Achei. A família vai odiar o que isso significa."],
+    prisao: ["Presa? Vocês sempre quiseram me trancar."],
+    vitoria: ["Rebelde, sim. Culpada, nunca."],
+  },
+  "O Sobrinho Ambicioso": {
+    carta: ["Eu só quero o que é justo. Tudo. E começo agora.", "Cada carta é um degrau. E eu não vou parar de subir."],
+    alvo: ["Você está no meu caminho. Isso costuma sair caro.", "Me acusar é fácil. Difícil é provar."],
+    rebate: ["Não vou perder posição por causa de você."],
+    evento: ["Crise é oportunidade. Quem souber usar, vence."],
+    confronto: ["Sai da frente da herança — quer dizer, da verdade."],
+    interrogacao: ["Detetive, ambição não é crime. Ainda."],
+    voto: ["Você é o obstáculo. E obstáculos eu removo."],
+    pista: ["Isso vale ouro. E eu sei exatamente como usar."],
+    prisao: ["Preso? Meu plano era perfeito… quase."],
+    vitoria: ["No fim, quem queria tudo ficou com a verdade."],
+  },
+  "O Detetive": {
+    carta: ["Ninguém sai da mansão até eu saber a verdade.", "A mesa vai ouvir. E alguém vai tremer."],
+    alvo: ["Continue. Cada palavra sua vira prova."],
+    rebate: ["Não. A investigação não aceita esse desvio."],
+    evento: ["Interessante. Muito interessante."],
+    confronto: ["Olhe nos meus olhos. Quem mente, desvia."],
+    interrogacao: ["Sente-se. Vamos conversar — sem rodeio."],
+    voto: ["A credibilidade falou. A lei apenas obedece."],
+    pista: ["Mais uma peça. O quebra-cabeça fecha."],
+    prisao: ["Preso. A lei é a lei, mesmo nesta casa."],
+    vitoria: ["Caso encerrado. A mansão pode dormir."],
+  },
+};
+const GENERIC_PERSONALITY_LINES: Record<string, string[]> = {
+  carta: ["A mesa prendeu a respiração. Agora é comigo!"],
+  alvo: ["Ei! Por que eu? Explica isso direito!"],
+  rebate: ["Não vou deixar barato. Rebate!"],
+  evento: ["Eita. Isso muda tudo na mesa…"],
+  confronto: ["Calma aí! A gente resolve olhando nos olhos!"],
+  interrogacao: ["Detetive, eu juro que não fiz nada!"],
+  voto: ["Meu voto tem motivo — e é você."],
+  pista: ["Achei! Desbloqueei a pista!"],
+  prisao: ["Preso?! Não pode ser…"],
+  vitoria: ["Venci! Eu sabia!"],
+};
+export function personalityLineFor(personality: string | null | undefined, moment: string, seed = 0): string {
+  const canonical = personalityInfo(personality ?? null)?.name ?? personality ?? "";
+  const lines = PERSONALITY_LINES[canonical]?.[moment] ?? GENERIC_PERSONALITY_LINES[moment] ?? GENERIC_PERSONALITY_LINES.carta;
+  const list = lines && lines.length ? lines : ["A mansão guardou silêncio… por um segundo."];
+  return list[Math.abs(Math.floor(seed)) % list.length] as string;
+}
+function personalityLine(st: S, p: S, moment: string): string {
+  const seed = (st.storySceneCount ?? 0) + (st.round ?? 0) * 3
+    + [...String(p?.name ?? "")].reduce((n: number, c: string) => n + c.charCodeAt(0), 0);
+  return personalityLineFor(p?.personality, moment, seed);
+}
+const storyPerson = (p: S, quote?: string) => p ? {
+  id: p.id, name: p.name, personality: p.personality ?? null,
+  color: p.color, quote: quote ?? null,
+} : null;
+function cleanStoryOutcome(outcomes: string[] | undefined, fallback: string): string {
+  const seen = new Set<string>();
+  const parts = (outcomes ?? [])
+    .map((x) => String(x).replace(/\s+/g, " ").trim())
+    .filter((x) => x && !seen.has(x) && (seen.add(x), true));
+  const text = parts.length ? parts.join(" ") : fallback;
+  return text.length > 560 ? `${text.slice(0, 557).trim()}…` : text;
+}
+function addStoryScene(st: S, opts: S): S {
+  st.chat = st.chat ?? [];
+  st.storySceneCount = (st.storySceneCount ?? 0) + 1;
+  const sceneNo = st.storySceneCount;
+  const actor = opts.actor ?? null;
+  const target = opts.target && actor && opts.target.id === actor.id ? null : (opts.target ?? null);
+  const entry: S = {
+    seq: (st.seq = (st.seq ?? 0) + 1),
+    round: st.round ?? 0,
+    kind: "historia",
+    story: true,
+    sceneNo,
+    chapter: opts.chapter ?? ((st.round ?? 0) > 0 ? `Capítulo ${st.round}` : "Prólogo"),
+    title: opts.title,
+    text: opts.text,
+    outcome: opts.outcome ?? "",
+    card: opts.card ?? null,
+    room: opts.room ?? null,
+    mode: opts.mode ?? null,
+    confronto: !!opts.confronto,
+    actor,
+    target,
+    target2: opts.target2 ?? null,
+    prompt: opts.prompt ?? "Como seu personagem reage a esta cena?",
+  };
+  st.chat.push(entry);
+  if (st.chat.length > 240) st.chat.splice(0, st.chat.length - 240);
+  const quotes = [
+    actor?.quote ? `${actor.name}: “${actor.quote}”` : "",
+    target?.quote ? `${target.name} reagiu: “${target.quote}”` : "",
+  ].filter(Boolean).join(" ");
+  log(st, `📖 Cena ${sceneNo} — ${entry.title}. ${entry.text}${quotes ? ` ${quotes}` : ""}${entry.outcome ? ` Resultado: ${entry.outcome}` : ""}`, "historia");
+  return entry;
+}
+const CARD_STORY_BEATS: Record<string, string> = {
+  falsa_acusacao: "{actor} levantou a voz no meio da mesa e lançou uma acusação que fez todos olharem ao redor.",
+  evidencia_clara: "{actor} bateu a evidência na mesa, apontando para {target} sem piscar.",
+  manipulacao: "{actor} sorriu de canto e deixou a mesa falar — nada tocaria sua credibilidade nesta rodada.",
+  substituicao: "Num piscar de olhos, {actor} e {target} trocaram de lugar, e a mansão pareceu girar.",
+  fuga: "{actor} desapareceu da situação antes que a mesa entendesse.",
+  pistas_falsas: "Pegadas novas surgiram pela mansão… e nem todas eram verdadeiras.",
+  troca_lugares: "{actor} puxou {target} para uma troca de lugares que bagunçou o mapa da noite.",
+  silencio: "{actor} ergueu a mão e {target} foi condenado ao silêncio diante de todos.",
+  roubo_pista: "{actor} avançou sobre {target} tentando arrancar uma prova das mãos dele.",
+  revelacao_parcial: "{actor} obrigou {target} a mostrar o que carregava, sob os olhos da mesa inteira.",
+  interrogatorio_extra: "{actor} empurrou {target} para mais uma rodada diante do Detetive.",
+  mudanca_ordem: "{actor} virou a mesa de cabeça para baixo: a ordem do jogo inverteu.",
+  desconfianca: "{actor} plantou a dúvida no peito da mesa, e todos olharam para {target}.",
+  testemunho_falso: "Um testemunho torto entrou na história, e {target} sentiu o chão tremer.",
+  escolha_dupla: "{actor} puxou duas cartas de uma vez, com um sorriso de quem guarda planos.",
+  esconder_pista: "Uma prova sumiu das mãos de {actor} e voltou a dormir escondida na mansão.",
+  informante: "{actor} sussurrou algo só para o Detetive — a mesa viu o sussurro, não o segredo.",
+  troca_discreta: "Mãos se cruzaram por baixo da mesa entre {actor} e {target}. Ninguém viu o quê.",
+  duvida_fatal: "{actor} trocou o destino de {target} e {target2} com uma única carta cruel.",
+  efeito_domino: "A primeira peça caiu, e a credibilidade da mesa desabou em dominó.",
+  forjar_prova: "Uma pista nova apareceu na mansão… mas quem garante que ela nasceu da verdade?",
+  descoberta_tardia: "{actor} voltou de um canto esquecido carregando algo que a mansão tentou esconder.",
+  confissao: "{actor} pediu para sentar diante do Detetive, como quem desafia a própria culpa.",
+  falso_testemunho: "Alguém plantou uma mentira esperando o próximo interrogado cair nela.",
+  desvio: "O olhar do Detetive foi puxado para longe, e {target} pagou o preço do desvio.",
+  destruicao: "Uma prova foi rasgada da história antes que pudesse condenar alguém.",
+  troca_identidade: "Nos bastidores da votação, uma troca de lugares começou a ser preparada em silêncio.",
+  alibi: "{actor} apresentou um álibi bonito demais para ser verdade.",
+  troca_suspeito: "A suspeita mudou de ombros e caiu pesada sobre {target}.",
+  intuicao: "O Detetive seguiu o instinto e chamou {target} para mais perguntas.",
+  ultima_reviravolta: "O Detetive virou a mansão do avesso: provas voltaram a se esconder.",
+  mega_discurso: "{actor} subiu no palco da própria voz e discursou para a mesa inteira.",
+  apagao: "As luzes morreram. No escuro, cada respiração parecia uma confissão.",
+  barulho: "Um barulho estranho atravessou as paredes e espalhou todos pela mansão.",
+  pista_perdida: "Em algum cômodo, uma pista deixou de existir — e a verdade ficou mais longe.",
+  nova_testemunha: "Uma nova testemunha surgiu das sombras trazendo uma prova inesperada.",
+  voto_confianca: "A confiança da mesa virou poder nas mãos de quem tinha mais credibilidade.",
+  panico_geral: "O pânico tomou a sala e as provas trocaram de mãos sem ninguém ver.",
+  investigacao_avancada: "O Detetive abriu o baralho com sede de verdade: virá carta extra na interrogação.",
+  rumores: "Rumores correram de boca em boca, levantando uns e derrubando outros.",
+  porta_trancada: "Uma porta bateu e trancou. Quem estava dentro ficou preso com o próprio medo.",
+  mudanca_entrevista: "A ordem das perguntas inverteu, e a mesa perdeu o rumo por um instante.",
+  bloqueio: "Alguém foi barrado da rodada, condenado a assistir à própria sorte.",
+  reviravolta_investigacao: "A investigação virou do avesso: cartas apareceram e mãos trocaram segredos.",
+  panico_total: "Cada um passou uma carta ao vizinho, como quem passa uma brasa quente.",
+  prova_crucial: "A prova crucial veio à luz diante de todos — e o ar ficou pesado.",
+  sala_escura: "Uma sala mergulhou no escuro, pronta para engolir a próxima pista.",
+  reviravolta: "Quem estava por baixo ganhou uma chance de trocar o próprio destino.",
+  verdade_mentira: "Um por um, todos declararam se carregavam uma prova. Alguém mentiu?",
+  pista_final: "Uma última pista se escondeu na mansão, esperando mãos corajosas.",
+  desconfianca_geral: "A desconfiança caiu sobre todos como poeira de um túmulo aberto.",
+  revelacao_inesperada: "Uma prova foi mostrada sem contexto, e a mesa inteira prendeu a respiração.",
+  ordem_coronel: "A Ordem do Coronel caiu como um martelo: o Detetive foi suspenso do caso.",
+  testemunha_ocular: "O Detetive chamou uma testemunha ocular e mandou abrir a mão diante da mesa.",
+  dedo_duro: "O Detetive apontou o dedo para {target}: carrega prova, sim ou não?",
+  mentira_exposta: "Uma mentira foi exposta sob a luminária, e {target} perdeu a próxima vez.",
+  falsas_pistas: "O Detetive embaralhou a mão de {target} com o baralho, sem pedir licença.",
+  jogo_psicologico: "O Detetive entrou na cabeça de {target} e arrancou uma carta da mão dele.",
+  pressao_policial: "Pressão policial: todas as mãos se abriram diante do Detetive.",
+  duvida_razoavel: "O Detetive espiou a mão de {target} em segredo — só ele sabe o que viu.",
+  infiltrado: "Um infiltrado passou pela mão de {target} e voltou sem deixar rastro.",
+  teste_confianca: "Detetive e {target} trocaram cartas sem olhar: confiança ou armadilha?",
+  investigacao_reaberta: "A investigação reabriu na mão de {target}, que teve uma carta trocada à força.",
+  verdade_consequencia: "Verdade ou consequência: {target} sentiu o peso da pergunta do Detetive.",
+  prova_irrefutavel: "O Detetive revelou a própria carta e devolveu fôlego a {target}.",
+};
+function fillStoryBeat(template: string, values: Record<string, string>): string {
+  return template
+    .replaceAll("{actor}", values.actor ?? "Alguém")
+    .replaceAll("{target2}", values.target2 ?? "outro jogador")
+    .replaceAll("{target}", values.target ?? "a mesa")
+    .replaceAll("{room}", values.room ?? "mansão")
+    .replaceAll("{card}", values.card ?? "a carta");
+}
+function addCardStoryScene(st: S, opts: S): S {
+  const p = opts.p;
+  const target = opts.target ?? null;
+  const target2 = opts.target2 ?? null;
+  const meta = opts.meta;
+  const room = opts.room ?? roomName(st, p.room);
+  const beat = fillStoryBeat(CARD_STORY_BEATS[opts.def] ?? "{actor} jogou {card} e a mesa prendeu a respiração.", {
+    actor: p.name, target: target?.name, target2: target2?.name, room, card: meta.name,
+  });
+  const context = opts.mode === "rebate"
+    ? `Era o rebate contra ${opts.first?.name ?? "a primeira carta"} de ${opts.first?.byName ?? "outro jogador"} — as duas cartas ficaram lado a lado, e ninguém piscou.`
+    : opts.confronto
+      ? `Foi em ${room}, frente a frente com ${target?.name}: o alvo ainda podia rebater, e o silêncio pesou.`
+      : opts.intervening
+        ? `Foi uma intervenção no meio da mesa${target ? `, direto em ${target.name}` : ""} — o jogo parou para assistir.`
+        : target
+          ? `A carta foi usada em ${target.name}${target2 ? ` e em ${target2.name}` : ""}, diante de todos.`
+          : "A carta não teve jogador alvo — o efeito caiu sobre a mesa inteira.";
+  const title = opts.mode === "rebate"
+    ? `Rebate de ${p.name}: ${meta.name}`
+    : opts.intervening
+      ? `${p.name} interrompe a mesa: ${meta.name}`
+      : `${p.name} joga ${meta.name}${target ? ` em ${target.name}` : ""}`;
+  return addStoryScene(st, {
+    title,
+    text: `${beat} ${context}`,
+    outcome: cleanStoryOutcome(opts.outcomes, meta.text),
+    card: { def: opts.def, name: meta.name, kind: meta.kind, mode: opts.mode },
+    room,
+    mode: opts.mode,
+    confronto: !!opts.confronto || opts.mode === "rebate",
+    actor: storyPerson(p, personalityLine(st, p, opts.mode === "rebate" ? "rebate" : "carta")),
+    target: target ? storyPerson(target, personalityLine(st, target, opts.mode === "rebate" ? "alvo" : "alvo")) : null,
+    target2: target2 ? storyPerson(target2, personalityLine(st, target2, "alvo")) : null,
+    prompt: target
+      ? `${target.name}, como ${target.personality ?? "seu personagem"} responde a esta cena? E a mesa, quem acredita em quem?`
+      : "Quem da mesa reage primeiro a esta cena?",
+  });
+}
+function addEventStoryScene(st: S, drawer: S, def: string, outcomes: string[], opts: S = {}): S {
+  const meta = EVENT_CARDS[def] ?? { name: def, text: "" };
+  const det = detective(st);
+  const beat = fillStoryBeat(CARD_STORY_BEATS[def] ?? "O Evento virou na mesa e a mansão prendeu a respiração.", {
+    actor: drawer.name, target: det?.name, room: roomName(st, drawer.room), card: meta.name,
+  });
+  return addStoryScene(st, {
+    title: `${opts.forVoting ? "Evento da votação" : "Evento"}: ${meta.name}`,
+    text: `${beat} Quem puxou foi ${drawer.name}${drawer.personality ? `, ${drawer.personality}` : ""}. ${meta.text}`,
+    outcome: cleanStoryOutcome(outcomes, opts.outcome ?? meta.text),
+    card: { def, name: meta.name, kind: "evento", mode: opts.forVoting ? "votacao" : "evento" },
+    room: roomName(st, drawer.room),
+    mode: opts.forVoting ? "votacao" : "evento",
+    actor: storyPerson(drawer, personalityLine(st, drawer, "evento")),
+    target: det && det.id !== drawer.id ? storyPerson(det, personalityLine(st, det, "evento")) : null,
+    prompt: "Como seu personagem reage a este Evento?",
+  });
+}
+function addDetectiveCardStoryScene(st: S, det: S, target: S, def: string, outcomes: string[]): S {
+  const meta = DETECTIVE_CARDS[def] ?? { name: def, text: "" };
+  const beat = fillStoryBeat(CARD_STORY_BEATS[def] ?? "O Detetive virou uma carta verde diante de {target}.", {
+    actor: det.name, target: target.name, room: roomName(st, target.room), card: meta.name,
+  });
+  return addStoryScene(st, {
+    title: `Carta do Detetive em ${target.name}: ${meta.name}`,
+    text: `${beat} A carta verde valeu para ${target.name}, ${target.personality ?? "o interrogado"}, sob a luminária da interrogação.`,
+    outcome: cleanStoryOutcome(outcomes, meta.text),
+    card: { def, name: meta.name, kind: "detetive", mode: "interrogacao" },
+    room: roomName(st, target.room),
+    mode: "interrogacao",
+    actor: storyPerson(det, personalityLine(st, det, "interrogacao")),
+    target: storyPerson(target, personalityLine(st, target, "interrogacao")),
+    prompt: `${target.name}, responda como ${target.personality ?? "seu personagem"}: o que você diz ao Detetive?`,
+  });
+}
+
 const suspects = (st: S) => st.players.filter((p: S) => p.cred !== null && p.cred !== undefined);
 const detective = (st: S) => playerById(st, st.detectiveId);
 function credExtremes(st: S) {
@@ -688,7 +1052,7 @@ function applyCred(st: S, p: S, delta: number, why: string) {
   } else if (p.cred <= 0 && !p.jailed && st.phase !== "lobby" && st.phase !== "fim") {
     p.jailed = true;
     p.jailServeRound = st.round + 1;
-    log(st, `🚨 Voz de prisão para ${p.name}! Credibilidade zerou — fica uma rodada sem jogar.`, "bad");
+    log(st, `🚨 Voz de prisão para ${p.name}! Credibilidade zerou — fica uma rodada sem jogar. ${p.name}: “${personalityLine(st, p, "prisao")}”`, "bad");
   }
 }
 function drawAction(st: S, p: S): boolean {
@@ -729,11 +1093,25 @@ export function detectiveQuestion(st: S, target: S): string {
   let idx = Math.floor(Math.random() * DETECTIVE_QUESTIONS.length);
   if (idx === st.lastQuestionIdx) idx = (idx + 1) % DETECTIVE_QUESTIONS.length;
   st.lastQuestionIdx = idx;
-  return (DETECTIVE_QUESTIONS[idx] as string)
+  const question = (DETECTIVE_QUESTIONS[idx] as string)
     .replaceAll("{nome}", target.name)
     .replaceAll("{personalidade}", target.personality ?? "esse personagem")
     .replaceAll("{comodo}", roomName(st, target.room) ?? "mansão")
     .replaceAll("{crime}", roomName(st, st.crimeRoom) ?? "mansão");
+  const canonical = personalityInfo(target.personality)?.name ?? target.personality;
+  const pressure: Record<string, string> = {
+    "A Viúva Elegante": "Não se esconda atrás do luto.",
+    "O Mordomo Fiel": "A casa pode falar por você — mas eu quero ouvir você.",
+    "A Jornalista Curiosa": "Sem manchete ensaiada. Só a verdade.",
+    "O Médico da Família": "Diagnóstico rápido: inocente ou culpado?",
+    "O Herdeiro Arrogante": "Seu sobrenome não senta nesta cadeira. Você senta.",
+    "A Governanta Silenciosa": "Você fala pouco. Hoje vai falar o bastante.",
+    "O Padre Visitante": "Diante de Deus e desta mesa: responda.",
+    "A Atriz Famosa": "Sem atuação agora. Quero a pessoa, não a estrela.",
+    "A Herdeira Rebelde": "Rebeldia não é álibi. Responda.",
+    "O Sobrinho Ambicioso": "Ambição eu conheço. Quero saber até onde a sua foi.",
+  };
+  return `${question} ${pressure[canonical] ?? "Olhe nos meus olhos e responda."}`;
 }
 // Who still sits for interrogation this round: every suspect, one by
 // one — except the interrogator, whoever is jailed, and the suspended
@@ -766,7 +1144,7 @@ export function freshLobby(hostName: string, houses?: S, rooms?: S): S {
     phase: "lobby", round: 0, totalRounds: 0, seq: 0,
     players: [host], hostId: host.id, detectiveChoice: host.id,
     detectiveId: null, originalDetectiveId: null, suspendedUntil: -1,
-    crimeRoom: null, proofs: [], biography: [],
+    crimeRoom: null, proofs: [], biography: [], chat: [], storySceneCount: 0,
     actionDeck: [], actionDiscard: [], eventDeck: [], eventDiscard: [],
     detectiveDeck: [], detectiveDiscard: [],
     direction: 1, starterId: null, drawerId: null, turnOrder: [], turnIndex: 0,
@@ -797,6 +1175,8 @@ export function startMatch(st: S) {
   st.totalRounds = n - 1;
   st.round = 0;
   st.extraRoundUsed = false; st.extraRound = false;
+  st.chat = st.phase === "fim" ? [] : (st.chat ?? []).filter((m: S) => m.kind !== "historia");
+  st.storySceneCount = 0;
   st.biography = []; st.votes = {}; st.wantsVote = {}; st.winner = null;
   st.arrestedId = null; st.finalStory = null; st.lastEvent = null; st.lastScene = null; st.rebate = null;
   st.encounterWith = null; st.encounterChoices = null; st.encounterInfo = null; st.encounterPairs = []; st.pendingEntry = false; st.intervention = null;
@@ -872,6 +1252,15 @@ export function startMatch(st: S) {
   }
   log(st, `Dados de credibilidade: ${suspects(st).map((p: S) => `${p.name} tirou ${p.initialRoll}`).join(", ")}. Quem começa na cena do crime perde 3.`);
   log(st, `${starter?.name} tirou o maior dado e começa, escolhendo o sentido do jogo.`);
+  addStoryScene(st, {
+    chapter: "Prólogo", title: "A mansão fecha as portas",
+    text: `Naquela noite, o crime aconteceu em ${roomName(st, st.crimeRoom)}. ${det?.name} assumiu o caso como Detetive, e ${suspects(st).map((x: S) => `${x.name} (${x.personality})`).join(", ")} sentaram à mesa sem saber quem escondia a culpa. São ${st.totalRounds} rodadas, ${n - 1} provas escondidas — e cada carta jogada vai escrever o próximo trecho desta história aqui no bate-papo.`,
+    outcome: `${starter?.name} tirou o maior dado e começa, escolhendo o sentido do jogo.`,
+    room: roomName(st, st.crimeRoom), mode: "abertura",
+    actor: storyPerson(det, personalityLine(st, det, "carta")),
+    target: starter ? storyPerson(starter, personalityLine(st, starter, "confronto")) : null,
+    prompt: "Apresente seu personagem na mesa: quem é você nesta mansão — e em quem você já desconfia?",
+  });
   log(st, `🎴 Baralho do Detetive embaralhado: ${st.detectiveDeck.length} cartas viradas para baixo. Na interrogação, para cada jogador interrogado, o Detetive puxa uma carta do topo — sem escolher.`);
   setDice(st, "Dados da mesa", suspects(st).map((p: S) => ({ name: p.name, value: p.initialRoll ?? 0 })),
     `${starter?.name} tirou o maior dado e começa a rodada.`, { kind: "inicio", winnerName: starter?.name });
@@ -925,12 +1314,21 @@ function beginRound(st: S) {
   st.phase = "evento";
   st.eventDrawn = false;
   log(st, `— Rodada ${st.round} de ${st.totalRounds}${st.extraRound ? " (rodada extra)" : ""}. ${drawer?.name} começa e puxa a carta de Evento. —`, "event");
+  addStoryScene(st, {
+    chapter: `Capítulo ${st.round}`, title: `Rodada ${st.round}: ${drawer?.name} puxa o Evento`,
+    text: `A mansão respirou fundo e a rodada ${st.round} de ${st.totalRounds} começou. ${drawer?.name}${drawer?.personality ? `, ${drawer.personality},` : ""} estendeu a mão para o baralho de Evento enquanto a mesa inteira prendia a respiração.`,
+    outcome: "O Evento da rodada vai virar na frente de todos.",
+    room: drawer ? roomName(st, drawer.room) : null, mode: "rodada",
+    actor: drawer ? storyPerson(drawer, personalityLine(st, drawer, "evento")) : null,
+    target: detective(st) && detective(st).id !== drawer?.id ? storyPerson(detective(st), personalityLine(st, detective(st), "evento")) : null,
+    prompt: "Antes do Evento virar: seu personagem está confiante ou com medo? Fale na mesa.",
+  });
   // Rodada anunciada com nome (Yuri): já na rodada 1 a tela mostra
   // quem puxa a carta de Evento — "Rafael puxa a carta de Evento" —
   // antes de a carta virar; depois, a carta mostra quem puxou.
   setScene(st, "rodada", `RODADA ${st.round}`,
     `${String(drawer?.name ?? "Alguém").toUpperCase()} PUXA A CARTA DE EVENTO`,
-    `Rodada ${st.round} de ${st.totalRounds}. ${drawer?.name} começa a rodada e puxa a carta de Evento.`);
+    `Rodada ${st.round} de ${st.totalRounds}. ${drawer?.name} começa a rodada e puxa a carta de Evento. ${drawer ? personalityLine(st, drawer, "evento") : ""}`);
 }
 function beginTurns(st: S) {
   const order = seatingOrder(st, st.roundStarterId ?? st.starterId);
@@ -1025,6 +1423,14 @@ function beginInterrogation(st: S) {
     return;
   }
   log(st, `🕵️ Interrogação: ${det?.name}${falseDet ? ` (${det?.personality}), o falso Detetive` : ", o Detetive"}, interroga um por um — ${st.interrogationQueue.length} jogador(es). Para cada um, puxa uma carta do topo do baralho do Detetive embaralhado e faz a pergunta olhando nos olhos.`, "event");
+  addStoryScene(st, {
+    title: "Acabou a brincadeira: roda de investigação",
+    text: `A luminária acendeu sobre a mesa. ${det?.name}${falseDet ? `, ${det?.personality}, assumindo como falso Detetive,` : ", o Detetive,"} chamou um por um: ${st.interrogationQueue.map((id: string) => st.players.find((x: S) => x.id === id)?.name).filter(Boolean).join(", ")}. Para cada interrogado, uma carta verde nova do topo do baralho embaralhado — e uma pergunta olhando nos olhos.`,
+    outcome: "Quem sentar diante do Detetive responde, entrega prova ou esconde — e a resposta entra na história.",
+    mode: "interrogacao",
+    actor: det ? storyPerson(det, personalityLine(st, det, "interrogacao")) : null,
+    prompt: "Prepare sua defesa como seu personagem: o que você vai dizer ao Detetive?",
+  });
   setScene(st, "interrogacao", "ACABOU A BRINCADEIRA", "RODA DE INVESTIGAÇÃO",
     `Acabou a brincadeira. Roda de investigação: ${det?.name}, o Detetive, interroga um por um.`);
 }
@@ -1100,6 +1506,14 @@ function beginVoting(st: S, forcePresence: boolean) {
   st.voteEvent = null;
   st.votes = {};
   log(st, `Etapa final! ${detective(st)?.name}, o Detetive, puxa e lê a carta de Evento da votação.`, "event");
+  addStoryScene(st, {
+    chapter: "Capítulo final", title: "Votação final: todos enfileirados",
+    text: `Todos os suspeitos foram enfileirados no salão, e o Detetive ficou de costas para a mesa, olhando um por um. ${detective(st)?.name} puxa o Evento da votação; depois, cada voto precisa ser falado e justificado — mas quem é preso é a pessoa de menor credibilidade.`,
+    outcome: "A história escrita pelas cartas chega ao julgamento.",
+    mode: "votacao",
+    actor: detective(st) ? storyPerson(detective(st), personalityLine(st, detective(st), "voto")) : null,
+    prompt: "Última chance de interpretar: acuse, defenda-se ou blefe antes de votar.",
+  });
   setScene(st, "votacao", "VOTAÇÃO FINAL", "QUEM É O ASSASSINO?",
     `Votação final. Quem é o assassino? ${detective(st)?.name}, o Detetive, puxa o Evento da votação.`);
 }
@@ -1116,13 +1530,25 @@ function resolveArrest(st: S, arrested: S) {
     log(st, `O Detetive prendeu ${arrested.name}, mas o Assassino era ${assassin?.name}, que ficou escondido e incriminou outro no lugar dele. O Assassino vence${accomplice ? `, junto do Cúmplice ${accomplice.name}` : ""}.`, "bad");
   }
   const delivered = st.proofs.filter((pr: S) => pr.status === "detective").length;
+  const cardScenes = (st.chat ?? []).filter((m: S) => m.kind === "historia" && m.card);
+  const storyTitles = cardScenes.slice(-6).map((m: S) => m.card.name).join(", ");
   st.finalStory =
     `Na mansão, o crime aconteceu em ${roomName(st, st.crimeRoom)}. ${detective(st)?.name} conduziu a investigação por ${st.round} rodada(s), ` +
     `reuniu ${delivered} prova(s) entregue(s) e, no fim, prendeu ${arrested.name} (${arrested.personality}), a pessoa de menor credibilidade. ` +
     (st.winner === "detetive"
       ? `Era mesmo o Assassino. Caso encerrado.`
       : `Mas o Assassino de verdade era ${assassin?.name} (${assassin?.personality})${accomplice ? `, ajudado pelo Cúmplice ${accomplice.name}` : ""}, que enganou a mesa inteira.`) +
+    ` A história foi escrita em ${st.storySceneCount ?? 0} cena(s) no bate-papo${storyTitles ? `, com cartas como ${storyTitles}` : ""} — cada jogada virou um trecho do RPG.` +
     ` Identidades: ${st.players.map((p: S) => `${p.name} era ${p.id === st.originalDetectiveId ? "o Detetive" : p.role === "assassino" ? "o Assassino" : "Inocente"}${p.accomplice ? " e Cúmplice" : ""}`).join("; ")}.`;
+  addStoryScene(st, {
+    chapter: "Epílogo", title: st.winner === "detetive" ? `${arrested.name} foi preso: era o Assassino` : `${arrested.name} foi preso: o Assassino escapou`,
+    text: st.finalStory,
+    outcome: st.winner === "detetive" ? "O Detetive venceu o caso." : "O Assassino venceu, escondido atrás de outro preso.",
+    mode: "prisao",
+    actor: detective(st) ? storyPerson(detective(st), personalityLine(st, detective(st), st.winner === "detetive" ? "vitoria" : "prisao")) : null,
+    target: storyPerson(arrested, personalityLine(st, arrested, "prisao")),
+    prompt: "Epílogo da mesa: o que seu personagem diz agora que a verdade apareceu?",
+  });
   setScene(st, "prisao", `${arrested.name} FOI PRESO`,
     st.winner === "detetive" ? "ERA O ASSASSINO — O DETETIVE VENCEU" : "NÃO ERA O ASSASSINO — O ASSASSINO VENCEU",
     st.winner === "detetive"
@@ -1154,6 +1580,7 @@ function pullEvent(st: S, drawer: S, forVoting = false) {
       const delta = parseInt(card.slice(5), 10);
       credCards.push({ label: `${delta > 0 ? "+" : ""}${delta} de Credibilidade`, delta });
       st.eventDiscard.push(card);
+      const credStartSeq = st.seq ?? 0;
       if (drawer.cred === null) {
         // Detective chooses: give to all (bots/host auto: give to all if positive)
         const giveAll = drawer.bot ? delta > 0 : st.credChoiceGiveAll !== false;
@@ -1162,6 +1589,15 @@ function pullEvent(st: S, drawer: S, forVoting = false) {
       } else {
         applyCred(st, drawer, delta, "carta de Credibilidade");
       }
+      addStoryScene(st, {
+        title: `Carta de Credibilidade ${delta > 0 ? "+" : ""}${delta} para ${drawer.name}`,
+        text: `Antes do Evento, o baralho entregou um golpe de destino: ${drawer.name}${drawer.personality ? `, ${drawer.personality},` : ""} puxou ${delta > 0 ? "+" : ""}${delta} de Credibilidade e a mesa inteira recalculou quem estava em perigo.`,
+        outcome: cleanStoryOutcome(st.biography.filter((b: S) => b.seq > credStartSeq).map((b: S) => b.text), `${delta > 0 ? "+" : ""}${delta} de Credibilidade.`),
+        card: { def: `cred:${delta}`, name: `${delta > 0 ? "+" : ""}${delta} de Credibilidade`, kind: "credibilidade", mode: "evento" },
+        room: roomName(st, drawer.room), mode: "evento",
+        actor: storyPerson(drawer, personalityLine(st, drawer, delta > 0 ? "carta" : "alvo")),
+        prompt: "A credibilidade mudou: quem ficou mais perto da prisão na sua leitura?",
+      });
       continue;
     }
     if (forVoting && card === "ordem_coronel") {
@@ -1176,11 +1612,12 @@ function pullEvent(st: S, drawer: S, forVoting = false) {
   st.eventDiscard.push(def);
   const meta = EVENT_CARDS[def] ?? { name: def, text: "" };
   st.seq = (st.seq ?? 0) + 1;
-  st.lastEvent = { seq: st.seq, def, name: meta.name, text: meta.text, byName: drawer.name, credCards, forVoting };
-  log(st, `🎴 Evento puxado por ${drawer.name}${drawer.personality ? `, ${drawer.personality}` : ""}: ${meta.name}. ${meta.text}`, "event");
+  st.lastEvent = { seq: st.seq, def, name: meta.name, text: meta.text, byName: drawer.name, byPersonality: drawer.personality ?? null, byColor: drawer.color, quote: personalityLine(st, drawer, "evento"), credCards, forVoting };
+  log(st, `🎴 Evento puxado por ${drawer.name}${drawer.personality ? `, ${drawer.personality}` : ""}: ${meta.name}. ${meta.text} ${drawer.name}: “${st.lastEvent.quote}”`, "event");
   return def;
 }
-function resolveEvent(st: S, def: string, drawer: S) {
+function resolveEvent(st: S, def: string, drawer: S): string[] {
+  const startSeq = st.seq ?? 0;
   const { max, min } = credExtremes(st);
   switch (def) {
     case "mega_discurso": {
@@ -1346,6 +1783,7 @@ function resolveEvent(st: S, def: string, drawer: S) {
       break;
     }
   }
+  return st.biography.filter((b: S) => b.seq > startSeq).map((b: S) => b.text);
 }
 // ---------------------------------------------------------------- action cards
 function canUseCard(st: S, p: S, def: string): string | null {
@@ -1361,6 +1799,7 @@ function playActionCard(st: S, p: S, def: string, targetId?: string, target2Id?:
   const meta = ACTION_CARDS[def] as CardDef;
   const target = targetId ? playerById(st, targetId) : null;
   const target2 = target2Id ? playerById(st, target2Id) : null;
+  const startSeq = st.seq ?? 0;
   let recorded = true;
   switch (def) {
     case "falsa_acusacao":
@@ -1381,7 +1820,7 @@ function playActionCard(st: S, p: S, def: string, targetId?: string, target2Id?:
     case "fuga":
       p.silencedUntil = -1; p.blockedRound = -1; p.lockedRound = -1;
       recorded = false;
-      notice(p, "Fuga Estratégica: você escapou da situação e nada foi registrado na biografia.");
+      notice(p, `Fuga Estratégica: você escapou da situação e nada foi registrado na biografia nem na história do bate-papo. Você, como ${p.personality ?? "seu personagem"}: “${personalityLine(st, p, "rebate")}”`);
       break;
     case "pistas_falsas":
       st.endRoundEffects.push({ playerId: p.id, delta: -2, label: "Pistas Falsas descobertas" });
@@ -1526,16 +1965,16 @@ function playActionCard(st: S, p: S, def: string, targetId?: string, target2Id?:
       log(st, "Última Reviravolta: todos perderam uma prova, que voltou escondida à mansão.", "event");
       break;
   }
-  // Dizer em quem foi usada (Yuri): biografia/narração sempre
-  // nomeiam o alvo da carta — ou dizem que não tem jogador alvo.
-  if (recorded) {
-    const alvo = meta.target && target
-      ? ` em ${target.name}${meta.target === "dois" && target2 ? ` e em ${target2.name}` : ""}`
-      : " (sem jogador alvo)";
-    log(st, `${p.name} usou ${meta.name}${alvo}.`);
-  }
+  // Dizer em quem foi usada (Yuri): a cena da história no
+  // bate-papo nomeia quem usou, em quem foi usada (ou sem jogador
+  // alvo), o que aconteceu e a reação — ver addCardStoryScene.
+  return {
+    recorded,
+    outcomes: st.biography.filter((b: S) => b.seq > startSeq).map((b: S) => b.text),
+  };
 }
-function playDetectiveCard(st: S, det: S, def: string, target: S) {
+function playDetectiveCard(st: S, det: S, def: string, target: S): string[] {
+  const startSeq = st.seq ?? 0;
   const meta = DETECTIVE_CARDS[def];
   switch (def) {
     case "testemunha_ocular": case "pressao_policial": {
@@ -1591,7 +2030,7 @@ function playDetectiveCard(st: S, det: S, def: string, target: S) {
       break;
     }
   }
-  log(st, `O Detetive usou ${meta?.name} em ${target.name}.`);
+  return st.biography.filter((b: S) => b.seq > startSeq).map((b: S) => b.text);
 }
 
 // ---------------------------------------------------------------- actions engine
@@ -1676,6 +2115,8 @@ function closeInterventionIfDone(st: S) {
 }
 function encounterStakes(p: S, other: S, room: string): string {
   return `${p.name} entrou em ${room} e pegou ${other.name} lá dentro. `
+    + `${p.name}, ${p.personality ?? "o convidado"}: “${personalityLineFor(p.personality, "confronto", p.name.length + other.name.length)}” `
+    + `${other.name}, ${other.personality ?? "o convidado"}, reagiu: “${personalityLineFor(other.personality, "confronto", other.name.length + 2)}” `
     + `Se um dos dois estiver carregando a prova do crime, pode ser pego agora: `
     + `rolem os dados e veremos o que acontece. Maior dado fica com a prova se o outro carregar; `
     + `empate, os dois veem se o outro carrega prova.`;
@@ -1772,6 +2213,15 @@ function encounter(st: S, p: S) {
     notice(other, p.proofs.length
       ? `No confronto em ${roomName(st, p.room)}, você viu: ${p.name} carrega uma prova.`
       : `No confronto em ${roomName(st, p.room)}, você viu: ${p.name} não carrega prova.`);
+    addStoryScene(st, {
+      title: `Confronto em ${roomName(st, p.room)}: empate nos dados`,
+      text: `${p.name} e ${other.name} ficaram frente a frente em ${roomName(st, p.room)}, holograma contra holograma, e os dados empataram ${mine} a ${theirs}. Só os dois sabem o que viram um do outro.`,
+      outcome: "Empate: os dois viram se o outro carrega prova. A mesa não sabe de nada.",
+      room: roomName(st, p.room), mode: "confronto", confronto: true,
+      actor: storyPerson(p, personalityLine(st, p, "confronto")),
+      target: storyPerson(other, personalityLine(st, other, "confronto")),
+      prompt: "Empate no confronto: quem da mesa acredita em quem agora?",
+    });
     return;
   }
   const winner = mine > theirs ? p : other;
@@ -1790,6 +2240,15 @@ function encounter(st: S, p: S) {
     notice(winner, `No confronto em ${roomName(st, p.room)}, você viu: ${loser.name} não carrega prova.`);
     notice(loser, `No confronto em ${roomName(st, p.room)}, ${winner.name} viu que você não carrega prova.`);
   }
+  addStoryScene(st, {
+    title: `Confronto em ${roomName(st, p.room)}: ${winner.name} tirou o maior dado`,
+    text: `${p.name} entrou e pegou ${other.name} em ${roomName(st, p.room)}. Os dados caíram ${mine} contra ${theirs}, e ${winner.name} saiu por cima no olhar — só os dois sabem o que aconteceu com a prova.`,
+    outcome: `${winner.name} tirou o maior dado. O segredo da prova ficou entre os dois.`,
+    room: roomName(st, p.room), mode: "confronto", confronto: true,
+    actor: storyPerson(winner, personalityLine(st, winner, "confronto")),
+    target: storyPerson(loser, personalityLine(st, loser, "alvo")),
+    prompt: `${loser.name}, como seu personagem reage depois deste confronto?`,
+  });
 }
 export function addRobot(st: S) {
   const name = BOT_NAMES.find((n) => !st.players.some((x: S) => x.name === n)) ?? `Convidado ${st.players.length}`;
@@ -1864,7 +2323,9 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         if (st.eventDrawn) return "O Evento já foi puxado.";
         const prevDiceSeq = st.lastDice?.seq ?? 0;
         const def = pullEvent(st, p);
-        resolveEvent(st, def, p);
+        const eventOutcomes = resolveEvent(st, def, p);
+        const eventStory = addEventStoryScene(st, p, def, eventOutcomes);
+        if (st.lastEvent) st.lastEvent.story = eventStory;
         // Stamp which dice (if any) this Event rolled, so the client
         // shows only those inside the Event card — never a later
         // investigation/movement roll stacked over it.
@@ -1889,6 +2350,10 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
           st.voteEvent = { def, step: "decisao", deciderId: decider?.id, maxName: max.name, minName: min.name, maxRoll, minRoll };
           log(st, `${max.name} (maior credibilidade) tirou ${maxRoll} e ${min.name} (menor) tirou ${minRoll}. ${decider?.name} decide se o Evento da votação vale.`);
         }
+        const voteEventStory = addEventStoryScene(st, p, def,
+          [`${st.voteEvent.deciderId === st.detectiveId ? detective(st)?.name : st.players.find((x: S) => x.id === st.voteEvent.deciderId)?.name} decide se este Evento vale antes da votação.`],
+          { forVoting: true });
+        if (st.lastEvent) st.lastEvent.story = voteEventStory;
         return null;
       }
       return "Não é hora de puxar Evento.";
@@ -1906,9 +2371,11 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       const def = st.voteEvent.def;
       if (a.apply) {
         log(st, `${p.name} decidiu que o Evento VALE.`, "event");
-        resolveEvent(st, def, detective(st));
+        const outcomes = resolveEvent(st, def, detective(st));
+        addEventStoryScene(st, p, def, [`${p.name} decidiu que o Evento VALE.`, ...outcomes], { forVoting: true });
       } else {
         log(st, `${p.name} decidiu que o Evento NÃO vale.`);
+        addEventStoryScene(st, p, def, [`${p.name} decidiu que o Evento NÃO vale — a carta morreu na mesa.`], { forVoting: true });
       }
       st.voteEvent = null;
       if (!allSameRoom(st) && !st.extraRoundUsed) { beginVoting(st, false); return null; }
@@ -1987,6 +2454,14 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
                       : { forId: p.id, name: null, req: def?.req, room: roomName(st, p.room), unlocked: false } });
         if (!ok) {
           log(st, `${p.name} investigou em ${roomName(st, p.room)}, tirou ${roll} (precisava ${def?.req}) e não conseguiu a prova.`, "bad");
+          addStoryScene(st, {
+            title: `${p.name} quase desbloqueou a pista em ${roomName(st, p.room)}`,
+            text: `${p.name}, ${p.personality ?? "o convidado"}, ajoelhou diante do esconderijo em ${roomName(st, p.room)}, rolou ${roll} e viu a pista escapar por pouco. A mansão guardou o segredo mais uma vez.`,
+            outcome: `Precisava ${def?.req}. A pista continua escondida desta vez.`,
+            room: roomName(st, p.room), mode: "pista",
+            actor: storyPerson(p, personalityLine(st, p, "alvo")),
+            prompt: "A pista escapou: seu personagem insiste, desconfia ou blefa?",
+          });
           maybeEncounter(st, p, enteredRoom); return null;
         }
       }
@@ -2001,6 +2476,17 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         log(st, `${p.name} encontrou uma prova em ${roomName(st, p.room)} e está carregando escondida. Cruzar com alguém agora é perigoso!`, "good");
         notice(p, `Você achou a prova: ${PROOF_DEFS[pr.def]?.name}. Entregue ao Detetive na interrogação por +1, ou esconda.`);
       }
+      addStoryScene(st, {
+        title: `${p.name} desbloqueou uma pista em ${roomName(st, p.room)}`,
+        text: p.id === st.detectiveId
+          ? `${p.name}, o Detetive, encontrou ${PROOF_DEFS[pr.def]?.name} em ${roomName(st, p.room)} e colocou a prova na mesa da investigação.`
+          : `${p.name}, ${p.personality ?? "o convidado"}, desbloqueou uma pista em ${roomName(st, p.room)} e agora carrega algo escondido. Cruzar com alguém virou perigo — só quem achou sabe o que é.`,
+        outcome: p.id === st.detectiveId ? "Prova entregue à investigação." : "Prova carregada em segredo.",
+        room: roomName(st, p.room), mode: "pista",
+        actor: storyPerson(p, personalityLine(st, p, "pista")),
+        target: detective(st) && detective(st).id !== p.id ? storyPerson(detective(st), personalityLine(st, detective(st), "pista")) : null,
+        prompt: "Alguém achou uma pista: quem da mesa muda de comportamento agora?",
+      });
       maybeEncounter(st, p, enteredRoom);
       return null;
     }
@@ -2095,14 +2581,19 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         && alvoP.id !== p.id && alvoP.room === p.room && isTrueRoom(p.room)
         && !alvoP.jailed && alvoP.id !== suspendedId(st)
         && st.round > (alvoP.silencedUntil ?? -1);
-      const played: S = { def: card.def, name: meta.name, text: meta.text, kind: meta.kind, byId: p.id, byName: p.name, mode,
-        targetId: alvoP?.id ?? null, targetName: alvoP?.name ?? null,
-        target2Id: alvo2P?.id ?? null, target2Name: alvo2P?.name ?? null };
+      const roomBefore = p.room;
+      let rebateFirst: S = null;
+      let rebateRoom = p.room;
+      const played: S = { def: card.def, name: meta.name, text: meta.text, kind: meta.kind, byId: p.id, byName: p.name, byPersonality: p.personality ?? null, byColor: p.color, mode,
+        targetId: alvoP?.id ?? null, targetName: alvoP?.name ?? null, targetPersonality: alvoP?.personality ?? null,
+        target2Id: alvo2P?.id ?? null, target2Name: alvo2P?.name ?? null, target2Personality: alvo2P?.personality ?? null };
       p.hand.splice(idx, 1);
       st.actionDiscard.push(card);
       if (mode === "rebate") {
         const first = st.rebate.card;
+        rebateFirst = first;
         const room = st.rebate.room;
+        rebateRoom = room;
         st.rebate = null;
         // Rebate sem alvo próprio é contra quem jogou a primeira.
         if (!played.targetName) { played.targetId = first.byId; played.targetName = first.byName; }
@@ -2122,7 +2613,23 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
           { cards: [played], room: roomName(st, p.room), confronto,
             actors: alvoP && alvoP.id !== p.id ? [actorOf(p), actorOf(alvoP)] : undefined });
       }
-      playActionCard(st, p, card.def, alvoP?.id, alvo2P?.id);
+      const cardResult = playActionCard(st, p, card.def, alvoP?.id, alvo2P?.id);
+      if (cardResult.recorded) {
+        const storyTarget = mode === "rebate" && !alvoP && rebateFirst ? playerById(st, rebateFirst.byId) : alvoP;
+        const story = addCardStoryScene(st, {
+          p, target: storyTarget, target2: alvo2P, def: card.def, meta, mode,
+          room: roomName(st, mode === "rebate" ? rebateRoom : roomBefore),
+          outcomes: cardResult.outcomes, confronto, intervening, first: rebateFirst,
+        });
+        played.storySeq = story.seq;
+        played.quote = story.actor?.quote ?? null;
+        played.reaction = story.target?.quote ?? null;
+        played.outcome = story.outcome;
+        if (st.lastScene) {
+          st.lastScene.story = story;
+          st.lastScene.text = `${story.title}. ${p.name}: “${story.actor?.quote ?? ""}”${story.target?.quote ? ` ${story.target.name} reagiu: “${story.target.quote}”` : ""} Resultado: ${story.outcome}`;
+        }
+      }
       if (confronto) {
         st.rebate = { seq: st.seq, fromId: p.id, toId: alvoP?.id ?? p.id, room: p.room, card: played };
         log(st, `⚔️ Confronto em ${roomName(st, p.room)}: ${alvoP?.name} pode rebater com uma carta de Resposta, ou passar.`, "event");
@@ -2146,6 +2653,18 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       setScene(st, "carta", "SEM REBATE", `${p.name} NÃO REBATEU`,
         `${p.name} não rebateu. Fica a carta ${first.name} de ${first.byName}.`,
         { cards: [first], room: roomName(st, room), actors: [actorOf(playerById(st, first.byId)), actorOf(p)] });
+      const firstActor = playerById(st, first.byId);
+      const passStory = addStoryScene(st, {
+        title: `${p.name} não rebateu ${first.name}`,
+        text: `Em ${roomName(st, room)}, ${p.name} olhou para a carta ${first.name} de ${first.byName}, respirou fundo… e não rebateu. O silêncio também virou parte da história.`,
+        outcome: `Fica a carta ${first.name} de ${first.byName}${first.targetName ? ` em ${first.targetName}` : ""}.`,
+        card: { def: first.def, name: first.name, kind: first.kind, mode: "sem-rebate" },
+        room: roomName(st, room), mode: "sem-rebate", confronto: true,
+        actor: storyPerson(p, personalityLine(st, p, "alvo")),
+        target: firstActor ? storyPerson(firstActor, personalityLine(st, firstActor, "carta")) : null,
+        prompt: `${p.name}, por que seu personagem não rebateu? Explique na mesa.`,
+      });
+      if (st.lastScene) st.lastScene.story = passStory;
       closeInterventionIfDone(st);
       return null;
     }
@@ -2204,7 +2723,8 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       }));
       for (const card of drawn) {
         log(st, `🎴 Carta do Detetive puxada do topo do baralho embaralhado para ${target.name}${card.bonus ? " (carta extra da Investigação Avançada)" : ""}: ${DETECTIVE_CARDS[card.def]?.name} — ${DETECTIVE_CARDS[card.def]?.text}`, "event");
-        playDetectiveCard(st, p, card.def, target);
+        const detectiveOutcomes = playDetectiveCard(st, p, card.def, target);
+        addDetectiveCardStoryScene(st, p, target, card.def, detectiveOutcomes);
         st.detectiveDiscard.push({ uid: card.uid, def: card.def });
       }
       if (st.falseTestimonyNext) {
@@ -2220,11 +2740,12 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
           : aggression === 2 ? ["Sem rodeio desta vez."] : ["Sente-se. Vamos conversar."]),
         question,
       ];
+      const targetQuote = personalityLine(st, target, "interrogacao");
       log(st, `🕵️ ${p.name}${falseDet ? ` (${p.personality}), o falso Detetive` : ", o Detetive"}, olha para ${target.name} e pergunta: “${question}”`, "event");
       st.seq = (st.seq ?? 0) + 1;
       st.interrogation = {
         step: "resposta", seq: st.seq, targetId: target.id, detectiveId: p.id,
-        falseDetective: falseDet, question, phrases, aggression, cards, reshuffled,
+        falseDetective: falseDet, question, phrases, aggression, cards, reshuffled, targetQuote,
         deckLeft: st.detectiveDeck.length,
         done: st.interrogatedIds.length,
         total: st.interrogatedIds.length + st.interrogationQueue.length,
@@ -2240,8 +2761,10 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       if (answer && st.round > (p.silencedUntil ?? -1)) {
         st.seq = (st.seq ?? 0) + 1;
         st.chat = st.chat ?? [];
-        st.chat.push({ seq: st.seq, round: st.round, playerId: p.id, name: p.name, personality: p.personality, color: p.color, text: answer, narrator: false });
-        if (st.chat.length > 200) st.chat.splice(0, st.chat.length - 200);
+        const lastDetectiveScene = [...st.chat].reverse().find((m: S) => m.kind === "historia" && m.card?.kind === "detetive" && m.target?.id === p.id);
+        st.chat.push({ seq: st.seq, round: st.round, kind: "fala", playerId: p.id, name: p.name, personality: p.personality, color: p.color, text: answer, narrator: false,
+          replyToSeq: lastDetectiveScene?.seq ?? null, replyTitle: lastDetectiveScene?.title ?? null });
+        if (st.chat.length > 240) st.chat.splice(0, st.chat.length - 240);
         log(st, `💬 ${p.name} (${p.personality}) respondeu ao Detetive: “${answer}”`, "fala");
       }
       if (a.choice === "entregar" && p.proofs.length) {
@@ -2306,6 +2829,15 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       if (!target) return "Escolha em quem votar.";
       st.votes[p.id] = { targetId: target.id, reason: String(a.reason ?? "").slice(0, 280) };
       log(st, `${p.name} votou em ${target.name}: “${st.votes[p.id].reason || "sem justificativa"}”`);
+      addStoryScene(st, {
+        chapter: "Capítulo final", title: `Voto de ${p.name} em ${target.name}`,
+        text: `${p.name}, ${p.personality ?? "o convidado"}, apontou para ${target.name} diante da fileira inteira e falou o porquê: “${st.votes[p.id].reason || "sem justificativa"}”`,
+        outcome: `Votos até agora: ${Object.keys(st.votes).length}. Quem é preso continua sendo a menor credibilidade.`,
+        room: roomName(st, target.room), mode: "voto",
+        actor: storyPerson(p, personalityLine(st, p, "voto")),
+        target: storyPerson(target, personalityLine(st, target, "alvo")),
+        prompt: `${target.name}, defenda-se como ${target.personality ?? "seu personagem"} antes do próximo voto.`,
+      });
       maybeFinishVoting(st);
       return null;
     }
@@ -2460,7 +2992,8 @@ export function botStep(st: S): boolean {
         "Pergunte aos outros. Alguém aqui está mentindo, e não sou eu.",
         "Eu só quero sair desta mansão com a minha credibilidade inteira.",
       ];
-      doAct(st, p, "interrogationAnswer", { choice, room: randomRoom(st), text: pick(answers) });
+      doAct(st, p, "interrogationAnswer", { choice, room: randomRoom(st),
+        text: `${personalityLine(st, p, "interrogacao")} ${pick(answers)}` });
       return true;
     }
     case "descarte": {
@@ -2489,7 +3022,8 @@ export function botStep(st: S): boolean {
         "escondeu prova e não entregou ao Detetive", "o comportamento nos encontros foi suspeito",
         "as cartas que usou só ajudaram a confundir a mesa",
       ];
-      doAct(st, p, "vote", { targetId: target?.id, reason: `Voto em ${target?.name} porque ${pick(reasons)}.` });
+      doAct(st, p, "vote", { targetId: target?.id,
+        reason: `${personalityLine(st, p, "voto")} Voto em ${target?.name} porque ${pick(reasons)}.` });
       return true;
     }
   }
@@ -2553,8 +3087,9 @@ export function viewFor(st: S, me: S) {
     lastDice: st.lastDice && st.lastDice.proof && st.lastDice.proof.forId !== me.id
       ? { ...st.lastDice, proof: { unlocked: !!st.lastDice.proof.unlocked, room: st.lastDice.proof.room, req: st.lastDice.proof.unlocked ? null : st.lastDice.proof.req, name: null } }
       : st.lastDice,
-    biography: st.biography.slice(-120),
-    chat: (st.chat ?? []).slice(-80),
+    biography: st.biography.slice(-180),
+    chat: (st.chat ?? []).slice(-160),
+    storySceneCount: st.storySceneCount ?? (st.chat ?? []).filter((m: S) => m.kind === "historia").length,
     decks: {
       action: st.actionDeck.length, actionDiscard: st.actionDiscard.length,
       event: st.eventDeck.length, detective: st.detectiveDeck.length,
@@ -2678,11 +3213,14 @@ export function actState(st: S, me: S, args: S, opts?: { paceBots?: boolean }): 
       return "Você está em Silêncio Forçado e não pode falar nesta rodada.";
     if (me.jailed && st.phase !== "lobby" && st.phase !== "fim")
       return "Você está preso e não pode falar com a mesa nesta rodada.";
+    const replyScene = typeof args.replyToSeq === "number"
+      ? st.chat.find((m: S) => m.seq === args.replyToSeq && m.kind === "historia") : null;
     st.seq = (st.seq ?? 0) + 1;
-    const entry = { seq: st.seq, round: st.round, playerId: me.id, name: me.name, personality: me.personality, color: me.color, text, narrator: me.id === st.detectiveId };
+    const entry = { seq: st.seq, round: st.round, kind: "fala", playerId: me.id, name: me.name, personality: me.personality, color: me.color, text, narrator: me.id === st.detectiveId,
+      replyToSeq: replyScene?.seq ?? null, replyTitle: replyScene?.title ?? null };
     st.chat.push(entry);
-    if (st.chat.length > 200) st.chat.splice(0, st.chat.length - 200);
-    log(st, `${me.id === st.detectiveId ? "🎩 O Detetive (mestre da mesa)" : me.name}: “${text}”`, "fala");
+    if (st.chat.length > 240) st.chat.splice(0, st.chat.length - 240);
+    log(st, `${me.id === st.detectiveId ? "🎩 O Detetive (mestre da mesa)" : `${me.name}${me.personality ? ` (${me.personality})` : ""}`}${replyScene ? ` respondeu à cena “${replyScene.title}”` : ""}: “${text}”`, "fala");
     return null;
   }
   const error = doAct(st, me, args.type, args);
