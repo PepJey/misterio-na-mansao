@@ -989,7 +989,7 @@ function AppScreens({ horizontal, layout, onEditLayout }: S) {
               </button>
               <button type="button" onClick={onEditLayout}
                 className="rounded-xl border-2 border-[var(--accent)] bg-[var(--surface)] px-2 py-2.5 font-display text-sm font-black text-[var(--accent)]">
-                🎨 Editar layout
+                🛠️ Modo Desenvolvedor Visual
               </button>
             </div>
             <button type="button" onClick={() => setHomeMode("tv")}
@@ -1995,8 +1995,8 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
           <span className="flex-1" />
           <HorizontalButton horizontal={horizontal}
             className="horizontal-btn rounded-lg bg-[var(--accent)] px-3 py-1.5 font-display text-sm font-black text-[var(--on-accent)] disabled:opacity-50" />
-          <button type="button" onClick={onEditLayout} aria-label="Editar layout"
-            className="rounded-lg border-2 border-[var(--accent)] bg-[var(--surface)] px-3 py-1.5 font-display text-sm font-black text-[var(--accent)]">🎨<span className="hide-narrow"> Editar layout</span></button>
+          <button type="button" onClick={onEditLayout} aria-label="Modo Desenvolvedor Visual"
+            className="rounded-lg border-2 border-[var(--accent)] bg-[var(--surface)] px-3 py-1.5 font-display text-sm font-black text-[var(--accent)]">🛠️<span className="hide-narrow"> Modo Desenvolvedor Visual</span></button>
           {st.phase !== "lobby" && (
             <button type="button" onClick={() => setDrawer("menu")} aria-label="Abrir o menu da mesa"
               className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 font-display text-sm font-black">☰<span className="hide-narrow"> Menu</span></button>
@@ -2113,7 +2113,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                 <button type="button" onClick={() => { setDrawer(null); setInviteOpen(true); }}
                   className="rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-3.5 font-display text-base font-black">✉️ Convidar pessoas</button>
                 <button type="button" onClick={() => { setDrawer(null); onEditLayout(); }}
-                  className="rounded-xl border-2 border-[var(--accent)] bg-[var(--bg)] px-3 py-3.5 font-display text-base font-black text-[var(--accent)]">🎨 Editar layout</button>
+                  className="rounded-xl border-2 border-[var(--accent)] bg-[var(--bg)] px-3 py-3.5 font-display text-base font-black text-[var(--accent)]">🛠️ Modo Desenvolvedor Visual</button>
                 {!["lobby", "fim", "votacao", "votacaoEvento"].includes(st.phase) && (
                   <button type="button" disabled={busy}
                     onClick={() => { setDrawer(null); doAct("requestVote"); }}

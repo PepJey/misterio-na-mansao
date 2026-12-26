@@ -559,7 +559,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
           <span style={{ border: "1px solid var(--accent)", color: "var(--accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(13) }}>{cfg.texts.enter}</span>
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
-          {["📺 TV", "❓ Como jogar", "🎨 Editar layout"].map((b) => (
+          {["📺 TV", "❓ Como jogar", "🛠️ Modo Desenvolvedor Visual"].map((b) => (
             <span key={b} style={{ textAlign: "center", border: "1px solid var(--border)", background: "var(--surface)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 700, fontSize: fs(11) }}>{b}</span>
           ))}
         </div>
@@ -717,7 +717,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
       <div>
         <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(15) }}>☰ Menu da mesa</p>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginTop: 7 }}>
-          {["💬 Conversa", "📖 Biografia", "❓ Como jogar", "📺 TV", "✉️ Convidar", "🎨 Editar layout"].map((b) => (
+          {["💬 Conversa", "📖 Biografia", "❓ Como jogar", "📺 TV", "✉️ Convidar", "🛠️ Modo Desenvolvedor Visual"].map((b) => (
             <span key={b} style={{
               textAlign: "center", border: b.includes("Editar") ? "2px solid var(--accent)" : "1px solid var(--border)",
               color: b.includes("Editar") ? "var(--accent)" : "var(--text)",
@@ -791,9 +791,9 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
   );
 
   return (
-    <div className="layout-editor" role="dialog" aria-modal="true" aria-label="Editor visual do jogo">
+    <div className="layout-editor" role="dialog" aria-modal="true" aria-label="Modo Desenvolvedor Visual">
       <header className="layout-editor-header">
-        <h2>🎨 Editor visual</h2>
+        <h2>🛠️ Modo Desenvolvedor Visual</h2>
         <span className="layout-editor-hint">Clique num bloco, arraste para mover, puxe o canto ⤡ para mudar o tamanho.</span>
         <span style={{ flex: 1 }} />
         <button type="button" onClick={resetAll}
