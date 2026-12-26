@@ -3,8 +3,9 @@
 // enviado por uma rota que só aceita arquivos de texto) e são
 // carregadas antes do app.js pelo index.html. As fontes em base64
 // ficam em assets-src/ e scripts/build.mjs gera o assets.js.
-type Assets = { mansao: string; mapa: string; detetive: string };
+type Assets = { mansao: string; mapa: string; detetive: string; campo: string };
 const assets = (globalThis as { __MANSAO_ASSETS?: Assets }).__MANSAO_ASSETS;
 export const mansaoImg = assets?.mansao ?? "";
 export const mapaImg = assets?.mapa ?? "";
 export const detetiveImg = assets?.detetive ?? "";
+export const campoImg = assets?.campo ?? "";

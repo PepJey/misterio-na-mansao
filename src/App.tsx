@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./onlineApi";
 import { mansaoImg, mapaImg, detetiveImg } from "./assets";
-import { MansionBoardArt } from "./boardArt";
+import { MansionBoardArt, ROOM_GRID } from "./boardArt";
 import {
   LayoutEditor, loadLayout, saveLayout, normalizeLayout,
   layoutStyle, layoutClasses, blockOffsetStyle, DEFAULT_LAYOUT,
@@ -1657,6 +1657,45 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
     // não pode disparar zoom/redesenho em cascata.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [follow, st.actorId, myTileNow, animTile]);
+  // Câmera no outro jogador (Yuri: "quando for a vez de outro
+  // jogador deve focar a câmera nele, para onde ele vai, depois
+  // volta a câmera normal"): na vez de outro, a câmera aproxima
+  // nele e acompanha cada casa que ele anda; quando a vez dele
+  // acaba, volta para a vista que estava antes (o normal). Na TV
+  // vale para quem está jogando. Arrastar/zoom manual manda até
+  // ele andar de novo.
+  const actor = st.players.find((x: S) => x.id === st.actorId);
+  const otherTurn = (st.phase === "turnos" || st.phase === "discussao" || st.phase === "descarte") && !!actor && (!st.me || actor.id !== st.me.id);
+  const actorTile = actor?.tile;
+  const scaleRef = useRef(scale); scaleRef.current = scale;
+  const panRef = useRef(pan); panRef.current = pan;
+  const savedCamRef = useRef<{ scale: number; pan: { x: number; y: number } } | null>(null);
+  const wasOtherRef = useRef(false);
+  const [camOnOther, setCamOnOther] = useState(false);
+  useEffect(() => {
+    if (otherTurn && actor) {
+      if (!wasOtherRef.current) {
+        savedCamRef.current = { scale: scaleRef.current, pan: panRef.current };
+      }
+      const t = tiles[actorTile];
+      if (t) {
+        zoomTo(Math.max(focusScaleRef.current, Math.min(scaleRef.current, 2.2)), t.x, t.y);
+        setCamOnOther(true);
+      }
+    } else if (wasOtherRef.current) {
+      setCamOnOther(false);
+      // Voltou a minha vez e o "Seguindo" está ligado: a câmera
+      // normal é no meu personagem (efeito acima cuida disso).
+      const myTurnNow = !!st.me && st.actorId === st.me.id && st.phase === "turnos";
+      if (!(myTurnNow && follow) && savedCamRef.current) {
+        setScale(savedCamRef.current.scale);
+        setPan(savedCamRef.current.pan);
+      }
+      savedCamRef.current = null;
+    }
+    wasOtherRef.current = otherTurn;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [otherTurn, st.actorId, actorTile, frameSize.w, frameSize.h]);
   const boardInitRef = useRef(false);
   useEffect(() => {
     if (boardInitRef.current) return;
@@ -1753,7 +1792,7 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
         <div className="absolute left-1/2 top-1/2" style={{
           width: planeW, height: planeH, marginLeft: -planeW / 2, marginTop: -planeH / 2,
           transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
-          transition: drag.current ? "none" : "transform .25s",
+          transition: drag.current ? "none" : "transform .65s cubic-bezier(.22,.8,.3,1)",
         }}>
           <div role="img" aria-label="Campo da mansão vista de cima: cômodos mobiliados, hall com escada, pátio com fonte e o caminho de quadrados marrons que são as casas do tabuleiro"
             className="absolute inset-0">
@@ -1761,7 +1800,10 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
           </div>
           {/* room labels + crime + proofs + secret doors */}
           {st.rooms.map((roomName: string, room: number) => {
-            const c = roomCenter(room);
+            // Placa do cômodo no topo da sala (nome legível sem
+            // cobrir os móveis): posição pela grade de cômodos.
+            const [gc = 0, gr = 0] = ROOM_GRID[room] ?? [];
+            const c = { x: ((gc * 6 + 3) / 24) * 100, y: ((gr * 5 + 0.36) / 15) * 100 };
             const proofs = st.proofsOnBoard.filter((pr: S) => pr.room === room);
             // Entrar no cômodo pelo nome: se alguma casa acesa fica
             // dentro dele, tocar no nome escolhe a casa mais perto.
@@ -1773,12 +1815,12 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
                 {enterHere ? (
                   <button type="button" onClick={() => { if (!drag.current?.moved) setSelected(enterHere); }}
                     aria-label={`Entrar em ${roomName}: ${enterHere.dist} passo(s) pelas casas marrons`}
-                    className="block min-h-0 rounded border-2 border-[#7be495] bg-black/55 px-1 font-display font-black leading-tight tracking-wide text-[#c8ffd8]"
-                    style={{ fontSize: Math.max(7.5, cellPx * 0.4), borderWidth: thin(2) }}>
+                    className="block min-h-0 whitespace-nowrap rounded-md border-2 border-[#7be495] bg-[#0a1f10]/90 px-1.5 py-0.5 font-display font-black uppercase leading-tight tracking-widest text-[#c8ffd8]"
+                    style={{ fontSize: Math.max(8, cellPx * 0.42), borderWidth: thin(2) }}>
                     {roomName}
                   </button>
                 ) : (
-                  <span className="pointer-events-none block rounded bg-black/55 px-1 font-display font-bold leading-tight tracking-wide text-[#efe3c8]" style={{ fontSize: Math.max(7.5, cellPx * 0.4) }}>
+                  <span className="pointer-events-none block whitespace-nowrap rounded-md border border-[#c9a227]/70 bg-[#120b05]/85 px-1.5 py-0.5 font-display font-black uppercase leading-tight tracking-widest text-[#f3e5c3] shadow-[0_2px_8px_rgba(0,0,0,.8)]" style={{ fontSize: Math.max(8, cellPx * 0.42) }}>
                     {st.crimeRoom === room ? "🩸 " : ""}{roomName}
                   </span>
                 )}
@@ -1879,6 +1921,11 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
             );
           })}
         </div>
+        {camOnOther && actor && (
+          <div role="status" className="pointer-events-none absolute left-2 top-2 z-40 rounded-full border border-[#c9a227] bg-[#120b05]/90 px-3 py-1.5 font-display text-[13px] font-black tracking-wide text-[#ffd94d] shadow-lg">
+            🎥 Vez de {actor.name} — câmera acompanhando
+          </div>
+        )}
         <div className="absolute right-2 top-2 z-40 flex flex-col gap-1.5">
           <button type="button" aria-label="Aproximar o mapa" onClick={() => zoomStep(1.4)}
             className="h-10 w-10 rounded-full border border-[#c9a227] bg-black/70 font-display text-xl font-bold text-[#efe3c8]">+</button>
@@ -2035,10 +2082,10 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   const actorIsBot = !!actor?.bot && st.phase !== "lobby" && st.phase !== "fim";
   useEffect(() => {
     if (!actorIsBot || busy) return;
-    const t = setTimeout(() => doAct("despertar"), 4000);
+    const t = setTimeout(() => doAct("despertar"), 7000);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [actorIsBot, st.actorId, st.phase, st.turnStep, st.round, busy]);
+  }, [actorIsBot, st.actorId, st.phase, st.turnStep, st.round, busy, st.lastDice?.seq, st.lastScene?.seq, st.biography?.length]);
 
   const onMove = (tile: number) => doAct("move", { tile });
   const instruction = useMemo(() => {

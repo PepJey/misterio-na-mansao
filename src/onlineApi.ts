@@ -21,7 +21,7 @@
 // (App.tsx) é a mesma nas duas versões.
 
 import {
-  freshLobby, startMatch, addRobot, runBots, viewFor, spectatorView,
+  freshLobby, startMatch, addRobot, botStep, viewFor, spectatorView,
   joinState, actState, addSpectatorChat, log, playerById,
 } from "./engine";
 import { MqttPool, type MqttMsg } from "./mqtt";
@@ -216,9 +216,10 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     if (!session || session.role !== "host" || !hostSt) return;
     lastPublishAt = Date.now();
     // Mesa reaberta/sincronizada com a vez de um robô: ele joga
-    // agora. Sem isso a partida ficava parada esperando um robô
-    // que ninguém chamou — o "travou" sem botão para apertar.
-    try { runBots(hostSt); } catch { /* publica o que tem */ }
+    // agora, um passo de cada vez (scheduleBots). Sem isso a
+    // partida ficava parada esperando um robô que ninguém chamou
+    // — o "travou" sem botão para apertar.
+    scheduleBots();
     version += 1;
     session.version = version;
     session.hostState = hostSt;
@@ -235,6 +236,36 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
         JSON.stringify({ v: version, ...sealed }), true);
     }
     notify();
+  }
+
+  // Robôs com ritmo (Yuri: na vez de outro jogador a câmera foca
+  // nele e acompanha para onde ele vai): um passo de robô a cada
+  // ~1,3s, publicando a cada passo, para todo mundo ver o peão
+  // andando casa a casa em vez de a rodada inteira acontecer num
+  // piscar atrás da cena dos dados. Mesma trava anti-loop do
+  // runBots: assinatura parada 8 vezes ou 300 passos, para.
+  let botTimer: ReturnType<typeof setTimeout> | null = null;
+  let botSteps = 0;
+  let botLastSig = "";
+  let botSame = 0;
+  function scheduleBots() {
+    if (botTimer || !session || session.role !== "host" || !hostSt) return;
+    botTimer = setTimeout(() => {
+      botTimer = null;
+      if (!session || session.role !== "host" || !hostSt) return;
+      let did = false;
+      try { did = botStep(hostSt); } catch { did = false; }
+      if (!did) { botSteps = 0; botSame = 0; botLastSig = ""; return; }
+      botSteps += 1;
+      const sig = [hostSt.phase, hostSt.turnStep, hostSt.currentId,
+        hostSt.round, hostSt.seq, hostSt.discussionQueue?.length,
+        hostSt.discardQueue?.length, hostSt.interrogation?.targetId,
+        hostSt.interrogation?.step].join("|");
+      if (sig === botLastSig) { botSame += 1; } else { botSame = 0; botLastSig = sig; }
+      void publishAll();
+      if (botSteps < 300 && botSame < 8) scheduleBots();
+      else { botSteps = 0; botSame = 0; botLastSig = ""; }
+    }, 1300);
   }
 
   function startHeartbeat() {
@@ -343,7 +374,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
           await hostReply(reqId, key, { ok: true, error: null, version });
           return;
         }
-        const error = actState(hostSt, me, body.args ?? {});
+        const error = actState(hostSt, me, body.args ?? {}, { paceBots: true });
         if (!error) await Promise.race([publishAll(), new Promise((res) => setTimeout(res, 2500))]);
         await hostReply(reqId, key, { ok: !error, error, version });
       }
@@ -559,7 +590,6 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     if (args.withRobots) {
       while (st.players.length < 4) addRobot(st);
       startMatch(st);
-      runBots(st);
     }
     hostSt = st;
     version = 0;
@@ -720,7 +750,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     const { code: _c, token: _t, ...action } = args;
     if (session.role === "host") {
       const me = playerById(hostSt, session.pid);
-      const error = actState(hostSt, me, action);
+      const error = actState(hostSt, me, action, { paceBots: true });
       // Não segura o botão esperando criptografia/envio: a ação já
       // valeu na mesa e a publicação sai em seguida, agrupada.
       if (!error) void publishAll();

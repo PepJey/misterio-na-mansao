@@ -14,6 +14,7 @@ writeFileSync(
     mansao: img("mansao.webp", "image/webp"),
     mapa: img("mapa.jpg", "image/jpeg"),
     detetive: img("detetive.webp", "image/webp"),
+    campo: img("campo-iso.webp", "image/webp"),
   }) + ";\n",
 );
 

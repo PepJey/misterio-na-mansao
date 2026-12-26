@@ -1628,7 +1628,10 @@ function maybeFinishVoting(st: S) {
   }
 }
 // ---------------------------------------------------------------- bots
-function botStep(st: S): boolean {
+// Um passo de robô por vez: a camada online espaça os passos
+// para a câmera acompanhar o robô andando (runBots é o modo
+// instantâneo, usado só pelo vigia anti-travamento).
+export function botStep(st: S): boolean {
   const actor = currentActor(st);
   if (!actor || !actor.bot) return false;
   const p = actor;
@@ -1900,7 +1903,7 @@ export function joinState(st: S, name: string, token?: string):
   return { ok: true, error: null, player: p };
 }
 
-export function actState(st: S, me: S, args: S): string | null {
+export function actState(st: S, me: S, args: S, opts?: { paceBots?: boolean }): string | null {
   st.chat = st.chat ?? [];
   // Recuperação automática ("travou"): qualquer jogador pode acordar
   // a mesa — se a vez é de um robô e nada andou (mesa reaberta, rede
@@ -1921,6 +1924,8 @@ export function actState(st: S, me: S, args: S): string | null {
     return null;
   }
   const error = doAct(st, me, args.type, args);
-  if (!error) runBots(st);
+  // paceBots: quem chama espaça os passos dos robôs (câmera
+  // acompanha cada um andando); sem isso, robôs jogam na hora.
+  if (!error && !opts?.paceBots) runBots(st);
   return error;
 }
