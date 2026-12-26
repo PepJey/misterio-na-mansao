@@ -1,0 +1,993 @@
+import { useRef, useState } from "react";
+import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type S = any;
+
+// ================================================================
+// Editor visual do Mistério na Mansão (Yuri: "quero poder editar
+// eu mesmo layout e template", "toda a parte visual mesmo",
+// "clicando, arrastando, mudando tamanho").
+//
+// Clicar num bloco seleciona, arrastar move, puxar o canto muda o
+// tamanho. Cores, fundos, bordas, fontes, template de cada carta,
+// botões, peões, destaque das casas e textos — com prévia ao vivo
+// de cada tela. Salvar vale no jogo inteiro neste aparelho;
+// exportar/importar leva a configuração para outro aparelho.
+// Nada aqui mexe em partida, sala, link dos jogadores nem TV:
+// é só a parte visual, guardada no aparelho (localStorage).
+// ================================================================
+
+export const LAYOUT_STORAGE_KEY = "mansao-layout-v1";
+
+export const DEFAULT_LAYOUT: S = {
+  version: 1,
+  colors: {
+    bg: "#0b100d", surface: "#14201a", surface2: "#1b2b21",
+    text: "#efe3c8", dim: "#b8a888", border: "#3d4a35",
+    accent: "#c9a227", emerald: "#2e7d5b", blood: "#9e2b25",
+  },
+  // Blocos da partida deitada: largura do mapa, altura da ação,
+  // mapa à esquerda/direita, ação em cima/embaixo, deslocamentos.
+  mapWidth: 53,
+  actionHeight: 48,
+  mapSide: "left",
+  actionBottom: false,
+  offsets: {
+    header: { x: 0, y: 0 }, board: { x: 0, y: 0 },
+    action: { x: 0, y: 0 }, side: { x: 0, y: 0 },
+  },
+  textScale: 1,
+  buttonScale: 1,
+  radius: 14,
+  handScale: 1,
+  pawnScale: 1,
+  displayFont: "Cinzel",
+  bodyFont: "EB Garamond",
+  // Template de cada tipo de carta.
+  card: { bg1: "#f5ecd2", bg2: "#e3d3a8", border: "#8a6d1f", text: "#241a08", radius: 12, borderWidth: 2 },
+  eventCard: { bg1: "#1b2b21", bg2: "#0e1712", border: "#c9a227", text: "#efe3c8", radius: 24, borderWidth: 4 },
+  detectiveCard: { bg1: "#f5ecd2", bg2: "#e3d3a8", border: "#8a6d1f", text: "#241a08", radius: 16, borderWidth: 2 },
+  identityCard: { bg1: "#241a08", bg2: "#14201a", border: "#c9a227", text: "#efe3c8", radius: 12, borderWidth: 2 },
+  die: { bg: "#f5ecd2", pip: "#241a08", border: "#8a6d1f", radius: 18 },
+  house: { color: "#ffd94d", roomColor: "#7be495", clueColor: "#ffd94d", width: 2.2 },
+  pawn: { outline: "#efe3c8" },
+  board: { border: "#8a6d1f", radius: 16 },
+  texts: {
+    title: "Mistério na Mansão",
+    subtitle: "Um de vocês é o Assassino. Descubra quem.",
+    create: "🏰 Criar mesa",
+    enter: "Entrar",
+    credTitle: "⭐ CREDIBILIDADE",
+    handTitle: "SUA MÃO",
+  },
+};
+
+const DISPLAY_FONTS = ["Cinzel", "Playfair Display", "Pirata One", "Special Elite", "Georgia", "Verdana"];
+const BODY_FONTS = ["EB Garamond", "Georgia", "Verdana", "Special Elite", "Playfair Display"];
+
+const PRESETS: { name: string; colors: S; card?: S; eventCard?: S }[] = [
+  { name: "🏰 Mansão verde (padrão)", colors: { ...DEFAULT_LAYOUT.colors } },
+  {
+    name: "🍷 Vinho e ouro",
+    colors: { bg: "#160a0e", surface: "#2a1218", surface2: "#381a22", text: "#f3e2d8", dim: "#c4a294", border: "#5a2e3a", accent: "#d4af37", emerald: "#7d2e4a", blood: "#b03030" },
+    eventCard: { bg1: "#381a22", bg2: "#1c0d12", border: "#d4af37", text: "#f3e2d8", radius: 24, borderWidth: 4 },
+  },
+  {
+    name: "🌙 Azul da noite",
+    colors: { bg: "#070d18", surface: "#101c30", surface2: "#16263f", text: "#e6ecf7", dim: "#9db2cc", border: "#2c4266", accent: "#7fb2e5", emerald: "#2e7d8f", blood: "#c0455a" },
+    eventCard: { bg1: "#16263f", bg2: "#0a1322", border: "#7fb2e5", text: "#e6ecf7", radius: 24, borderWidth: 4 },
+  },
+  {
+    name: "🖤 Preto e ouro",
+    colors: { bg: "#050505", surface: "#141414", surface2: "#1e1e1e", text: "#f5ecd2", dim: "#b8a888", border: "#4a3d1a", accent: "#e8c33a", emerald: "#8a6d1f", blood: "#a52a21" },
+    eventCard: { bg1: "#1e1e1e", bg2: "#0a0a0a", border: "#e8c33a", text: "#f5ecd2", radius: 24, borderWidth: 4 },
+  },
+  {
+    name: "📜 Pergaminho claro",
+    colors: { bg: "#e9dfc8", surface: "#f5ecd2", surface2: "#e3d3a8", text: "#2b1f0e", dim: "#6d5a38", border: "#b39b5e", accent: "#8a6d1f", emerald: "#2e7d5b", blood: "#9e2b25" },
+    eventCard: { bg1: "#f5ecd2", bg2: "#e3d3a8", border: "#8a6d1f", text: "#241a08", radius: 24, borderWidth: 4 },
+  },
+];
+
+const clamp = (v: number, lo: number, hi: number) =>
+  Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : lo));
+const isColor = (v: S) => typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v);
+const colorOr = (v: S, fallback: string) => (isColor(v) ? v : fallback);
+const textOr = (v: S, fallback: string, max = 60) =>
+  typeof v === "string" ? v.slice(0, max) : fallback;
+
+function normalizeCard(raw: S, d: S): S {
+  const r = raw && typeof raw === "object" ? raw : {};
+  return {
+    bg1: colorOr(r.bg1, d.bg1), bg2: colorOr(r.bg2, d.bg2),
+    border: colorOr(r.border, d.border), text: colorOr(r.text, d.text),
+    radius: clamp(Number(r.radius ?? d.radius), 0, 40),
+    borderWidth: clamp(Number(r.borderWidth ?? d.borderWidth), 0, 8),
+  };
+}
+
+// Qualquer configuração (guardada, importada ou editada) passa por
+// aqui: valores fora do limite são aparados e o que faltar volta
+// ao padrão — o jogo nunca quebra por causa do visual.
+export function normalizeLayout(raw: S): S {
+  const d = DEFAULT_LAYOUT;
+  const r = raw && typeof raw === "object" ? raw : {};
+  const c = r.colors && typeof r.colors === "object" ? r.colors : {};
+  const off = r.offsets && typeof r.offsets === "object" ? r.offsets : {};
+  const oneOffset = (o: S) => ({
+    x: clamp(Number(o?.x ?? 0), -80, 80),
+    y: clamp(Number(o?.y ?? 0), -80, 80),
+  });
+  const t = r.texts && typeof r.texts === "object" ? r.texts : {};
+  return {
+    version: 1,
+    colors: {
+      bg: colorOr(c.bg, d.colors.bg), surface: colorOr(c.surface, d.colors.surface),
+      surface2: colorOr(c.surface2, d.colors.surface2), text: colorOr(c.text, d.colors.text),
+      dim: colorOr(c.dim, d.colors.dim), border: colorOr(c.border, d.colors.border),
+      accent: colorOr(c.accent, d.colors.accent), emerald: colorOr(c.emerald, d.colors.emerald),
+      blood: colorOr(c.blood, d.colors.blood),
+    },
+    mapWidth: clamp(Number(r.mapWidth ?? d.mapWidth), 34, 72),
+    actionHeight: clamp(Number(r.actionHeight ?? d.actionHeight), 26, 72),
+    mapSide: r.mapSide === "right" ? "right" : "left",
+    actionBottom: !!r.actionBottom,
+    offsets: {
+      header: oneOffset(off.header), board: oneOffset(off.board),
+      action: oneOffset(off.action), side: oneOffset(off.side),
+    },
+    textScale: clamp(Number(r.textScale ?? 1), 0.8, 1.35),
+    buttonScale: clamp(Number(r.buttonScale ?? 1), 0.8, 1.5),
+    radius: clamp(Number(r.radius ?? d.radius), 0, 30),
+    handScale: clamp(Number(r.handScale ?? 1), 0.75, 1.6),
+    pawnScale: clamp(Number(r.pawnScale ?? 1), 0.6, 1.8),
+    displayFont: DISPLAY_FONTS.includes(r.displayFont) ? r.displayFont : d.displayFont,
+    bodyFont: BODY_FONTS.includes(r.bodyFont) ? r.bodyFont : d.bodyFont,
+    card: normalizeCard(r.card, d.card),
+    eventCard: normalizeCard(r.eventCard, d.eventCard),
+    detectiveCard: normalizeCard(r.detectiveCard, d.detectiveCard),
+    identityCard: normalizeCard(r.identityCard, d.identityCard),
+    die: {
+      bg: colorOr(r.die?.bg, d.die.bg), pip: colorOr(r.die?.pip, d.die.pip),
+      border: colorOr(r.die?.border, d.die.border),
+      radius: clamp(Number(r.die?.radius ?? d.die.radius), 0, 50),
+    },
+    house: {
+      color: colorOr(r.house?.color, d.house.color),
+      roomColor: colorOr(r.house?.roomColor, d.house.roomColor),
+      clueColor: colorOr(r.house?.clueColor, d.house.clueColor),
+      width: clamp(Number(r.house?.width ?? d.house.width), 1, 5),
+    },
+    pawn: { outline: colorOr(r.pawn?.outline, d.pawn.outline) },
+    board: {
+      border: colorOr(r.board?.border, d.board.border),
+      radius: clamp(Number(r.board?.radius ?? d.board.radius), 0, 40),
+    },
+    texts: {
+      title: textOr(t.title, d.texts.title, 40),
+      subtitle: textOr(t.subtitle, d.texts.subtitle, 80),
+      create: textOr(t.create, d.texts.create, 30),
+      enter: textOr(t.enter, d.texts.enter, 20),
+      credTitle: textOr(t.credTitle, d.texts.credTitle, 30),
+      handTitle: textOr(t.handTitle, d.texts.handTitle, 30),
+    },
+  };
+}
+
+export function loadLayout(): S {
+  try {
+    const raw = localStorage.getItem(LAYOUT_STORAGE_KEY);
+    return raw ? normalizeLayout(JSON.parse(raw)) : normalizeLayout(null);
+  } catch { return normalizeLayout(null); }
+}
+
+export function saveLayout(cfg: S) {
+  try { localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(normalizeLayout(cfg))); }
+  catch { /* aparelho sem espaço: o visual vale nesta abertura */ }
+}
+
+const luminance = (hex: string) => {
+  const n = parseInt(hex.slice(1), 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+};
+
+// A configuração vira variáveis CSS na casca do jogo: toda tela
+// (inicial, sala, partida, Evento, dado, interrogação, votação,
+// conversa, biografia, regras, menu e TV) lê daqui.
+export function layoutStyle(cfg: S): CSSProperties {
+  const c = cfg.colors;
+  const mapFr = cfg.mapWidth / (100 - cfg.mapWidth);
+  return {
+    "--bg": c.bg, "--surface": c.surface, "--surface2": c.surface2,
+    "--text": c.text, "--dim": c.dim, "--border": c.border,
+    "--accent": c.accent, "--emerald": c.emerald, "--blood": c.blood,
+    "--on-accent": luminance(c.accent) > 0.55 ? "#1a1405" : "#ffffff",
+    "--radius": `${cfg.radius}px`,
+    "--layout-map-fr": `${mapFr.toFixed(3)}fr`,
+    "--layout-action-h": String(cfg.actionHeight / 100),
+    "--layout-text-scale": String(cfg.textScale),
+    "--layout-btn-scale": String(cfg.buttonScale),
+    "--layout-hand-scale": String(cfg.handScale),
+    "--layout-pawn-scale": String(cfg.pawnScale),
+    "--font-display": `"${cfg.displayFont}", "Times New Roman", serif`,
+    "--font-body": `"${cfg.bodyFont}", Georgia, serif`,
+    "--card-bg1": cfg.card.bg1, "--card-bg2": cfg.card.bg2,
+    "--card-border": cfg.card.border, "--card-text": cfg.card.text,
+    "--card-radius": `${cfg.card.radius}px`, "--card-border-w": `${cfg.card.borderWidth}px`,
+    "--event-bg1": cfg.eventCard.bg1, "--event-bg2": cfg.eventCard.bg2,
+    "--event-border": cfg.eventCard.border, "--event-text": cfg.eventCard.text,
+    "--event-radius": `${cfg.eventCard.radius}px`, "--event-border-w": `${cfg.eventCard.borderWidth}px`,
+    "--detective-bg1": cfg.detectiveCard.bg1, "--detective-bg2": cfg.detectiveCard.bg2,
+    "--detective-border": cfg.detectiveCard.border, "--detective-text": cfg.detectiveCard.text,
+    "--detective-radius": `${cfg.detectiveCard.radius}px`, "--detective-border-w": `${cfg.detectiveCard.borderWidth}px`,
+    "--identity-bg1": cfg.identityCard.bg1, "--identity-bg2": cfg.identityCard.bg2,
+    "--identity-border": cfg.identityCard.border, "--identity-text": cfg.identityCard.text,
+    "--identity-radius": `${cfg.identityCard.radius}px`, "--identity-border-w": `${cfg.identityCard.borderWidth}px`,
+    "--die-bg": cfg.die.bg, "--die-pip": cfg.die.pip,
+    "--die-border": cfg.die.border, "--die-radius": `${cfg.die.radius}%`,
+    "--house-color": cfg.house.color, "--house-room-color": cfg.house.roomColor,
+    "--clue-color": cfg.house.clueColor, "--house-width": String(cfg.house.width),
+    "--pawn-outline": cfg.pawn.outline,
+    "--board-border": cfg.board.border, "--board-radius": `${cfg.board.radius}px`,
+  } as CSSProperties;
+}
+
+export function layoutClasses(cfg: S): string {
+  return [
+    "layout-root",
+    cfg.mapSide === "right" ? "layout-map-right" : "",
+    cfg.actionBottom ? "layout-action-bottom" : "",
+    cfg.textScale !== 1 ? "layout-custom-text" : "",
+    cfg.buttonScale !== 1 ? "layout-custom-btn" : "",
+    cfg.radius !== DEFAULT_LAYOUT.radius ? "layout-custom-radius" : "",
+  ].filter(Boolean).join(" ");
+}
+
+export function blockOffsetStyle(cfg: S, block: string): CSSProperties | undefined {
+  const o = cfg.offsets?.[block];
+  if (!o || (!o.x && !o.y)) return undefined;
+  return { transform: `translate(${o.x}px, ${o.y}px)` };
+}
+
+// ----------------------------------------------------------------
+// O editor em si. Prévia ao vivo de cada tela à esquerda (clicar,
+// arrastar, puxar o canto), controles à direita. No computador é
+// mouse, no celular é o dedo — mesmo gesto, horizontal travado
+// como o jogo todo.
+// ----------------------------------------------------------------
+
+const SCREENS = [
+  { id: "partida", label: "🗺️ Partida" },
+  { id: "inicial", label: "🏰 Inicial" },
+  { id: "sala", label: "🪑 Sala de espera" },
+  { id: "evento", label: "🎴 Evento" },
+  { id: "dado", label: "🎲 Dado" },
+  { id: "interrogacao", label: "🕵️ Interrogação" },
+  { id: "votacao", label: "🗳️ Votação" },
+  { id: "conversa", label: "💬 Conversa/Menu" },
+  { id: "tv", label: "📺 TV" },
+] as const;
+
+const BLOCK_LABEL: Record<string, string> = {
+  header: "Cabeçalho e botões", board: "Mapa", action: "Ação da vez", side: "Credibilidade e mão",
+};
+
+export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
+  const [screen, setScreen] = useState<string>("partida");
+  const [tab, setTab] = useState<string>("blocos");
+  const [selected, setSelected] = useState<string>("board");
+  const [msg, setMsg] = useState("");
+  const [resetArmed, setResetArmed] = useState(false);
+  const [importText, setImportText] = useState("");
+  const previewRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<S>(null);
+
+  const set = (patch: S) => onChange(normalizeLayout({ ...cfg, ...patch }));
+  const setNested = (key: string, patch: S) => set({ [key]: { ...cfg[key], ...patch } });
+  const setOffset = (block: string, x: number, y: number) =>
+    set({ offsets: { ...cfg.offsets, [block]: { x: clamp(x, -80, 80), y: clamp(y, -80, 80) } } });
+
+  // Dedo/mouse no jogo girado: os eixos da tela trocam em relação
+  // aos eixos do desenho deitado (mesma conversão do mapa).
+  const localDelta = (e: ReactPointerEvent, from: { x: number; y: number }) => {
+    const sx = e.clientX - from.x;
+    const sy = e.clientY - from.y;
+    const rotated = !!(e.currentTarget as HTMLElement).closest(".forced-landscape-shell");
+    return rotated ? { dx: sy, dy: -sx } : { dx: sx, dy: sy };
+  };
+
+  const startDrag = (block: string) => (e: ReactPointerEvent) => {
+    e.preventDefault();
+    setSelected(block);
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    dragRef.current = {
+      mode: "move", block, from: { x: e.clientX, y: e.clientY },
+      start: { ...cfg.offsets[block] }, cfg,
+    };
+  };
+  const startResize = (block: string) => (e: ReactPointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setSelected(block);
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    dragRef.current = {
+      mode: "resize", block, from: { x: e.clientX, y: e.clientY }, cfg,
+      w: previewRef.current?.offsetWidth ?? 600,
+      h: previewRef.current?.offsetHeight ?? 400,
+    };
+  };
+  const onDragMove = (e: ReactPointerEvent) => {
+    const d = dragRef.current;
+    if (!d) return;
+    const { dx, dy } = localDelta(e, d.from);
+    const base = d.cfg;
+    if (d.mode === "move") {
+      // Arrastar o mapa para o outro lado troca o lado de verdade;
+      // arrastar ação/mão para cima/baixo troca a ordem dos dois.
+      if (d.block === "board" && Math.abs(dx) > 90) {
+        const side = dx > 0 ? "right" : "left";
+        if (side !== base.mapSide) {
+          onChange(normalizeLayout({
+            ...base, mapSide: side,
+            offsets: { ...base.offsets, board: { x: 0, y: base.offsets.board.y } },
+          }));
+          dragRef.current = { ...d, cfg: { ...base, mapSide: side }, from: { x: e.clientX, y: e.clientY }, start: { x: 0, y: base.offsets.board.y } };
+          return;
+        }
+      }
+      if ((d.block === "action" || d.block === "side") && Math.abs(dy) > 70) {
+        const bottom = d.block === "action" ? dy > 0 : dy < 0;
+        if (bottom !== base.actionBottom) {
+          onChange(normalizeLayout({ ...base, actionBottom: bottom }));
+          dragRef.current = { ...d, cfg: { ...base, actionBottom: bottom }, from: { x: e.clientX, y: e.clientY } };
+          return;
+        }
+      }
+      onChange(normalizeLayout({
+        ...base,
+        offsets: { ...base.offsets, [d.block]: { x: clamp(d.start.x + dx, -80, 80), y: clamp(d.start.y + dy, -80, 80) } },
+      }));
+      return;
+    }
+    // Puxar o canto muda o tamanho de verdade daquele bloco.
+    if (d.block === "board") {
+      const deltaPct = (dx / Math.max(d.w, 1)) * 100 * (base.mapSide === "right" ? -1 : 1);
+      onChange(normalizeLayout({ ...base, mapWidth: clamp(base.mapWidth + deltaPct, 34, 72) }));
+    } else if (d.block === "action") {
+      const deltaPct = (dy / Math.max(d.h, 1)) * 100 * (base.actionBottom ? -1 : 1);
+      onChange(normalizeLayout({ ...base, actionHeight: clamp(base.actionHeight + deltaPct, 26, 72) }));
+    } else if (d.block === "side") {
+      onChange(normalizeLayout({ ...base, handScale: clamp(base.handScale + dx / 160, 0.75, 1.6) }));
+    } else if (d.block === "header") {
+      onChange(normalizeLayout({ ...base, buttonScale: clamp(base.buttonScale + dy / 120, 0.8, 1.5) }));
+    }
+  };
+  const endDrag = () => { dragRef.current = null; };
+
+  const exportLayout = async () => {
+    const text = JSON.stringify(normalizeLayout(cfg), null, 2);
+    try {
+      const blob = new Blob([text], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "layout-misterio-na-mansao.json";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    } catch { /* segue para copiar */ }
+    try {
+      await navigator.clipboard.writeText(text);
+      setMsg("✅ Layout exportado: arquivo baixado e código copiado. Cole ou importe em outro aparelho.");
+    } catch {
+      setImportText(text);
+      setMsg("✅ Layout exportado no arquivo. O código também está na caixa de importar, para copiar.");
+    }
+  };
+  const applyImport = (text: string) => {
+    try {
+      const parsed = JSON.parse(text);
+      onChange(normalizeLayout(parsed));
+      setMsg("✅ Layout importado na prévia. Toque em Salvar layout para valer no jogo.");
+    } catch {
+      setMsg("⚠️ Esse código não é um layout válido. Confira se copiou tudo.");
+    }
+  };
+  const importFile = (file: File | null) => {
+    if (!file) return;
+    file.text().then(applyImport).catch(() => setMsg("⚠️ Não consegui ler esse arquivo."));
+  };
+  const resetAll = () => {
+    if (!resetArmed) {
+      setResetArmed(true);
+      setMsg("Voltar ao padrão apaga suas cores e posições da prévia. Toque de novo para confirmar.");
+      return;
+    }
+    setResetArmed(false);
+    onChange(normalizeLayout(null));
+    setMsg("↩️ Prévia no padrão. Toque em Salvar layout para valer no jogo.");
+  };
+
+  const fs = (px: number) => Math.round(px * cfg.textScale);
+  const btnPad = `${Math.round(7 * cfg.buttonScale)}px ${Math.round(12 * cfg.buttonScale)}px`;
+
+  const blockBox = (block: string, area: string, content: S, extra: S = {}) => (
+    <div key={block}
+      role="button" aria-label={`Bloco ${BLOCK_LABEL[block]} — arrastar para mover`}
+      tabIndex={0}
+      onPointerDown={startDrag(block)} onPointerMove={onDragMove}
+      onPointerUp={endDrag} onPointerCancel={endDrag}
+      onClick={() => setSelected(block)}
+      className="layout-editor-block"
+      style={{
+        gridArea: area, touchAction: "none", cursor: "grab", position: "relative",
+        transform: `translate(${cfg.offsets[block].x}px, ${cfg.offsets[block].y}px)`,
+        outline: selected === block ? "3px solid var(--accent)" : "1px dashed color-mix(in srgb, var(--accent) 45%, transparent)",
+        outlineOffset: 2, borderRadius: cfg.radius, minHeight: 0, minWidth: 0, overflow: "hidden",
+        ...extra,
+      }}>
+      <span className="layout-editor-chip">{BLOCK_LABEL[block]}</span>
+      {content}
+      <span role="button" aria-label={`Mudar tamanho: ${BLOCK_LABEL[block]}`}
+        onPointerDown={startResize(block)} onPointerMove={onDragMove}
+        onPointerUp={endDrag} onPointerCancel={endDrag}
+        className="layout-editor-handle" style={{ touchAction: "none" }}>⤡</span>
+    </div>
+  );
+
+  const miniCard = (name: string, text: string, kind = "[Ação/Resposta]") => (
+    <div className="layout-card" style={{
+      flex: 1, minWidth: 0, padding: 5, textAlign: "left",
+      transform: `scale(${0.72 + cfg.handScale * 0.28})`, transformOrigin: "top left",
+    }}>
+      <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(10), lineHeight: 1.1 }}>{name}</p>
+      <p style={{ fontSize: fs(9), lineHeight: 1.12, marginTop: 2 }}>{text}</p>
+      <p style={{ fontSize: fs(8), fontWeight: 700, opacity: 0.7, marginTop: 3 }}>{kind}</p>
+    </div>
+  );
+
+  const credRows = (
+    <div style={{ display: "grid", gap: 4 }}>
+      {[["Helena", "A Viúva Elegante", 6], ["Rafael", "O Padre Visitante", 4], ["Big3", "O Herdeiro Arrogante", 2]].map(([n, p, v]) => (
+        <div key={n as string} style={{
+          display: "flex", alignItems: "center", gap: 5, padding: "2px 7px",
+          border: `2px solid ${v === 2 ? "#e0524a" : "var(--border)"}`,
+          background: v === 2 ? "#3a1512" : "var(--surface)", borderRadius: cfg.radius,
+        }}>
+          <span aria-hidden style={{ fontSize: fs(12) }}>♟️</span>
+          <span style={{ flex: 1, minWidth: 0, lineHeight: 1.1 }}>
+            <strong style={{ display: "block", fontSize: fs(11) }}>{n}</strong>
+            <em style={{ display: "block", fontSize: fs(9), color: "var(--dim)" }}>{p}</em>
+          </span>
+          <strong style={{ fontFamily: "var(--font-display)", fontSize: fs(14) }}>{v}</strong>
+        </div>
+      ))}
+    </div>
+  );
+
+  const previewPartida = (
+    <div style={{
+      height: "100%", display: "grid", gap: 8, padding: 8,
+      gridTemplateColumns: cfg.mapSide === "right"
+        ? `minmax(0,${100 - cfg.mapWidth}fr) minmax(0,${cfg.mapWidth}fr)`
+        : `minmax(0,${cfg.mapWidth}fr) minmax(0,${100 - cfg.mapWidth}fr)`,
+      gridTemplateRows: `auto ${cfg.actionBottom ? `minmax(0,${100 - cfg.actionHeight}fr) minmax(0,${cfg.actionHeight}fr)` : `minmax(0,${cfg.actionHeight}fr) minmax(0,${100 - cfg.actionHeight}fr)`}`,
+      gridTemplateAreas: cfg.mapSide === "right"
+        ? (cfg.actionBottom ? `"header header" "side board" "action board"` : `"header header" "action board" "side board"`)
+        : (cfg.actionBottom ? `"header header" "board side" "board action"` : `"header header" "board action" "board side"`),
+    }}>
+      {blockBox("header", "header", (
+        <div style={{ display: "flex", gap: 6, alignItems: "center", padding: "4px 6px", background: "var(--surface)" }}>
+          <span style={{ border: "1px solid var(--accent)", color: "var(--accent)", borderRadius: 8, padding: "2px 8px", fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12), letterSpacing: 2 }}>SD22V</span>
+          <span style={{ fontSize: fs(11) }}>Rodada 1/3 · 🔎 0/3</span>
+          <span style={{ flex: 1 }} />
+          <span style={{ background: "var(--accent)", color: "var(--on-accent)", borderRadius: 8, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12) }}>🔄 Voltar</span>
+          <span style={{ border: "1px solid var(--border)", background: "var(--surface2)", borderRadius: 8, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12) }}>☰ Menu</span>
+          <span style={{ border: "2px solid var(--blood)", borderRadius: 8, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12) }}>Sair</span>
+        </div>
+      ))}
+      {blockBox("board", "board", (
+        <div style={{ position: "relative", height: "100%", minHeight: 120 }}>
+          <img src={images.mapa} alt="" draggable={false}
+            style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", border: `${Math.max(1, cfg.board.radius / 8)}px solid var(--board-border)`, borderRadius: "var(--board-radius)" }} />
+          <span aria-hidden style={{
+            position: "absolute", left: "38%", top: "30%", width: 34, height: 34,
+            border: `${cfg.house.width + 1}px solid var(--house-color)`, borderRadius: 5,
+          }} />
+          <span aria-hidden style={{
+            position: "absolute", left: "58%", top: "52%", width: 34, height: 34,
+            border: `${cfg.house.width + 1}px solid var(--house-room-color)`, borderRadius: 5,
+          }} />
+          <span aria-hidden style={{
+            position: "absolute", left: "42%", top: "36%", fontSize: Math.round(26 * cfg.pawnScale),
+            textShadow: `0 0 3px var(--pawn-outline), 0 2px 2px rgba(0,0,0,.6)`,
+          }}>♟️</span>
+          <span aria-hidden style={{
+            position: "absolute", left: "70%", top: "22%", width: 22, height: 22, borderRadius: "50%",
+            border: `2px solid var(--clue-color)`, display: "grid", placeItems: "center", fontSize: 12,
+          }}>🔎</span>
+          <span style={{
+            position: "absolute", left: 6, bottom: 6, background: "var(--accent)", color: "var(--on-accent)",
+            borderRadius: 8, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(11),
+          }}>🎯 Focar no meu personagem</span>
+        </div>
+      ))}
+      {blockBox("action", "action", (
+        <div style={{ padding: 8, background: "var(--surface)", height: "100%" }}>
+          <p style={{ fontFamily: "var(--font-display)", fontSize: fs(10), letterSpacing: 2, color: "var(--accent)", fontWeight: 900 }}>INVESTIGAÇÃO — VEZ DE AGIR</p>
+          <p style={{ fontSize: fs(15), fontWeight: 700, lineHeight: 1.2 }}>👉 Sua vez: role o dado.</p>
+          <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
+            <span style={{ flex: 1, textAlign: "center", background: "var(--accent)", color: "var(--on-accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(13) }}>🎲 Rolar o dado</span>
+            <span style={{ flex: 1, textAlign: "center", border: "1px solid var(--border)", background: "var(--surface2)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12) }}>Encerrar a vez</span>
+          </div>
+        </div>
+      ))}
+      {blockBox("side", "side", (
+        <div style={{ padding: 8, background: "var(--bg)", height: "100%", overflow: "hidden" }}>
+          <p style={{ fontFamily: "var(--font-display)", fontSize: fs(10), letterSpacing: 2, color: "var(--accent)", fontWeight: 900 }}>{cfg.texts.credTitle}</p>
+          <div style={{ marginTop: 4 }}>{credRows}</div>
+          <p style={{ fontFamily: "var(--font-display)", fontSize: fs(10), letterSpacing: 2, color: "var(--accent)", fontWeight: 900, marginTop: 8 }}>{cfg.texts.handTitle} — 3 CARTAS</p>
+          <div style={{ display: "flex", gap: 6, marginTop: 4 }}>
+            {miniCard("Silêncio Forçado", "Um jogador fica sem falar por uma rodada.")}
+            {miniCard("Manipulação", "Você não ganha nem perde credibilidade nesta rodada.")}
+            {miniCard("Troca Discreta", "Troque uma carta da sua mão com outro jogador.")}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+
+  const previewInicial = (
+    <div style={{ height: "100%", display: "grid", gridTemplateColumns: "1fr 1.1fr", gap: 10, padding: 10 }}>
+      <div style={{ position: "relative", borderRadius: cfg.radius, overflow: "hidden", minHeight: 140 }}>
+        <img src={images.mansao} alt="" draggable={false} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
+        <div style={{ position: "absolute", insetInline: 0, bottom: 8, textAlign: "center", paddingInline: 8 }}>
+          <p aria-hidden style={{ fontSize: fs(18) }}>🕯️</p>
+          <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(24), lineHeight: 1.05, color: "#efe3c8", textShadow: "0 2px 8px #000" }}>{cfg.texts.title}</p>
+          <p style={{ fontStyle: "italic", fontSize: fs(13), color: "var(--dim)" }}>{cfg.texts.subtitle}</p>
+        </div>
+      </div>
+      <div style={{ alignSelf: "center", display: "grid", gap: 8 }}>
+        <label style={{ display: "grid", gap: 3 }}>
+          <span style={{ fontFamily: "var(--font-display)", fontSize: fs(11), letterSpacing: 2, color: "var(--accent)", fontWeight: 900 }}>SEU NOME</span>
+          <span style={{ border: "1px solid var(--border)", background: "var(--surface)", borderRadius: cfg.radius, padding: "10px 12px", fontSize: fs(15) }}>Yuri</span>
+        </label>
+        <span style={{ textAlign: "center", background: "var(--accent)", color: "var(--on-accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(17) }}>{cfg.texts.create}</span>
+        <div style={{ display: "flex", gap: 6 }}>
+          <span style={{ flex: 1, textAlign: "center", border: "1px solid var(--border)", background: "var(--surface)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", letterSpacing: 3, fontSize: fs(13) }}>CÓDIGO</span>
+          <span style={{ border: "1px solid var(--accent)", color: "var(--accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(13) }}>{cfg.texts.enter}</span>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
+          {["📺 TV", "❓ Como jogar", "🎨 Editar layout"].map((b) => (
+            <span key={b} style={{ textAlign: "center", border: "1px solid var(--border)", background: "var(--surface)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 700, fontSize: fs(11) }}>{b}</span>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+
+  const previewSala = (
+    <div style={{ height: "100%", display: "grid", gridTemplateColumns: "1.08fr .92fr", gap: 10, padding: 10 }}>
+      <div style={{ display: "grid", gap: 7, alignContent: "start" }}>
+        <div style={{ position: "relative", borderRadius: cfg.radius, overflow: "hidden", height: 92 }}>
+          <img src={images.mapa} alt="" draggable={false} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
+          <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,.45)", display: "grid", placeItems: "center", textAlign: "center" }}>
+            <div>
+              <p style={{ fontFamily: "var(--font-display)", fontSize: fs(11), letterSpacing: 3, color: "#efe3c8" }}>CÓDIGO DA MESA</p>
+              <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(38), letterSpacing: 6, color: "var(--accent)", lineHeight: 1 }}>SD22V</p>
+            </div>
+          </div>
+        </div>
+        <p style={{ textAlign: "center", fontSize: fs(14) }}><strong>2 na mesa</strong> — faltam 2 para começar (mínimo 4)</p>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+          <span style={{ textAlign: "center", background: "var(--accent)", color: "var(--on-accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(13) }}>🔗 Copiar link da sala</span>
+          <span style={{ textAlign: "center", border: "1px solid var(--emerald)", color: "#7fc8a4", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(13) }}>💬 WhatsApp</span>
+        </div>
+        <span style={{ textAlign: "center", border: "2px solid var(--accent)", color: "var(--accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(13) }}>📺 Copiar link da TV como mesa</span>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
+          <span style={{ textAlign: "center", border: "2px solid var(--emerald)", color: "#7fc8a4", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12) }}>🤖 Robô</span>
+          <span style={{ textAlign: "center", background: "var(--accent)", color: "var(--on-accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12) }}>▶️ Iniciar</span>
+          <span style={{ textAlign: "center", border: "2px solid var(--accent)", color: "var(--accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12) }}>🤖 Completar</span>
+        </div>
+      </div>
+      <div>
+        <p style={{ fontFamily: "var(--font-display)", fontSize: fs(11), letterSpacing: 2, color: "var(--accent)", fontWeight: 900 }}>NA MESA (2/8)</p>
+        <div style={{ display: "grid", gap: 6, marginTop: 6 }}>
+          {[["Yuri", "abriu a mesa"], ["Maria", ""]].map(([n, s]) => (
+            <div key={n} style={{ display: "flex", gap: 8, alignItems: "center", border: "1px solid var(--border)", background: "var(--surface)", borderRadius: cfg.radius, padding: "7px 10px" }}>
+              <span aria-hidden style={{ fontSize: Math.round(20 * cfg.pawnScale) }}>♟️</span>
+              <span style={{ fontSize: fs(15) }}>{n} {s && <em style={{ color: "var(--accent)", fontSize: fs(12) }}>· {s}</em>}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+
+  const previewEvento = (
+    <div style={{ height: "100%", display: "grid", placeItems: "center", padding: 12, background: "color-mix(in srgb, var(--bg) 72%, black)" }}>
+      <div style={{ width: "min(430px, 92%)", textAlign: "center" }}>
+        <p style={{ fontFamily: "var(--font-display)", fontSize: fs(11), letterSpacing: 3, color: "var(--accent)", fontWeight: 900 }}>🎴 EVENTO PUXADO POR RAFAEL</p>
+        <div className="layout-event-card" style={{ marginTop: 8, padding: "18px 20px" }}>
+          <p aria-hidden style={{ fontSize: fs(30) }}>🎴</p>
+          <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(28), lineHeight: 1.1 }}>Voto de Confiança</p>
+          <p style={{ fontStyle: "italic", fontSize: fs(15), marginTop: 6, opacity: 0.85 }}>
+            O jogador de maior credibilidade pega uma carta de Ação de outro jogador.
+          </p>
+          <p style={{ marginTop: 10, background: "rgba(0,0,0,.28)", borderRadius: 8, padding: "7px 10px", fontSize: fs(13) }}>
+            Antes do Evento saíram: −1 de Credibilidade, −1 de Credibilidade.
+          </p>
+        </div>
+        <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+          <span style={{ flex: 1.4, background: "var(--accent)", color: "var(--on-accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(14) }}>▶ Todos viram — começar a rodada</span>
+          <span style={{ flex: 1, border: "2px solid var(--blood)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(14) }}>Sair</span>
+        </div>
+      </div>
+    </div>
+  );
+
+  const dieMock = (value: number, size: number) => {
+    const pips: Record<number, number[]> = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+    return (
+      <div className="layout-die" style={{ width: size, height: size, display: "grid", gridTemplateColumns: "repeat(3,1fr)", gridTemplateRows: "repeat(3,1fr)", padding: size * 0.12 }}>
+        {Array.from({ length: 9 }, (_, i) => (
+          <span key={i} style={{ display: "grid", placeItems: "center" }}>
+            {(pips[value] ?? []).includes(i) && <span className="layout-die-pip" style={{ width: "78%", height: "78%" }} />}
+          </span>
+        ))}
+      </div>
+    );
+  };
+
+  const previewDado = (
+    <div style={{ height: "100%", display: "grid", placeItems: "center", padding: 12, textAlign: "center" }}>
+      <div>
+        <p style={{ fontFamily: "var(--font-display)", fontSize: fs(12), letterSpacing: 3, color: "var(--accent)", fontWeight: 900 }}>🎲 DADOS DA MESA</p>
+        <div style={{ display: "flex", gap: 22, justifyContent: "center", marginTop: 14 }}>
+          <div>{dieMock(5, 92)}<p style={{ marginTop: 6, fontSize: fs(14) }}>Yuri: 5</p></div>
+          <div>{dieMock(2, 92)}<p style={{ marginTop: 6, fontSize: fs(14) }}>Helena: 2</p></div>
+        </div>
+        <p style={{ fontStyle: "italic", fontSize: fs(15), marginTop: 12 }}>Yuri tirou o maior dado e começa a rodada.</p>
+        <span style={{ display: "inline-block", marginTop: 12, background: "var(--accent)", color: "var(--on-accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(14) }}>← Entendi, voltar à mesa</span>
+      </div>
+    </div>
+  );
+
+  const previewInterrogacao = (
+    <div style={{ height: "100%", padding: 10, overflow: "hidden" }}>
+      <div style={{ border: "2px solid var(--event-border)", borderRadius: cfg.radius + 6, background: "linear-gradient(var(--event-bg1), var(--event-bg2))", padding: 10, height: "100%", overflow: "hidden" }}>
+        <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(16), color: "var(--house-color)" }}>🕵️ SALA DE INTERROGAÇÃO</p>
+        <div style={{ display: "flex", gap: 12, marginTop: 8 }}>
+          <div style={{ textAlign: "center", flexShrink: 0 }}>
+            <img src={images.detetive} alt="" draggable={false} style={{ width: 104, height: 130, objectFit: "cover", borderRadius: cfg.radius }} />
+            <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(13), marginTop: 4 }}>Yuri</p>
+            <p style={{ fontSize: fs(11), color: "var(--dim)" }}>🕵️ O Detetive</p>
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ background: "var(--card-bg1)", color: "var(--card-text)", borderRadius: cfg.card.radius, padding: "10px 12px" }}>
+              <p style={{ fontFamily: "var(--font-display)", fontSize: fs(10), letterSpacing: 2, fontWeight: 900, opacity: 0.75 }}>OLHANDO PARA HELENA · A VIÚVA ELEGANTE</p>
+              <p style={{ fontWeight: 600, fontSize: fs(16), lineHeight: 1.25, marginTop: 3 }}>“Onde você estava quando a luz apagou na Biblioteca?”</p>
+            </div>
+            <div className="layout-detective-card" style={{ marginTop: 10, padding: "10px 14px", textAlign: "center" }}>
+              <p style={{ fontFamily: "var(--font-display)", fontSize: fs(10), letterSpacing: 2, fontWeight: 900, opacity: 0.75 }}>🎴 CARTA DO DETETIVE PARA HELENA</p>
+              <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(20) }}>Pergunta Direta</p>
+              <p style={{ fontSize: fs(13) }}>Responda sem rodeio ou perca 1 de credibilidade.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  const previewVotacao = (
+    <div style={{ height: "100%", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, padding: 12 }}>
+      <div>
+        <p style={{ fontFamily: "var(--font-display)", fontSize: fs(11), letterSpacing: 2, color: "var(--accent)", fontWeight: 900 }}>{cfg.texts.credTitle}</p>
+        <div style={{ marginTop: 6 }}>{credRows}</div>
+        <p style={{ fontSize: fs(12), color: "#f0b8b0", marginTop: 8 }}>Vermelho = risco de prisão no final.</p>
+      </div>
+      <div style={{ border: "1px solid var(--accent)", background: "var(--surface)", borderRadius: cfg.radius, padding: 12, alignSelf: "start" }}>
+        <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, color: "var(--accent)", fontSize: fs(14) }}>🗳️ SEU VOTO — FALE O PORQUÊ</p>
+        <p style={{ border: "1px solid var(--border)", background: "var(--bg)", borderRadius: cfg.radius, padding: "9px 11px", fontSize: fs(14), marginTop: 8 }}>Quem é o Assassino?</p>
+        <p style={{ border: "1px solid var(--border)", background: "var(--bg)", borderRadius: cfg.radius, padding: "9px 11px", fontSize: fs(14), marginTop: 6, color: "var(--dim)" }}>Porque… (use provas e cartas)</p>
+        <span style={{ display: "block", textAlign: "center", marginTop: 9, background: "var(--accent)", color: "var(--on-accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(15) }}>Votar</span>
+        <p style={{ fontStyle: "italic", fontSize: fs(12), color: "var(--dim)", marginTop: 7 }}>A mesa vota livre, mas o Detetive prende quem tiver menos credibilidade.</p>
+      </div>
+    </div>
+  );
+
+  const previewConversa = (
+    <div style={{ height: "100%", display: "grid", gridTemplateColumns: "1.15fr .85fr", gap: 12, padding: 12 }}>
+      <div>
+        <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(15) }}>💬 Conversa da mesa</p>
+        <div style={{ display: "grid", gap: 6, marginTop: 7 }}>
+          <div style={{ background: "var(--surface2)", borderRadius: cfg.radius, padding: "7px 10px" }}>
+            <p style={{ fontSize: fs(12), fontWeight: 700, color: "#e0524a" }}>Helena · A Viúva Elegante</p>
+            <p style={{ fontSize: fs(14) }}>Eu estava no Salão do Piano, podem conferir.</p>
+          </div>
+          <div style={{ border: "1px solid var(--accent)", background: "var(--surface)", borderRadius: cfg.radius, padding: "7px 10px" }}>
+            <p style={{ fontSize: fs(12), fontWeight: 700 }}>🎩 Detetive (mestre da mesa)</p>
+            <p style={{ fontSize: fs(14) }}>A mansão guarda o que cada um fez…</p>
+          </div>
+          <p style={{ fontSize: fs(13), color: "var(--dim)" }}>📖 <strong>Biografia:</strong> R1 — Helena entrou na Biblioteca e achou uma pista.</p>
+          <p style={{ fontSize: fs(13), color: "var(--dim)" }}>❓ <strong>Como jogar:</strong> um é o Detetive, um é o Assassino secreto…</p>
+        </div>
+      </div>
+      <div>
+        <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(15) }}>☰ Menu da mesa</p>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginTop: 7 }}>
+          {["💬 Conversa", "📖 Biografia", "❓ Como jogar", "📺 TV", "✉️ Convidar", "🎨 Editar layout"].map((b) => (
+            <span key={b} style={{
+              textAlign: "center", border: b.includes("Editar") ? "2px solid var(--accent)" : "1px solid var(--border)",
+              color: b.includes("Editar") ? "var(--accent)" : "var(--text)",
+              background: "var(--surface)", borderRadius: cfg.radius, padding: btnPad,
+              fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12),
+            }}>{b}</span>
+          ))}
+        </div>
+        <div className="layout-identity-card" style={{ marginTop: 10, padding: "9px 12px" }}>
+          <p style={{ fontFamily: "var(--font-display)", fontSize: fs(10), letterSpacing: 2, color: "var(--accent)", fontWeight: 900 }}>SUA IDENTIDADE SECRETA</p>
+          <p style={{ fontSize: fs(15), fontWeight: 700 }}>🎭 Carta virada — só você vê</p>
+        </div>
+      </div>
+    </div>
+  );
+
+  const previewTv = (
+    <div style={{ height: "100%", display: "grid", gridTemplateColumns: "1.15fr .85fr", gap: 10, padding: 10 }}>
+      <div style={{ position: "relative", borderRadius: "var(--board-radius)", overflow: "hidden", border: "2px solid var(--board-border)", minHeight: 140 }}>
+        <img src={images.mapa} alt="" draggable={false} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
+        <span aria-hidden style={{ position: "absolute", left: "44%", top: "38%", fontSize: Math.round(30 * cfg.pawnScale) }}>♟️</span>
+        <span aria-hidden style={{ position: "absolute", left: "62%", top: "58%", fontSize: Math.round(30 * cfg.pawnScale) }}>♟️</span>
+      </div>
+      <div>
+        <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(16) }}>📺 Tela da mesa · SD22V</p>
+        <p style={{ background: "var(--surface)", borderRadius: cfg.radius, padding: "8px 11px", fontSize: fs(14), marginTop: 7 }}>
+          Rodada 1/3 · 🔎 0/3 provas<br /><strong>Investigação</strong> — vez de <strong>Helena</strong>
+        </p>
+        <div style={{ marginTop: 8 }}>{credRows}</div>
+        <div className="layout-event-card" style={{ marginTop: 9, padding: "9px 12px", textAlign: "center" }}>
+          <p style={{ fontFamily: "var(--font-display)", fontSize: fs(10), letterSpacing: 2, fontWeight: 900 }}>🎴 EVENTO</p>
+          <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(18) }}>Voto de Confiança</p>
+        </div>
+        <p style={{ fontStyle: "italic", fontSize: fs(12), color: "var(--dim)", marginTop: 7 }}>Cartas e identidades ficam só no celular de cada jogador.</p>
+      </div>
+    </div>
+  );
+
+  const previews: Record<string, S> = {
+    partida: previewPartida, inicial: previewInicial, sala: previewSala,
+    evento: previewEvento, dado: previewDado, interrogacao: previewInterrogacao,
+    votacao: previewVotacao, conversa: previewConversa, tv: previewTv,
+  };
+
+  const slider = (label: string, value: number, min: number, max: number, step: number,
+    onVal: (v: number) => void, format: (v: number) => string = (v) => String(Math.round(v))) => (
+    <label className="layout-editor-row">
+      <span>{label}</span>
+      <input aria-label={label} type="range" min={min} max={max} step={step} value={value}
+        onChange={(e) => onVal(Number(e.target.value))} />
+      <strong>{format(value)}</strong>
+    </label>
+  );
+  const colorRow = (label: string, value: string, onVal: (v: string) => void) => (
+    <label className="layout-editor-row">
+      <span>{label}</span>
+      <input aria-label={label} type="color" value={value} onChange={(e) => onVal(e.target.value)} />
+      <strong style={{ textTransform: "uppercase" }}>{value}</strong>
+    </label>
+  );
+  const cardControls = (title: string, key: string) => (
+    <fieldset className="layout-editor-group">
+      <legend>{title}</legend>
+      {colorRow(`${title}: fundo de cima`, cfg[key].bg1, (v) => setNested(key, { bg1: v }))}
+      {colorRow(`${title}: fundo de baixo`, cfg[key].bg2, (v) => setNested(key, { bg2: v }))}
+      {colorRow(`${title}: borda`, cfg[key].border, (v) => setNested(key, { border: v }))}
+      {colorRow(`${title}: texto`, cfg[key].text, (v) => setNested(key, { text: v }))}
+      {slider(`${title}: cantos`, cfg[key].radius, 0, 40, 1, (v) => setNested(key, { radius: v }), (v) => `${Math.round(v)}px`)}
+      {slider(`${title}: grossura da borda`, cfg[key].borderWidth, 0, 8, 0.5, (v) => setNested(key, { borderWidth: v }), (v) => `${v}px`)}
+    </fieldset>
+  );
+
+  return (
+    <div className="layout-editor" role="dialog" aria-modal="true" aria-label="Editor visual do jogo">
+      <header className="layout-editor-header">
+        <h2>🎨 Editor visual</h2>
+        <span className="layout-editor-hint">Clique num bloco, arraste para mover, puxe o canto ⤡ para mudar o tamanho.</span>
+        <span style={{ flex: 1 }} />
+        <button type="button" onClick={resetAll}
+          className="layout-editor-btn layout-editor-btn-ghost">
+          {resetArmed ? "↩️ Confirmar padrão" : "↩️ Voltar ao padrão"}
+        </button>
+        <button type="button" onClick={onSave} className="layout-editor-btn layout-editor-btn-main">
+          💾 Salvar layout
+        </button>
+        <button type="button" onClick={onClose} aria-label="Fechar editor"
+          className="layout-editor-btn layout-editor-btn-ghost">✕ Fechar</button>
+      </header>
+
+      <div className="layout-editor-screens" role="tablist" aria-label="Tela da prévia">
+        {SCREENS.map((s) => (
+          <button key={s.id} type="button" role="tab" aria-selected={screen === s.id}
+            onClick={() => setScreen(s.id)}
+            className={`layout-editor-screen-btn ${screen === s.id ? "is-on" : ""}`}>{s.label}</button>
+        ))}
+      </div>
+
+      <div className="layout-editor-body">
+        <div ref={previewRef} className="layout-editor-preview" aria-label={`Prévia ao vivo: ${SCREENS.find((s) => s.id === screen)?.label}`}>
+          {previews[screen]}
+        </div>
+
+        <aside className="layout-editor-controls">
+          <div className="layout-editor-tabs" role="tablist" aria-label="Parte para editar">
+            {[
+              ["blocos", "🧩 Blocos"], ["cores", "🎨 Cores"], ["cartas", "🎴 Cartas"],
+              ["pecas", "♟️ Peões e casas"], ["textos", "🔤 Fontes e textos"],
+            ].map(([id, label]) => (
+              <button key={id} type="button" role="tab" aria-selected={tab === id}
+                onClick={() => setTab(id ?? "blocos")}
+                className={`layout-editor-screen-btn ${tab === id ? "is-on" : ""}`}>{label}</button>
+            ))}
+          </div>
+
+          {tab === "blocos" && (
+            <div>
+              <p className="layout-editor-note">
+                Bloco selecionado: <strong>{BLOCK_LABEL[selected]}</strong>. Arraste na prévia da Partida
+                ou use as setas. Puxar o canto ⤡ muda o tamanho.
+              </p>
+              <div className="layout-editor-nudge" aria-label="Mover bloco selecionado">
+                <button type="button" aria-label="Mover bloco para cima"
+                  onClick={() => setOffset(selected, cfg.offsets[selected].x, cfg.offsets[selected].y - 6)}>↑</button>
+                <button type="button" aria-label="Mover bloco para a esquerda"
+                  onClick={() => setOffset(selected, cfg.offsets[selected].x - 6, cfg.offsets[selected].y)}>←</button>
+                <button type="button" aria-label="Centralizar blocos"
+                  onClick={() => set({ offsets: DEFAULT_LAYOUT.offsets })}>◎</button>
+                <button type="button" aria-label="Mover bloco para a direita"
+                  onClick={() => setOffset(selected, cfg.offsets[selected].x + 6, cfg.offsets[selected].y)}>→</button>
+                <button type="button" aria-label="Mover bloco para baixo"
+                  onClick={() => setOffset(selected, cfg.offsets[selected].x, cfg.offsets[selected].y + 6)}>↓</button>
+              </div>
+              {slider("Largura do mapa", cfg.mapWidth, 34, 72, 1, (v) => set({ mapWidth: v }), (v) => `${Math.round(v)}%`)}
+              {slider("Altura da ação da vez", cfg.actionHeight, 26, 72, 1, (v) => set({ actionHeight: v }), (v) => `${Math.round(v)}%`)}
+              {slider("Tamanho do texto", cfg.textScale, 0.8, 1.35, 0.01, (v) => set({ textScale: v }), (v) => `${Math.round(v * 100)}%`)}
+              {slider("Tamanho dos botões", cfg.buttonScale, 0.8, 1.5, 0.01, (v) => set({ buttonScale: v }), (v) => `${Math.round(v * 100)}%`)}
+              {slider("Cantos arredondados", cfg.radius, 0, 30, 1, (v) => set({ radius: v }), (v) => `${Math.round(v)}px`)}
+              {slider("Tamanho das cartas da mão", cfg.handScale, 0.75, 1.6, 0.01, (v) => set({ handScale: v }), (v) => `${Math.round(v * 100)}%`)}
+              <div className="layout-editor-toggle-row">
+                <button type="button" aria-pressed={cfg.mapSide === "left"} onClick={() => set({ mapSide: "left" })}
+                  className={`layout-editor-screen-btn ${cfg.mapSide === "left" ? "is-on" : ""}`}>🗺️ Mapa à esquerda</button>
+                <button type="button" aria-pressed={cfg.mapSide === "right"} onClick={() => set({ mapSide: "right" })}
+                  className={`layout-editor-screen-btn ${cfg.mapSide === "right" ? "is-on" : ""}`}>Mapa à direita 🗺️</button>
+              </div>
+              <div className="layout-editor-toggle-row">
+                <button type="button" aria-pressed={!cfg.actionBottom} onClick={() => set({ actionBottom: false })}
+                  className={`layout-editor-screen-btn ${!cfg.actionBottom ? "is-on" : ""}`}>Ação em cima</button>
+                <button type="button" aria-pressed={cfg.actionBottom} onClick={() => set({ actionBottom: true })}
+                  className={`layout-editor-screen-btn ${cfg.actionBottom ? "is-on" : ""}`}>Ação embaixo</button>
+              </div>
+            </div>
+          )}
+
+          {tab === "cores" && (
+            <div>
+              <fieldset className="layout-editor-group">
+                <legend>Temas prontos</legend>
+                <div className="layout-editor-presets">
+                  {PRESETS.map((p) => (
+                    <button key={p.name} type="button"
+                      onClick={() => set({
+                        colors: p.colors,
+                        ...(p.eventCard ? { eventCard: p.eventCard } : {}),
+                      })}
+                      className="layout-editor-screen-btn">{p.name}</button>
+                  ))}
+                </div>
+              </fieldset>
+              {colorRow("Fundo do jogo", cfg.colors.bg, (v) => setNested("colors", { bg: v }))}
+              {colorRow("Painéis", cfg.colors.surface, (v) => setNested("colors", { surface: v }))}
+              {colorRow("Painéis claros", cfg.colors.surface2, (v) => setNested("colors", { surface2: v }))}
+              {colorRow("Texto", cfg.colors.text, (v) => setNested("colors", { text: v }))}
+              {colorRow("Texto apagado", cfg.colors.dim, (v) => setNested("colors", { dim: v }))}
+              {colorRow("Bordas", cfg.colors.border, (v) => setNested("colors", { border: v }))}
+              {colorRow("Dourado / botões principais", cfg.colors.accent, (v) => setNested("colors", { accent: v }))}
+              {colorRow("Verde", cfg.colors.emerald, (v) => setNested("colors", { emerald: v }))}
+              {colorRow("Vermelho", cfg.colors.blood, (v) => setNested("colors", { blood: v }))}
+              {colorRow("Borda do mapa", cfg.board.border, (v) => setNested("board", { border: v }))}
+              {slider("Cantos do mapa", cfg.board.radius, 0, 40, 1, (v) => setNested("board", { radius: v }), (v) => `${Math.round(v)}px`)}
+            </div>
+          )}
+
+          {tab === "cartas" && (
+            <div>
+              {cardControls("Carta da mão", "card")}
+              {cardControls("Carta de Evento", "eventCard")}
+              {cardControls("Carta do Detetive", "detectiveCard")}
+              {cardControls("Carta de identidade", "identityCard")}
+              <fieldset className="layout-editor-group">
+                <legend>Dado</legend>
+                {colorRow("Dado: fundo", cfg.die.bg, (v) => setNested("die", { bg: v }))}
+                {colorRow("Dado: bolinhas", cfg.die.pip, (v) => setNested("die", { pip: v }))}
+                {colorRow("Dado: borda", cfg.die.border, (v) => setNested("die", { border: v }))}
+                {slider("Dado: cantos", cfg.die.radius, 0, 50, 1, (v) => setNested("die", { radius: v }), (v) => `${Math.round(v)}%`)}
+              </fieldset>
+            </div>
+          )}
+
+          {tab === "pecas" && (
+            <div>
+              {slider("Tamanho dos peões", cfg.pawnScale, 0.6, 1.8, 0.01, (v) => set({ pawnScale: v }), (v) => `${Math.round(v * 100)}%`)}
+              {colorRow("Contorno dos peões", cfg.pawn.outline, (v) => setNested("pawn", { outline: v }))}
+              {colorRow("Destaque da casa (contorno)", cfg.house.color, (v) => setNested("house", { color: v }))}
+              {colorRow("Destaque de outro cômodo", cfg.house.roomColor, (v) => setNested("house", { roomColor: v }))}
+              {colorRow("Pino da pista escondida", cfg.house.clueColor, (v) => setNested("house", { clueColor: v }))}
+              {slider("Grossura do contorno das casas", cfg.house.width, 1, 5, 0.1, (v) => setNested("house", { width: v }), (v) => `${v.toFixed(1)}px`)}
+              <p className="layout-editor-note">O destaque continua só o contorno transparente da casa marrom — nunca tampa o mapa.</p>
+            </div>
+          )}
+
+          {tab === "textos" && (
+            <div>
+              <label className="layout-editor-row">
+                <span>Fonte dos títulos</span>
+                <select aria-label="Fonte dos títulos" value={cfg.displayFont}
+                  onChange={(e) => set({ displayFont: e.target.value })}>
+                  {DISPLAY_FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
+                </select>
+              </label>
+              <label className="layout-editor-row">
+                <span>Fonte do texto</span>
+                <select aria-label="Fonte do texto" value={cfg.bodyFont}
+                  onChange={(e) => set({ bodyFont: e.target.value })}>
+                  {BODY_FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
+                </select>
+              </label>
+              {([
+                ["title", "Título do jogo", 40], ["subtitle", "Frase da tela inicial", 80],
+                ["create", "Botão criar mesa", 30], ["enter", "Botão entrar", 20],
+                ["credTitle", "Título da credibilidade", 30], ["handTitle", "Título da mão", 30],
+              ] as const).map(([key, label, max]) => (
+                <label key={key} className="layout-editor-text-row">
+                  <span>{label}</span>
+                  <input aria-label={label} value={cfg.texts[key]} maxLength={max}
+                    onChange={(e) => setNested("texts", { [key]: e.target.value })} />
+                </label>
+              ))}
+            </div>
+          )}
+
+          <fieldset className="layout-editor-group">
+            <legend>Levar para outro aparelho</legend>
+            <div className="layout-editor-toggle-row">
+              <button type="button" onClick={exportLayout} className="layout-editor-btn layout-editor-btn-ghost">
+                ⬇️ Exportar layout
+              </button>
+              <label className="layout-editor-btn layout-editor-btn-ghost" style={{ textAlign: "center", cursor: "pointer" }}>
+                ⬆️ Importar arquivo
+                <input aria-label="Importar arquivo de layout" type="file" accept=".json,application/json"
+                  style={{ display: "none" }} onChange={(e) => importFile(e.target.files?.[0] ?? null)} />
+              </label>
+            </div>
+            <label className="layout-editor-text-row">
+              <span>Ou cole o código do layout</span>
+              <textarea aria-label="Código do layout para importar" value={importText} rows={3}
+                onChange={(e) => setImportText(e.target.value)}
+                placeholder='{"colors": …}' />
+            </label>
+            <button type="button" onClick={() => applyImport(importText)}
+              className="layout-editor-btn layout-editor-btn-ghost" style={{ width: "100%" }}>
+              Importar layout
+            </button>
+            <p className="layout-editor-note">
+              Salvar vale neste aparelho, no jogo todo — sem mexer na partida, na sala nem no link dos jogadores.
+              Para outro aparelho ou para a TV, exporte aqui e importe lá.
+            </p>
+          </fieldset>
+          {msg && <p role="status" className="layout-editor-msg">{msg}</p>}
+        </aside>
+      </div>
+    </div>
+  );
+}

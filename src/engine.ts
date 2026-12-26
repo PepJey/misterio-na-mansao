@@ -64,7 +64,7 @@ const TILE_DEFS = [
   T(74.4, 76.2, 11), T(80, 76.2, 11), T(85.6, 76.2, 11),
 ];
 export const TILES: Tile[] = TILE_DEFS.map((t, id) => ({ id, ...t }));
-const DOORS = [
+export const DOORS = [
   { id: "d1", a: 0, b: 11, combo: [3, 6] },
   { id: "d2", a: 2, b: 10, combo: [2, 5] },
   { id: "d3", a: 5, b: 6, combo: [1, 4] },

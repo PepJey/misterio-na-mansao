@@ -124,7 +124,6 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
   let myKey: CryptoKey | null = null; // chave com o anfitrião (convidado)
   let latestState: S = null;
   let latestVersion = -1;
-  let hostMsg: S = null; // último anúncio do anfitrião da sala procurada
   let hostMsgCode = "";
   const hostMsgs = new Map<string, S>(); // código -> último anúncio ouvido
   let lastFindReplyAt = 0;
@@ -351,7 +350,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     try { env = JSON.parse(m.payload); } catch { return; }
     if (part === "host") {
       if (env && env.pub) hostMsgs.set(code, env);
-      if (code === hostMsgCode) { hostMsg = env; notify(); }
+      if (code === hostMsgCode) { notify(); }
       return;
     }
     if (part === "tv") {
@@ -392,7 +391,6 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
   // da sala (e ouvindo o anúncio), repetindo até achar ou desistir.
   async function findHost(code: string, timeoutMs: number): Promise<S | null> {
     hostMsgCode = code;
-    hostMsg = hostMsgs.get(code) ?? null;
     pool.subscribe(topic(code, "host"));
     const fresh = () => {
       const m = hostMsgs.get(code);

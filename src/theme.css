@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;900&family=EB+Garamond:ital,wght@0,500;0,600;1,500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;900&family=EB+Garamond:ital,wght@0,500;0,600;1,500&family=Playfair+Display:wght@500;700;900&family=Pirata+One&family=Special+Elite&display=swap');
 @import "tailwindcss";
 @import "tailwindcss-safe-area";
 
@@ -713,3 +713,259 @@ html, body { overflow-x: clip; }
 .landscape-compact .interrogation-scene .text-\[19px\] { font-size: 16px; }
 .landscape-compact .tv-header { flex-wrap: wrap; gap: 0.4rem; }
 .landscape-compact .tv-header > * { flex-shrink: 0; }
+
+/* ================================================================
+   Editor visual (Yuri): toda a parte visual editável — blocos,
+   cores, fundos, bordas, fontes/tamanhos, template de cada carta,
+   botões, peões, destaque das casas e textos. As variáveis vêm
+   da configuração guardada no aparelho; sem edição, os valores
+   padrão reproduzem exatamente o visual de sempre.
+   ================================================================ */
+.layout-root { font-family: var(--font-body); }
+.layout-root .font-display { font-family: var(--font-display); }
+
+/* Blocos da partida: largura do mapa, altura da ação, lados. */
+.landscape-layout .game-grid {
+  grid-template-columns: minmax(0, var(--layout-map-fr, 1.12fr)) minmax(min(330px, 100%), 1fr);
+}
+.landscape-layout .area-action { max-height: calc(var(--land-h) * var(--layout-action-h, 0.48)); }
+.landscape-layout.layout-map-right .game-grid {
+  grid-template-columns: minmax(min(330px, 100%), 1fr) minmax(0, var(--layout-map-fr, 1.12fr));
+  grid-template-areas: "action board" "side board";
+}
+.landscape-layout.layout-action-bottom .game-grid {
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-areas: "board side" "board action";
+}
+.landscape-layout.layout-map-right.layout-action-bottom .game-grid {
+  grid-template-areas: "side board" "action board";
+}
+.landscape-layout .home-main {
+  grid-template-columns: minmax(0, var(--layout-map-fr, 0.95fr)) minmax(320px, 1.05fr);
+}
+.landscape-layout .lobby-section {
+  grid-template-columns: minmax(0, var(--layout-map-fr, 1.08fr)) minmax(0, 1fr);
+}
+.landscape-layout .tv-main {
+  grid-template-columns: minmax(0, var(--layout-map-fr, 1.15fr)) minmax(300px, 1fr);
+}
+
+/* Tamanho do texto (só quando Yuri muda do padrão). */
+.layout-custom-text .text-xs { font-size: calc(0.75rem * var(--layout-text-scale)); }
+.layout-custom-text .text-sm { font-size: calc(0.875rem * var(--layout-text-scale)); }
+.layout-custom-text .text-base { font-size: calc(1rem * var(--layout-text-scale)); }
+.layout-custom-text .text-lg { font-size: calc(1.125rem * var(--layout-text-scale)); }
+.layout-custom-text .text-xl { font-size: calc(1.25rem * var(--layout-text-scale)); }
+.layout-custom-text .text-2xl { font-size: calc(1.5rem * var(--layout-text-scale)); }
+.layout-custom-text .text-3xl { font-size: calc(1.875rem * var(--layout-text-scale)); }
+.layout-custom-text .text-6xl { font-size: calc(3.75rem * var(--layout-text-scale)); }
+.layout-custom-text .text-8xl { font-size: calc(6rem * var(--layout-text-scale)); }
+.layout-custom-text .text-\[11px\] { font-size: calc(11px * var(--layout-text-scale)); }
+.layout-custom-text .text-\[12px\] { font-size: calc(12px * var(--layout-text-scale)); }
+.layout-custom-text .text-\[13px\] { font-size: calc(13px * var(--layout-text-scale)); }
+.layout-custom-text .text-\[14px\] { font-size: calc(14px * var(--layout-text-scale)); }
+.layout-custom-text .text-\[15px\] { font-size: calc(15px * var(--layout-text-scale)); }
+.layout-custom-text .text-\[16px\] { font-size: calc(16px * var(--layout-text-scale)); }
+.layout-custom-text .text-\[17px\] { font-size: calc(17px * var(--layout-text-scale)); }
+.layout-custom-text .text-\[18px\] { font-size: calc(18px * var(--layout-text-scale)); }
+.layout-custom-text .text-\[19px\] { font-size: calc(19px * var(--layout-text-scale)); }
+
+/* Tamanho dos botões (só quando muda do padrão). */
+.layout-custom-btn button {
+  padding-block: calc(0.62em * var(--layout-btn-scale));
+  padding-inline: calc(0.95em * var(--layout-btn-scale));
+}
+
+/* Cantos arredondados do jogo (só quando muda do padrão). */
+.layout-custom-radius .rounded-lg,
+.layout-custom-radius .rounded-xl,
+.layout-custom-radius .rounded-2xl,
+.layout-custom-radius .rounded-3xl { border-radius: var(--radius); }
+
+/* Template de cada carta. */
+.layout-card {
+  background: linear-gradient(to bottom, var(--card-bg1, #f5ecd2), var(--card-bg2, #e3d3a8));
+  border: var(--card-border-w, 2px) solid var(--card-border, #8a6d1f);
+  border-radius: var(--card-radius, 12px);
+  color: var(--card-text, #241a08);
+}
+.layout-card-dark {
+  background: linear-gradient(to bottom, #2c1714, var(--surface));
+  border-color: var(--blood);
+  color: var(--text);
+}
+.layout-event-card {
+  background: linear-gradient(to bottom, var(--event-bg1, #1b2b21), var(--event-bg2, #0e1712));
+  border: var(--event-border-w, 4px) solid var(--event-border, #c9a227);
+  border-radius: var(--event-radius, 24px);
+  color: var(--event-text, #efe3c8);
+}
+.layout-detective-card {
+  background: linear-gradient(to bottom, var(--detective-bg1, #f5ecd2), var(--detective-bg2, #e3d3a8));
+  border: var(--detective-border-w, 2px) solid var(--detective-border, #8a6d1f);
+  border-radius: var(--detective-radius, 16px);
+  color: var(--detective-text, #241a08);
+}
+.layout-identity-card {
+  background: linear-gradient(to bottom, var(--identity-bg1, #241a08), var(--identity-bg2, #14201a));
+  border: var(--identity-border-w, 2px) solid var(--identity-border, #c9a227);
+  border-radius: var(--identity-radius, 12px);
+  color: var(--identity-text, #efe3c8);
+}
+.hand-cards > button {
+  min-width: calc(104px * var(--layout-hand-scale, 1));
+  max-width: calc(140px * var(--layout-hand-scale, 1));
+}
+
+/* Dado, peões, casas, mapa. */
+.layout-die {
+  background: var(--die-bg, #f5ecd2);
+  border: 2px solid var(--die-border, #8a6d1f);
+  border-radius: var(--die-radius, 18%);
+  box-shadow: 0 6px 18px rgba(0,0,0,.55);
+}
+.layout-die-pip { display: block; border-radius: 9999px; background: var(--die-pip, #241a08); }
+.pawn-figure { transform: scale(var(--layout-pawn-scale, 1)); }
+.pawn-figure polygon, .pawn-figure rect, .pawn-figure path, .pawn-figure circle {
+  stroke: var(--pawn-outline, #efe3c8);
+}
+.layout-house { border-color: var(--house-color, #ffd94d); color: #ffe9a8; }
+.layout-house-room { border-color: var(--house-room-color, #7be495); color: #c8ffd8; }
+.layout-house-sel { border-color: #fff; color: #fff; }
+.layout-clue { border-color: var(--clue-color, #ffd94d); }
+.board-frame { border-color: var(--board-border, #8a6d1f); border-radius: var(--board-radius, 16px); }
+
+/* ---- A tela do editor: horizontal como o jogo todo ---- */
+.layout-editor {
+  position: fixed; inset: 0; z-index: 80;
+  display: flex; flex-direction: column;
+  background: var(--bg); color: var(--text);
+  font-family: var(--font-body);
+  overflow: hidden;
+}
+.layout-editor-header {
+  display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;
+  padding: 0.5rem 0.75rem; border-bottom: 2px solid var(--accent);
+  background: var(--surface);
+}
+.layout-editor-header h2 {
+  font-family: var(--font-display); font-weight: 900; font-size: 1.15rem; white-space: nowrap;
+}
+.layout-editor-hint { font-size: 0.85rem; color: var(--dim); font-style: italic; }
+.layout-editor-btn {
+  border-radius: 0.75rem; padding: 0.55rem 0.9rem;
+  font-family: var(--font-display); font-weight: 900; font-size: 0.9rem;
+  white-space: nowrap;
+}
+.layout-editor-btn-main { background: var(--accent); color: var(--on-accent); }
+.layout-editor-btn-ghost { border: 2px solid var(--accent); color: var(--accent); background: var(--surface); }
+.layout-editor-screens {
+  display: flex; gap: 0.4rem; padding: 0.45rem 0.75rem; overflow-x: auto;
+  border-bottom: 1px solid var(--border); background: var(--bg);
+  scrollbar-width: none;
+}
+.layout-editor-screens::-webkit-scrollbar { display: none; }
+.layout-editor-screen-btn {
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  border-radius: 9999px; padding: 0.4rem 0.8rem; white-space: nowrap;
+  font-family: var(--font-display); font-weight: 700; font-size: 0.85rem;
+}
+.layout-editor-screen-btn.is-on {
+  background: var(--accent); color: var(--on-accent); border-color: var(--accent);
+}
+.layout-editor-body {
+  flex: 1; min-height: 0; display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+}
+.layout-editor-preview {
+  min-height: 0; min-width: 0; overflow: hidden; position: relative;
+  background: var(--bg);
+  background-image: radial-gradient(color-mix(in srgb, var(--border) 55%, transparent) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+.layout-editor-controls {
+  min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  border-left: 1px solid var(--border); background: var(--surface);
+  padding: 0.6rem 0.75rem 1rem;
+}
+.layout-editor-tabs { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.6rem; }
+.layout-editor-note { font-size: 0.9rem; color: var(--dim); line-height: 1.35; margin: 0.4rem 0; }
+.layout-editor-msg {
+  margin-top: 0.7rem; border: 1px solid var(--emerald); border-radius: 0.75rem;
+  padding: 0.55rem 0.75rem; font-size: 0.95rem; line-height: 1.35;
+}
+.layout-editor-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center; gap: 0.6rem; padding: 0.42rem 0;
+  border-bottom: 1px dashed color-mix(in srgb, var(--border) 65%, transparent);
+  font-size: 0.95rem;
+}
+.layout-editor-row input[type="range"] { width: 130px; accent-color: var(--accent); }
+.layout-editor-row input[type="color"] {
+  width: 52px; height: 36px; padding: 2px; border: 1px solid var(--border);
+  border-radius: 0.5rem; background: var(--bg); cursor: pointer;
+}
+.layout-editor-row select {
+  background: var(--bg); color: var(--text); border: 1px solid var(--border);
+  border-radius: 0.5rem; padding: 0.45rem 0.5rem; font-size: 0.95rem; max-width: 170px;
+}
+.layout-editor-row strong { min-width: 3.2rem; text-align: right; font-size: 0.85rem; color: var(--dim); }
+.layout-editor-text-row { display: grid; gap: 0.25rem; padding: 0.42rem 0; font-size: 0.95rem; }
+.layout-editor-text-row input, .layout-editor-text-row textarea {
+  background: var(--bg); color: var(--text); border: 1px solid var(--border);
+  border-radius: 0.6rem; padding: 0.55rem 0.7rem; font-size: 1rem; width: 100%;
+}
+.layout-editor-group {
+  border: 1px solid var(--border); border-radius: 0.9rem;
+  padding: 0.5rem 0.75rem 0.7rem; margin-top: 0.8rem;
+}
+.layout-editor-group legend {
+  font-family: var(--font-display); font-weight: 900; font-size: 0.85rem;
+  letter-spacing: 0.08em; color: var(--accent); padding-inline: 0.35rem;
+}
+.layout-editor-presets { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.layout-editor-toggle-row { display: flex; gap: 0.4rem; margin-top: 0.55rem; }
+.layout-editor-toggle-row > * { flex: 1; }
+.layout-editor-nudge { display: flex; gap: 0.4rem; margin: 0.5rem 0; }
+.layout-editor-nudge button {
+  flex: 1; border: 1px solid var(--border); background: var(--bg);
+  border-radius: 0.7rem; padding: 0.5rem 0; font-size: 1.1rem; font-weight: 900;
+}
+.layout-editor-chip {
+  position: absolute; left: 6px; top: 6px; z-index: 5; pointer-events: none;
+  background: rgba(0,0,0,.68); color: #ffd94d; border: 1px solid var(--accent);
+  border-radius: 9999px; padding: 1px 9px;
+  font-family: var(--font-display); font-size: 11px; font-weight: 900; letter-spacing: 0.04em;
+}
+.layout-editor-handle {
+  position: absolute; right: 4px; bottom: 4px; z-index: 6;
+  width: 34px; height: 34px; display: grid; place-items: center;
+  background: var(--accent); color: var(--on-accent);
+  border-radius: 9999px; font-size: 17px; font-weight: 900;
+  cursor: nwse-resize; box-shadow: 0 2px 8px rgba(0,0,0,.5);
+  user-select: none; -webkit-user-select: none;
+}
+.layout-editor-block { user-select: none; -webkit-user-select: none; }
+/* Telefone em pé sem giro (Voltar ao normal): prévia em cima,
+   controles embaixo rolando — nada cortado. */
+@media (orientation: portrait) and (max-width: 760px) {
+  .layout-editor-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 46%) minmax(0, 54%); }
+  .layout-editor-controls { border-left: none; border-top: 1px solid var(--border); }
+  .layout-editor-hint { display: none; }
+}
+/* No mapa o peão já escala pela largura da casa (figW); o transform
+   vale nas listas (sala, credibilidade, TV, ficha). */
+.board-frame .pawn-figure { transform: none; }
+/* Editor cabendo na tela deitada do telefone: corpo com altura
+   definida (prévia enche), cabeçalho numa linha só, controles
+   mais estreitos para a prévia respirar. */
+.layout-editor-body { grid-template-rows: minmax(0, 1fr); }
+.landscape-compact .layout-editor-header { flex-wrap: nowrap; padding: 0.35rem 0.5rem; }
+.landscape-compact .layout-editor-header h2 { font-size: 1rem; }
+.landscape-compact .layout-editor-hint { display: none; }
+.landscape-compact .layout-editor-btn { padding: 0.42rem 0.6rem; font-size: 0.82rem; }
+.landscape-compact .layout-editor-screens { padding: 0.3rem 0.5rem; }
+.landscape-compact .layout-editor-screen-btn { padding: 0.3rem 0.6rem; font-size: 0.8rem; }
+.landscape-compact .layout-editor-body {
+  grid-template-columns: minmax(0, 1fr) minmax(262px, 312px);
+}
