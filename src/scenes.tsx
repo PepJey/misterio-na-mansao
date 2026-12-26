@@ -56,9 +56,9 @@ export function SceneOverlay({ scene, onClose }: S) {
       <p className="scene-overlay-subtitle font-display font-black tracking-wide text-[var(--accent)]">
         <AnimatedTitle text={scene.subtitle} />
       </p>
-      <button type="button" onClick={onClose} aria-label="Entendi, voltar à mesa"
-        className="scene-overlay-btn mt-6 rounded-xl bg-[var(--accent)] px-8 py-3.5 font-display text-lg font-black text-[var(--on-accent)]">
-        ← Entendi, voltar à mesa
+      <button type="button" onClick={onClose} aria-label="OK, voltar à mesa"
+        className="scene-overlay-btn card-scene-ok mt-6">
+        OK
       </button>
     </div>
   );

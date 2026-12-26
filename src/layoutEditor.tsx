@@ -787,22 +787,21 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
   );
 
   const previewEvento = (
-    <div style={{ height: "100%", display: "grid", placeItems: "center", padding: 12, background: "color-mix(in srgb, var(--bg) 72%, black)" }}>
-      <div style={{ width: "min(430px, 92%)", textAlign: "center" }}>
-        <p style={{ fontFamily: "var(--font-display)", fontSize: fs(11), letterSpacing: 3, color: "var(--accent)", fontWeight: 900 }}>🎴 EVENTO PUXADO POR RAFAEL</p>
-        <div className="layout-event-card" style={{ marginTop: 8, padding: "18px 20px" }}>
-          <p aria-hidden style={{ fontSize: fs(30) }}>🎴</p>
-          <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(28), lineHeight: 1.1 }}>Voto de Confiança</p>
-          <p style={{ fontStyle: "italic", fontSize: fs(15), marginTop: 6, opacity: 0.85 }}>
+    <div style={{ height: "100%", display: "grid", placeItems: "center", padding: 12, background: "radial-gradient(ellipse at center, #101a13, #040605 78%)" }}>
+      <div style={{ width: "min(400px, 92%)", textAlign: "center" }}>
+        <div className="layout-event-card" style={{ padding: "20px 22px" }}>
+          <p style={{ fontFamily: "var(--font-display)", fontSize: fs(10), letterSpacing: 3, fontWeight: 700, opacity: 0.75 }}>🎴 EVENTO · PUXADO POR RAFAEL</p>
+          <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(30), lineHeight: 1.08, marginTop: 6 }}>Voto de Confiança</p>
+          <p style={{ fontStyle: "italic", fontSize: fs(15), marginTop: 10, opacity: 0.92 }}>
             O jogador de maior credibilidade pega uma carta de Ação de outro jogador.
           </p>
-          <p style={{ marginTop: 10, background: "rgba(0,0,0,.28)", borderRadius: 8, padding: "7px 10px", fontSize: fs(13) }}>
-            Antes do Evento saíram: −1 de Credibilidade, −1 de Credibilidade.
+          <p style={{ marginTop: 10, fontSize: fs(12), opacity: 0.85 }}>
+            Antes: −1 de Credibilidade · −1 de Credibilidade
           </p>
         </div>
-        <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-          <span style={{ flex: 1.4, background: "var(--accent)", color: "var(--on-accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(14) }}>▶ Todos viram — começar a rodada</span>
-          <span style={{ flex: 1, border: "2px solid var(--blood)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(14) }}>Sair</span>
+        <div style={{ display: "flex", gap: 14, marginTop: 14, alignItems: "center", justifyContent: "center" }}>
+          <span style={{ background: "var(--accent)", color: "var(--on-accent)", borderRadius: 999, padding: "8px 22px", fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(13) }}>OK — todos viram</span>
+          <span style={{ color: "var(--dim)", fontSize: fs(12), textDecoration: "underline" }}>sair</span>
         </div>
       </div>
     </div>
@@ -832,7 +831,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
           <div>{dieMock(2, Math.round(92 * cfg.die.size))}<p style={{ marginTop: 6, fontSize: fs(14) }}>Helena: 2</p></div>
         </div>
         <p style={{ fontStyle: "italic", fontSize: fs(15), marginTop: 12 }}>Yuri tirou o maior dado e começa a rodada.</p>
-        <span style={{ display: "inline-block", marginTop: 12, background: "var(--accent)", color: "var(--on-accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(14) }}>← Entendi, voltar à mesa</span>
+        <span style={{ display: "inline-block", marginTop: 12, background: "var(--accent)", color: "var(--on-accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(14) }}>OK</span>
       </div>
     </div>
   );

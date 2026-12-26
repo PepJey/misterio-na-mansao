@@ -14,6 +14,7 @@ const FIELDS = {
   joinRoom: { code: { maxLength: 8, required: true } },
   act: { text: { maxLength: 400 }, reason: { maxLength: 280 } },
 };
+function SafeAreaTopScrim(_: { backgroundColor?: string }) { return null; }
 import {
   classifyVoice, selectNarratorVoice, voiceKey, NARRATOR_TEST_PHRASE,
   splitNarration, deliveryFor,
@@ -23,7 +24,6 @@ import { noirMusic, duckMusicForSpeech, resetSpeechDuck } from "./noirMusic";
 import { AnimatedTitle, SceneOverlay, CharacterCorner, CharacterFace, DetectivePhrases, ChatTabs } from "./scenes";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-function SafeAreaTopScrim(_: { backgroundColor?: string }) { return null; }
 type S = any;
 
 const PHASE_LABEL: Record<string, string> = {
@@ -1209,9 +1209,15 @@ function useNarration(st: S) {
     if (!on) { lastSeq.current = maxSeq; return; }
     const fresh = entries.filter((b: S) => b.seq > (lastSeq.current ?? 0) && b.kind !== "fala");
     lastSeq.current = maxSeq;
-    // Narrate the newest important beats, oldest first, capped so the
-    // voice never falls far behind the table.
-    for (const b of fresh.slice(-3)) speak(b.text);
+    // Pouca informação por vez (Yuri): as cenas (rodada, Evento,
+    // carta, interrogação, votação, prisão) já são narradas curtas
+    // pela própria cena — a biografia não repete a mesma coisa por
+    // cima, nem lê credibilidade + Evento + efeito em fila. Da
+    // biografia só sai o beat mais recente, um de cada vez.
+    const spoken = fresh.filter((b: S) => b.kind !== "event"
+      && !/Evento puxado por/i.test(b.text));
+    const last = spoken[spoken.length - 1];
+    if (last && !fresh.some((b: S) => /Evento puxado por/i.test(b.text))) speak(last.text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [st?.biography, on]);
 
@@ -1492,26 +1498,22 @@ function DiceOverlay({ dice, onClose, onExit, player }: { dice: S; onClose: () =
             )
           )}
         </div>
-        {player && (
-          <div className="dice-scene-character" aria-hidden>
-            <CharacterFace player={player}
-              mood={stage === "jogando" ? "pensativo"
-                : dice.winnerName === player.name || proof?.unlocked ? "alegre" : "nervoso"}
-              size={72} />
-            <span>{player.name}</span>
-          </div>
-        )}
       </div>
-      <div className="overlay-footer flex shrink-0 flex-col items-center gap-2 pb-safe-offset-4 pt-2">
-        <button type="button" aria-label="Fechar dados" onClick={onClose}
-          className="w-full max-w-sm rounded-xl bg-[var(--accent)] px-6 py-3.5 font-display text-lg font-black text-[var(--on-accent)]">
-          ← Entendi, voltar à mesa
-        </button>
-        {onExit && (
-          <button type="button" onClick={onExit} aria-label="Sair da mesa"
-            className="w-full max-w-sm rounded-xl border-2 border-[var(--blood)] bg-[#2c1714] px-6 py-3 font-display text-lg font-black text-[#f0b8b0]">
-            Sair
-          </button>
+      {/* OK pequeno só depois do resultado; sair discreto. */}
+      <div className="card-scene-actions shrink-0 pb-safe-offset-4">
+        {stage === "vencedor" && (
+          <>
+            <button type="button" aria-label="Fechar dados" onClick={onClose}
+              className="card-scene-ok">
+              OK
+            </button>
+            {onExit && (
+              <button type="button" onClick={onExit} aria-label="Sair da mesa"
+                className="card-scene-exit">
+                sair
+              </button>
+            )}
+          </>
         )}
       </div>
     </div>
@@ -2224,13 +2226,15 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
         )}
       </main>
       {eventOpen && (
-        <EventOverlay st={st} onClose={() => { setSeenEventSeq(st.lastEvent.seq); if (st.lastDice) setSeenDiceSeq(st.lastDice.seq); }}
+        <EventOverlay st={st} narration={narration} onClose={() => { setSeenEventSeq(st.lastEvent.seq); if (st.lastDice) setSeenDiceSeq(st.lastDice.seq); }}
           canAck={st.phase === "evento" && st.eventDrawn && myTurn} onExit={requestExit}
           onAck={() => { setSeenEventSeq(st.lastEvent.seq); if (st.lastDice) setSeenDiceSeq(st.lastDice.seq); doAct("ackEvent"); }} />
       )}
       {diceOpen && <DiceOverlay dice={st.lastDice} player={st.players.find((x: S) => x.id === me.id)} onClose={() => setSeenDiceSeq(st.lastDice.seq)} onExit={requestExit} />}
       {sceneOpen && <SceneOverlay scene={st.lastScene} onClose={() => setSeenSceneSeq(st.lastScene.seq)} />}
-      {st.phase !== "lobby" && (
+      {/* Cena de carta/dado/título aberta: personagem e balão somem —
+          a carta fica sozinha na tela, sem nada por cima (Yuri). */}
+      {st.phase !== "lobby" && !eventOpen && !diceOpen && !sceneOpen && !selectedCard && (
         <CharacterCorner st={st} player={st.players.find((x: S) => x.id === me.id)} />
       )}
 
@@ -2995,8 +2999,8 @@ function CardSheet({ st, card, close, onExit, targetId, setTargetId, target2Id, 
   const canResposta = !blocked && card.kind === "acao-resposta" && ((st.phase === "discussao" && st.actorId === me.id) || st.phase === "votacao");
   const targetOk = (!needTarget || targetId) && (!needTwo || (targetId && target2Id && targetId !== target2Id));
   return (
-    <div className="fixed inset-0 z-50 flex items-end bg-black/65" role="dialog" aria-label={`Carta ${card.name}`}>
-      <div className="card-sheet-panel max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-safe-offset-4">
+    <div className="card-scene fixed inset-0 z-50 flex items-center justify-center" role="dialog" aria-label={`Carta ${card.name}`}>
+      <div className="card-sheet-panel max-h-[96%] w-full max-w-md overflow-y-auto p-4 pb-safe-offset-4">
         <div className="layout-card card-sheet-card mx-auto max-w-sm p-4 text-center shadow-xl">
           <p className="text-2xl" aria-hidden>{card.kind === "acao-resposta" ? "⚔️🛡️" : "⚔️"}</p>
           <h3 className="font-display text-2xl font-black">{card.name}</h3>
@@ -3025,18 +3029,21 @@ function CardSheet({ st, card, close, onExit, targetId, setTargetId, target2Id, 
         <div className="mt-3 flex gap-2">
           <button type="button" disabled={!canAcao || !targetOk}
             onClick={() => doAct("playCard", { uid: card.uid, mode: "acao", targetId: targetId || undefined, target2Id: target2Id || undefined })}
-            className="flex-1 rounded-xl bg-[var(--accent)] px-3 py-3 font-display font-bold text-[var(--on-accent)] disabled:opacity-40">
+            className="flex-1 rounded-full bg-[var(--accent)] px-3 py-2.5 font-display text-[15px] font-black text-[var(--on-accent)] disabled:opacity-40">
             ⚔️ Usar como Ação
           </button>
           {card.kind === "acao-resposta" && (
             <button type="button" disabled={!canResposta || !targetOk}
               onClick={() => doAct("playCard", { uid: card.uid, mode: "resposta", targetId: targetId || undefined, target2Id: target2Id || undefined })}
-              className="flex-1 rounded-xl bg-[var(--emerald)] px-3 py-3 font-display font-bold text-white disabled:opacity-40">
+              className="flex-1 rounded-full bg-[var(--emerald)] px-3 py-2.5 font-display text-[15px] font-black text-white disabled:opacity-40">
               🛡️ Como Resposta
             </button>
           )}
         </div>
-        <div className="mt-2"><BackExitRow onBack={close} onExit={onExit} backLabel="← Voltar" /></div>
+        <div className="card-scene-actions mt-3">
+          <button type="button" onClick={close} className="card-scene-ok">OK — voltar</button>
+          <button type="button" onClick={onExit} aria-label="Sair da mesa" className="card-scene-exit">sair</button>
+        </div>
         {!canAcao && !canResposta && !blocked && (
           <p className="mt-2 text-center text-[15px] italic text-[var(--dim)]">
             Ação só na sua vez; Resposta na discussão. Guarde a carta por enquanto.
@@ -3047,72 +3054,82 @@ function CardSheet({ st, card, close, onExit, targetId, setTargetId, target2Id, 
   );
 }
 
-function EventOverlay({ st, onClose, canAck, onAck, onExit }: S) {
+function EventOverlay({ st, onClose, canAck, onAck, onExit, narration }: S) {
   const ev = st.lastEvent;
-  const [rolling, setRolling] = useState(true);
-  useEffect(() => {
-    const t = setTimeout(() => setRolling(false), 950);
-    return () => clearTimeout(t);
-  }, [ev.seq]);
-  // Only the dice rolled while resolving THIS Event belong inside the
-  // card (server stamps ev.diceSeq). Any later roll — investigation,
-  // movement — must never stack in here and push the button off screen.
+  // Cena da carta em ritmo pausado (Yuri): primeiro só a carta
+  // bonitinha sozinha na tela, sem nada por cima; depois o
+  // narrador explica o que ela faz (fala curta, uma informação de
+  // cada vez); só então aparece o OK pequeno. Nada gigante, nada
+  // vazando do fundo — o fundo é fechado e limpo.
+  const [stage, setStage] = useState<"carta" | "explica" | "ok">("carta");
+  const spokenRef = useRef(0);
+  // Só os dados rolados resolvendo ESTE Evento entram na carta
+  // (o motor marca ev.diceSeq), e pequenos, dentro dela.
   const dice = ev.diceSeq && st.lastDice?.seq === ev.diceSeq ? st.lastDice : null;
+  useEffect(() => {
+    setStage("carta");
+    // Tempo 1: só a carta (nome). Tempo 2: a explicação aparece
+    // na carta e o narrador fala curto. Tempo 3: o OK pequeno.
+    const explainMs = 1250;
+    const readMs = Math.min(5200, 2400 + String(ev.text ?? "").length * 42);
+    const t1 = setTimeout(() => setStage("explica"), explainMs);
+    const t2 = setTimeout(() => setStage("ok"), explainMs + readMs);
+    return () => { clearTimeout(t1); clearTimeout(t2); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ev.seq]);
+  useEffect(() => {
+    if (stage !== "explica" || !narration?.on) return;
+    if (spokenRef.current === ev.seq) return;
+    spokenRef.current = ev.seq;
+    // Narração curta: só o nome da carta e o que ela faz.
+    narration.speak(`${ev.name}. ${ev.text}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stage, ev.seq, narration?.on]);
   return (
-    // Fixed footer button inside the safe area, card scrolls in the
-    // middle: on a phone the confirm button can never fall behind the
-    // Android navigation bar, however long the Event text is.
-    <div className="fixed inset-0 z-40 flex flex-col bg-black/80 px-4 pt-safe-offset-3" role="dialog" aria-modal="true" aria-label={`Evento: ${ev.name}`}>
-      <p className="event-scene-kicker shrink-0 text-center font-display text-base font-black tracking-[.3em] text-[var(--accent)]">
-        {ev.forVoting ? "🎩 " : "🎴 "}
-        <AnimatedTitle text={ev.forVoting ? "O DETETIVE LÊ O EVENTO DA VOTAÇÃO" : `EVENTO PUXADO POR ${String(ev.byName).toUpperCase()}`} />
-      </p>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="flex min-h-full flex-col items-center justify-center gap-3 py-3">
-          <div className="layout-event-card card-flip-in w-full max-w-sm p-4 text-center shadow-[0_0_50px_rgba(201,162,39,.35)] sm:p-5">
-            <p className="text-3xl sm:text-4xl" aria-hidden>🎴</p>
-            <h2 className="mt-1 font-display text-2xl font-black leading-tight sm:text-3xl">{ev.name}</h2>
-            <p className="mt-2 text-[17px] italic leading-snug text-[var(--dim)] sm:text-lg">{ev.text}</p>
+    <div className="card-scene fixed inset-0 z-40" role="dialog" aria-modal="true"
+      aria-label={`Evento: ${ev.name}. ${ev.text}`}>
+      <div className="card-scene-center">
+        <div className="layout-event-card card-scene-card card-flip-in">
+          <p className="card-scene-kind">
+            {ev.forVoting ? "🎩 Evento da votação" : `🎴 Evento · puxado por ${ev.byName}`}
+          </p>
+          <h2 className="card-scene-name">{ev.name}</h2>
+          <div className={`card-scene-explain ${stage === "carta" ? "is-waiting" : "is-shown"}`}
+            aria-hidden={stage === "carta"}>
+            <p className="card-scene-text">{ev.text}</p>
             {ev.credCards?.length > 0 && (
-              <p className="mt-3 rounded-lg bg-[#241a08] px-3 py-2 text-[16px] text-[#efe3c8]">
-                Antes do Evento saíram: {ev.credCards.map((c: S) => c.label).join(", ")}.
+              <p className="card-scene-note">
+                Antes: {ev.credCards.map((c: S) => c.label).join(" · ")}
+              </p>
+            )}
+            {dice && (
+              <p className="card-scene-note">
+                🎲 {dice.rolls.map((r: S) => `${r.name}: ${r.value}`).join(" · ")}
               </p>
             )}
           </div>
-          {dice && (
-            <div className="dice-scene-row flex flex-wrap items-end justify-center">
-              {dice.rolls.map((r: S, i: number) => (
-                <span key={i} className="flex flex-col items-center gap-1.5">
-                  <Die value={r.value} rolling={rolling} size={54} />
-                  <span className="max-w-24 text-center text-sm leading-tight text-[#efe3c8]">{r.name}{rolling ? "" : `: ${r.value}`}</span>
-                </span>
-              ))}
-            </div>
-          )}
-          {dice && !rolling && <p className="max-w-sm text-center text-[17px] italic text-[#efe3c8]">{dice.text}</p>}
         </div>
-      </div>
-      <div className="overlay-footer flex shrink-0 flex-col items-center gap-2 pb-safe-offset-4 pt-2">
-        {canAck ? (
-          <button type="button" onClick={onAck} className="w-full max-w-sm rounded-xl bg-[var(--accent)] px-6 py-4 font-display text-lg font-black text-[var(--on-accent)]">
-            ▶ Todos viram — começar a rodada
-          </button>
-        ) : (
-          <button type="button" onClick={onClose} className="w-full max-w-sm rounded-xl bg-[var(--accent)] px-6 py-4 font-display text-lg font-black text-[var(--on-accent)]">
-            ← Entendi, voltar à mesa
-          </button>
-        )}
-        {onExit && (
-          <button type="button" onClick={onExit} aria-label="Sair da mesa"
-            className="w-full max-w-sm rounded-xl border-2 border-[var(--blood)] bg-[#2c1714] px-6 py-3 font-display text-lg font-black text-[#f0b8b0]">
-            Sair
-          </button>
-        )}
+        {/* O OK só aparece depois da explicação — pequeno. */}
+        <div className="card-scene-actions" aria-hidden={stage !== "ok"}>
+          {stage === "ok" && (
+            <>
+              <button type="button" onClick={canAck ? onAck : onClose}
+                className="card-scene-ok">
+                {canAck ? "OK — todos viram" : "OK"}
+              </button>
+              {onExit && (
+                <button type="button" onClick={onExit} aria-label="Sair da mesa"
+                  className="card-scene-exit">
+                  sair
+                </button>
+              )}
+            </>
+          )}
+        </div>
       </div>
     </div>
   );
 }
-
 
 function TvScreen({ st, code, leave, onSpectatorChat }: S) {
   // TV de mesa (print do Yuri): mapa grande à esquerda; à direita
@@ -3252,11 +3269,11 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
           <p className="text-center text-base italic text-[var(--dim)]">Tela pública: cartas, identidades e provas escondidas ficam só no celular de cada jogador.</p>
         </aside>
       </main>
-      {st.phase !== "lobby" && actor && (
+      {st.phase !== "lobby" && actor && !eventOpen && !diceOpen && !sceneOpen && (
         <CharacterCorner st={st} player={actor} tv />
       )}
       {eventOpen && (
-        <EventOverlay st={st} onClose={() => { setSeenEventSeq(st.lastEvent.seq); if (st.lastDice) setSeenDiceSeq(st.lastDice.seq); }}
+        <EventOverlay st={st} narration={narration} onClose={() => { setSeenEventSeq(st.lastEvent.seq); if (st.lastDice) setSeenDiceSeq(st.lastDice.seq); }}
           canAck={false} onAck={() => {}} onExit={leave} />
       )}
       {diceOpen && <DiceOverlay dice={st.lastDice} player={actor} onClose={() => setSeenDiceSeq(st.lastDice.seq)} onExit={leave} />}
