@@ -12,3 +12,6 @@ export const campoImg = assets?.campo ?? "";
 
 // Cômodos separados da arte deitada (peça por peça, editor de cômodos).
 export const roomImgs: string[] = Array.from({ length: 12 }, (_, i) => assets?.[`comodo${i}`] ?? "");
+
+// Os 10 personagens realistas, um de cada personalidade.
+export const characterImgs: string[] = Array.from({ length: 10 }, (_, i) => assets?.[`personagem${i}`] ?? "");

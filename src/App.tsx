@@ -1,9 +1,9 @@
+import { mansaoImg, mapaImg, detetiveImg } from "./assets";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { api } from "./onlineApi";
 import { MansionBoardArt, MAP_ASPECT, roomDefsOrDefault } from "./boardArt";
-import { mansaoImg, mapaImg, detetiveImg } from "./assets";
 import {
   LayoutEditor, loadLayout, saveLayout, normalizeLayout,
   layoutStyle, layoutClasses, DEFAULT_LAYOUT,
@@ -21,7 +21,7 @@ import {
   type VoiceLike,
 } from "./narratorVoice";
 import { noirMusic, duckMusicForSpeech, resetSpeechDuck } from "./noirMusic";
-import { AnimatedTitle, SceneOverlay, CharacterCorner, CharacterFace, DetectivePhrases, ChatTabs } from "./scenes";
+import { AnimatedTitle, SceneOverlay, CharacterCorner, CharacterFace, DetectivePhrases, ChatTabs, ConfrontoActors } from "./scenes";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type S = any;
@@ -1454,6 +1454,7 @@ function DiceOverlay({ dice, onClose, onExit, player }: { dice: S; onClose: () =
       </p>
       <div className="relative min-h-0 flex-1 overflow-y-auto">
         <div className="flex min-h-full flex-col items-center justify-center gap-4 py-3">
+          {dice.kind === "confronto" && <ConfrontoActors actors={dice.actors} small />}
           <span className="dice-scene-row flex flex-wrap items-end justify-center">
             {dice.rolls.map((r: S, i: number) => {
               const winner = isWinner(r);
@@ -3317,6 +3318,12 @@ function RebatePrompt({ st, doAct, busy }: S) {
         <p className="text-center font-display text-sm font-black tracking-[.25em] text-[var(--accent)]">
           ⚔️ CONFRONTO EM {String(st.rooms[rebate.room] ?? "cômodo").toUpperCase()}
         </p>
+        <div className="mt-2 flex justify-center">
+          <ConfrontoActors small actors={[
+            { name: from?.name, personality: from?.personality, color: from?.color },
+            { name: myPlayer?.name, personality: myPlayer?.personality, color: myPlayer?.color },
+          ]} />
+        </div>
         <div className="mt-3 flex items-stretch gap-2">
           {mini(rebate.card.name, rebate.card.text, `${from?.name} jogou em você`)}
           <span className="scene-vs" aria-hidden>⚔️</span>
@@ -3664,7 +3671,7 @@ function RulesText() {
       <p><strong>Mão de 3 cartas:</strong> por rodada, no máximo 1 como Ação (só na sua vez) + 1 como Resposta (na discussão — ou rebatendo um confronto, abaixo). Depois compra o que falta para 3; se não usou nenhuma, descarta 1 obrigatoriamente.</p>
       <p><strong>Movimento no campo:</strong> os quadrados marrons desenhados na mansão são as casas, e cada jogador é uma estatueta/peão de xadrez de base quadrada na sua cor. O botão <strong>🎯 Focar</strong> dá zoom no cômodo onde você está — tocar de novo (<strong>⌂ Mapa todo</strong>) mostra a mansão inteira — e <strong>Seguir na minha vez</strong> acompanha você automaticamente. As casas são poucas, mas o caminho é todo ligado: onde faltar ligação entre cômodos vizinhos, entram só as casas de passagem do caminho mais curto, sem casa ilhada. Role o dado e as casas alcançáveis acendem sozinhas em todas as direções dentro do número tirado, cada uma com o custo em passos. O destaque é só o contorno do quadrado, sem tampar o mapa: contorno dourado anda dentro do cômodo; contorno verde — ou tocar no nome verde do cômodo — fica dentro de outro cômodo. Não há porta para abrir: caminho livre pelos quadrados de dentro, é só parar numa casa do cômodo. Toque numa casa para ver o caminho e confirme em Andar/Entrar e andar — o peão anda casa a casa. O cômodo onde ele parar é onde ele está para prova, encontro e votação.</p>
       <p><strong>Provas:</strong> 1 por cômodo, virada para baixo, cada uma com seu valor de dado (+ tirar mais, − tirar menos). Achou: esconda num cômodo ou entregue ao Detetive na interrogação por +1.</p>
-      <p><strong>Encontro e confronto — só contam os cômodos:</strong> entrada (Hall da Escada) e jardim (Pátio da Fonte) não contam. Cruzou com outro jogador dentro de um cômodo de verdade: dado contra dado, maior ganha a influência; empate ninguém ganha; quem perde carregando prova entrega na hora, e só os dois veem com quem a prova está. Carta de Ação jogada em quem está no mesmo cômodo aparece limpa na tela e abre o <strong>rebate</strong>: o alvo pode rebater com 1 carta de Resposta (vale o efeito dela, gasta a Resposta da rodada) ou passar — rebatendo, as <strong>duas cartas aparecem lado a lado</strong> na tela de todos.</p>
+      <p><strong>Encontro e confronto — só contam os cômodos:</strong> entrada (Hall da Escada) e jardim (Pátio da Fonte) não contam. Cruzou com outro jogador dentro de um cômodo de verdade: dado contra dado, maior ganha a influência; empate ninguém ganha; quem perde carregando prova entrega na hora, e só os dois veem com quem a prova está. Carta de Ação jogada em quem está no mesmo cômodo aparece limpa na tela e abre o <strong>rebate</strong>: o alvo pode rebater com 1 carta de Resposta (vale o efeito dela, gasta a Resposta da rodada) ou passar — rebatendo, as <strong>duas cartas aparecem lado a lado</strong> na tela de todos. No confronto aparecem <strong>quem está confrontando</strong>: os dois personagens frente a frente, com nome e personalidade — são <strong>10 personagens</strong>, um de cada personalidade, e o seu reage no canto com as expressões (alegre/confiante com credibilidade alta, nervoso roendo as unhas com credibilidade baixa, confronto, dado, evento, prisão e vitória).</p>
       <p><strong>Cena do crime:</strong> quem começa nela perde 3; ninguém acessa o local do assassinato mais de uma vez.</p>
       <p><strong>Interrogação</strong> após cada rodada: o Detetive, olhando para o suspeito sob a luminária, interroga <strong>um por um</strong> e faz a pergunta em voz alta. Para <strong>cada jogador interrogado</strong>, ele puxa <strong>1 carta nova do topo do baralho do Detetive embaralhado</strong> — sem escolher qual vem e sem reutilizar a mesma carta para todos; a carta vira na frente da mesa e o efeito vale naquele interrogado. Quando o baralho acaba, o descarte é reembaralhado. O interrogado responde na cena (a resposta entra na conversa e na biografia) e decide entregar uma prova por +1, esconder, ou só responder. Se quem interroga é o falso Detetive da Ordem do Coronel, é ele quem aparece na cena; o Detetive suspenso fica fora e não interroga ninguém.</p>
       <p><strong>Votação final:</strong> depois da última rodada, ou antes se unânime, ou se todas as provas originais forem achadas. Todos no mesmo cômodo — senão, uma rodada extra com apenas 1 carta. O Detetive puxa um Evento; maior e menor credibilidade rolam dado e quem tirar maior decide se vale (empate, o Detetive decide). Cada um vota falando o porquê; Silêncio Forçado não vota. A mesa vota livre, mas o Detetive prende a menor credibilidade (empate, ele escolhe).</p>

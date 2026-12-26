@@ -1930,3 +1930,118 @@ html, body { overflow-x: clip; }
   height: auto;
   width: min(100%, calc(var(--land-h) * 1.45));
 }
+
+/* ================================================================
+   Os 10 personagens realistas (Yuri): confronto frente a frente
+   com nome e personalidade; no canto, o retrato reage com as
+   expressões — alegre/confiante, nervoso roendo as unhas,
+   pensativo, assustado, preso atrás das grades, vitória. */
+.confronto-actors {
+  display: flex; align-items: flex-start; justify-content: center;
+  gap: .7rem; width: 100%;
+}
+.confronto-actor {
+  margin: 0; display: flex; flex-direction: column; align-items: center;
+  gap: .35rem; min-width: 0;
+  animation: confronto-in .7s cubic-bezier(.2,1.4,.4,1) both;
+}
+.confronto-actor-left { --from-x: -46px; }
+.confronto-actor-right { --from-x: 46px; }
+@keyframes confronto-in {
+  from { opacity: 0; transform: translateX(var(--from-x, 0)) scale(.92); }
+  to { opacity: 1; transform: none; }
+}
+.confronto-actor-img {
+  width: min(11.5rem, 36vw); aspect-ratio: 3 / 4;
+  object-fit: cover; object-position: center 18%;
+  border: 3px solid var(--accent); border-radius: 1.1rem;
+  box-shadow: 0 18px 44px rgba(0,0,0,.7), 0 0 34px rgba(158,43,37,.35);
+  animation: confronto-pulse 2.2s ease-in-out infinite;
+}
+.confronto-actor-right .confronto-actor-img { transform: scaleX(-1); }
+@keyframes confronto-pulse {
+  0%, 100% { filter: brightness(1) saturate(1.05); }
+  50% { filter: brightness(1.14) saturate(1.2); }
+}
+.confronto-actor-fallback {
+  display: flex; align-items: center; justify-content: center;
+  font-size: 4rem; background: rgba(0,0,0,.45);
+}
+.confronto-actor figcaption {
+  display: flex; flex-direction: column; align-items: center;
+  text-align: center; line-height: 1.15; max-width: 11.5rem;
+}
+.confronto-actor figcaption strong {
+  font-family: var(--font-display); font-weight: 900;
+  font-size: clamp(1.05rem, 4.4vw, 1.5rem);
+  text-shadow: 0 2px 8px rgba(0,0,0,.8);
+}
+.confronto-actor figcaption small {
+  color: #efe3c8; font-size: .92rem; font-style: italic;
+  text-shadow: 0 2px 8px rgba(0,0,0,.8);
+}
+.confronto-vs {
+  align-self: center; flex: none;
+  display: flex; flex-direction: column; align-items: center;
+  font-size: 1.9rem; line-height: 1;
+  filter: drop-shadow(0 3px 8px rgba(0,0,0,.8));
+  animation: confronto-vs-pop .6s .3s cubic-bezier(.2,1.6,.4,1) both;
+}
+.confronto-vs small {
+  font-size: .8rem; font-weight: 900; letter-spacing: .3em;
+  color: var(--accent); margin-top: .2rem;
+}
+@keyframes confronto-vs-pop {
+  from { opacity: 0; transform: scale(.4) rotate(-14deg); }
+  to { opacity: 1; transform: none; }
+}
+.confronto-actors-small .confronto-actor-img { width: min(7.5rem, 30vw); border-radius: .9rem; }
+.confronto-actors-small .confronto-actor figcaption strong { font-size: 1rem; }
+.confronto-actors-small .confronto-actor figcaption small { font-size: .8rem; }
+.confronto-actors-small .confronto-vs { font-size: 1.4rem; }
+.landscape-compact .confronto-actor-img {
+  width: auto; height: calc(var(--land-h) * 0.34); aspect-ratio: 3 / 4;
+}
+.landscape-compact .confronto-actors-small .confronto-actor-img {
+  height: calc(var(--land-h) * 0.26);
+}
+.landscape-compact .card-scene-center { overflow-y: auto; justify-content: flex-start; }
+
+/* Retrato redondo reagindo no canto, com a expressão do momento. */
+.character-portrait {
+  position: relative; display: inline-block; flex-shrink: 0;
+  border: 3px solid var(--accent); border-radius: 9999px;
+  overflow: visible; background: #10160f;
+  box-shadow: 0 10px 26px rgba(0,0,0,.55);
+}
+.character-portrait-img {
+  width: 100%; height: 100%; display: block;
+  object-fit: cover; object-position: center 16%;
+  border-radius: 9999px;
+}
+.character-mood-badge {
+  position: absolute; right: -6px; bottom: -6px;
+  width: 1.55em; height: 1.55em; font-size: .95rem;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(8,12,9,.92); border: 2px solid var(--accent);
+  border-radius: 9999px; line-height: 1;
+}
+.character-bars {
+  position: absolute; inset: 0; border-radius: 9999px; overflow: hidden;
+  background: repeating-linear-gradient(90deg,
+    transparent 0 22%, rgba(154,163,173,.85) 22% 27%, transparent 27% 48%,
+    rgba(154,163,173,.85) 48% 53%, transparent 53% 74%,
+    rgba(154,163,173,.85) 74% 79%, transparent 79% 100%);
+}
+.character-face-alegre .character-portrait-img,
+.character-face-vitoria .character-portrait-img { filter: brightness(1.16) saturate(1.25); }
+.character-face-confiante .character-portrait-img { filter: brightness(1.08) saturate(1.12); }
+.character-face-nervoso .character-portrait-img { filter: brightness(.92) saturate(.75) contrast(1.08); }
+.character-face-assustado .character-portrait-img { filter: brightness(.85) saturate(.6) contrast(1.15); }
+.character-face-triste .character-portrait-img { filter: brightness(.88) saturate(.55); }
+.character-face-preso .character-portrait-img { filter: grayscale(.85) brightness(.8); }
+.character-face-pensativo .character-portrait-img { filter: sepia(.35) brightness(.98); }
+.character-face-vitoria { box-shadow: 0 0 0 3px rgba(201,162,39,.55), 0 12px 30px rgba(0,0,0,.6); }
+@media (prefers-reduced-motion: reduce) {
+  .confronto-actor, .confronto-vs, .confronto-actor-img { animation: none; }
+}

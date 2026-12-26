@@ -614,10 +614,6 @@ const PERSONALITIES = [
   { name: "A Atriz Famosa", icon: "🎭", trait: "Transforma qualquer conversa em cena; chora sob encomenda.", phrase: "“Queridos, isso é melhor que teatro!”" },
   { name: "A Herdeira Rebelde", icon: "🌹", trait: "Fugiu das regras da família, mas voltou na pior noite.", phrase: "“Não nasci para obedecer ninguém.”" },
   { name: "O Sobrinho Ambicioso", icon: "💼", trait: "De olho na herança e em quem está na frente dele.", phrase: "“Eu só quero o que é justo. Tudo.”" },
-  { name: "A Cantora de Ópera", icon: "🎶", trait: "Voz que atravessa a mansão; drama é o idioma dela.", phrase: "“Ah, a tragédia! Eu a conheço bem.”" },
-  { name: "O Jardineiro Calado", icon: "🌿", trait: "Conhece o pátio e a estufa como ninguém; fala com as plantas.", phrase: "“As plantas não mentem. Gente, sim.”" },
-  { name: "A Faxineira Observadora", icon: "🧹", trait: "Limpa cada canto da mansão e repara em tudo que muda de lugar.", phrase: "“Eu limpei esse cômodo ontem. Isso não estava aqui.”" },
-  { name: "O Cozinheiro da Casa", icon: "👨‍🍳", trait: "Manda na cozinha, prova tudo e fica pensativo com as mãos na cabeça quando o caldo entorna.", phrase: "“Meu Deus, essa coisa vai desandar…”" },
 ];
 const DETECTIVE_PERSONALITY = { name: "O Detetive", icon: "🕵️", trait: "Mestre da mesa: conduz a investigação, interroga e conta a história final.", phrase: "“Ninguém sai da mansão até eu saber a verdade.”" };
 const PERSONALITY_BY_NAME: Record<string, S> = Object.fromEntries(
@@ -626,6 +622,11 @@ const PERSONALITY_BY_NAME: Record<string, S> = Object.fromEntries(
 // Names dealt by older builds still resolve to a card.
 PERSONALITY_BY_NAME["A Viúva Misteriosa"] = PERSONALITIES[0];
 PERSONALITY_BY_NAME["A Governanta"] = PERSONALITIES[5];
+// Personalidades de versões antigas caem na mais parecida das 10.
+PERSONALITY_BY_NAME["A Cantora de Ópera"] = PERSONALITIES[7];
+PERSONALITY_BY_NAME["O Jardineiro Calado"] = PERSONALITIES[1];
+PERSONALITY_BY_NAME["A Faxineira Observadora"] = PERSONALITIES[5];
+PERSONALITY_BY_NAME["O Cozinheiro da Casa"] = PERSONALITIES[3];
 const personalityInfo = (name: string | null) => (name ? PERSONALITY_BY_NAME[name] ?? null : null);
 export const COLORS = ["#c9a227", "#2e7d5b", "#9e2b25", "#3a6ea5", "#8e5ea2", "#d2691e", "#4fa3a5", "#b03060"];
 const BOT_NAMES = ["Helena", "Rafael", "Camila", "Bruno", "Marina", "Otávio", "Lívia"];
@@ -662,6 +663,7 @@ function setScene(st: S, kind: string, title: string, subtitle: string, text = "
   st.seq = (st.seq ?? 0) + 1;
   st.lastScene = { seq: st.seq, kind, title, subtitle, text, round: st.round ?? 0, ...extra };
 }
+const actorOf = (p: S) => p ? { name: p.name, personality: p.personality ?? null, color: p.color } : null;
 export const playerById = (st: S, id: string) => st.players.find((p: S) => p.id === id);
 const suspects = (st: S) => st.players.filter((p: S) => p.cred !== null && p.cred !== undefined);
 const detective = (st: S) => playerById(st, st.detectiveId);
@@ -1588,7 +1590,7 @@ function encounter(st: S, p: S) {
   const mine = d6(), theirs = d6();
   setDice(st, "Confronto na mansão", [{ name: p.name, value: mine }, { name: other.name, value: theirs }],
     mine === theirs ? "Empate: ninguém ganha influência." : `${mine > theirs ? p.name : other.name} tirou o maior dado e ganhou a influência.`,
-    { kind: "confronto", winnerName: mine === theirs ? null : mine > theirs ? p.name : other.name, room: roomName(st, p.room) });
+    { kind: "confronto", winnerName: mine === theirs ? null : mine > theirs ? p.name : other.name, room: roomName(st, p.room), actors: [actorOf(p), actorOf(other)] });
   // Com quem cada prova está é segredo (Yuri): só aparece no
   // confronto, para os dois que estão no mesmo cômodo — aviso
   // secreto para cada um, nunca anúncio para a mesa toda.
@@ -1886,7 +1888,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         // As duas lado a lado na tela (Yuri): a dele e a do rebate.
         setScene(st, "rebate", "REBATE!", `${p.name} REBATEU`,
           `${first.byName} jogou ${first.name}. ${p.name} rebateu com ${meta.name}.`,
-          { cards: [first, played], room: roomName(st, room) });
+          { cards: [first, played], room: roomName(st, room), actors: [actorOf(playerById(st, first.byId)), actorOf(p)] });
         log(st, `⚔️ Rebate em ${roomName(st, room)}: ${p.name} rebateu ${first.name} de ${first.byName} com ${meta.name} — as duas cartas lado a lado na mesa.`, "event");
       } else {
         // Carta jogada mostrada limpa na tela, só ela (Yuri).
@@ -1894,7 +1896,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
           confronto
             ? `${p.name} jogou ${meta.name} em ${targetP.name}, no mesmo cômodo. ${targetP.name} pode rebater.`
             : `${p.name} jogou a carta ${meta.name}.`,
-          { cards: [played], room: roomName(st, p.room), confronto });
+          { cards: [played], room: roomName(st, p.room), confronto, actors: confronto ? [actorOf(p), actorOf(targetP)] : undefined });
       }
       playActionCard(st, p, card.def, a.targetId, a.target2Id);
       if (confronto) {
@@ -1915,7 +1917,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       log(st, `${p.name} não rebateu ${first.name} de ${first.byName} em ${roomName(st, room)}.`);
       setScene(st, "carta", "SEM REBATE", `${p.name} NÃO REBATEU`,
         `${p.name} não rebateu. Fica a carta ${first.name} de ${first.byName}.`,
-        { cards: [first], room: roomName(st, room) });
+        { cards: [first], room: roomName(st, room), actors: [actorOf(playerById(st, first.byId)), actorOf(p)] });
       return null;
     }
     case "endTurn": {

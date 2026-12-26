@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
+import { characterImg } from "./characters";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type S = any;
@@ -38,6 +39,36 @@ export function AnimatedTitle({ text, className }: S) {
 // depois a explicação (o narrador fala curto), só então o OK
 // pequeno. No rebate do confronto, as DUAS cartas lado a lado:
 // a que foi jogada e a que rebateu.
+
+// Quem está confrontando (Yuri): os dois personagens frente a
+// frente, imagem realista, nome do jogador e personalidade —
+// expressão de confronto (aproxima, brilho vermelho/dourado).
+export function ConfrontoActors({ actors, small }: S) {
+  const list = (actors ?? []).filter(Boolean);
+  if (list.length < 2) return null;
+  return (
+    <div className={`confronto-actors ${small ? "confronto-actors-small" : ""}`}
+      role="img" aria-label={`Confronto: ${list[0].name}, ${list[0].personality ?? ""}, contra ${list[1].name}, ${list[1].personality ?? ""}`}>
+      {list.slice(0, 2).map((a: S, i: number) => (
+        <Fragment key={i}>
+          {i > 0 && <span className="confronto-vs font-display" aria-hidden>⚔️<small>VS</small></span>}
+          <figure className={`confronto-actor ${i === 0 ? "confronto-actor-left" : "confronto-actor-right"}`}
+            style={{ animationDelay: `${i * 0.35}s` }}>
+            {characterImg(a.personality)
+              ? <img src={characterImg(a.personality)} alt={`${a.name} — ${a.personality ?? ""}`}
+                  className="confronto-actor-img" style={{ borderColor: a.color }} />
+              : <span className="confronto-actor-img confronto-actor-fallback" aria-hidden>🎭</span>}
+            <figcaption>
+              <strong style={{ color: a.color }}>{a.name}</strong>
+              <small>{a.personality ?? ""}</small>
+            </figcaption>
+          </figure>
+        </Fragment>
+      ))}
+    </div>
+  );
+}
+
 export function SceneOverlay({ scene, onClose }: S) {
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -69,6 +100,7 @@ export function SceneOverlay({ scene, onClose }: S) {
               : "🎴 CARTA NA MESA"}
             {scene.room ? ` · ${String(scene.room).toUpperCase()}` : ""}
           </p>
+          <ConfrontoActors actors={scene.actors} />
           <div className={`scene-cards ${dupla ? "scene-cards-dupla" : ""}`}>
             {cards.map((c: S, i: number) => (
               <Fragment key={`${c.byId}-${c.def}-${i}`}>
@@ -322,7 +354,28 @@ const lineFor = (personality: string | null, key: string) =>
 // Rosto expressivo desenhado: sobrancelha, olhos, boca e mãos
 // mudam com o humor — alegre/confiante, pensativo com as mãos na
 // cabeça, nervoso roendo as unhas, assustado, preso, vitória.
+const MOOD_BADGE: Record<string, string> = {
+  alegre: "😄", confiante: "😎", neutro: "🙂", pensativo: "🤔",
+  nervoso: "😬", assustado: "😱", triste: "😢", preso: "⛓️", vitoria: "🏆",
+};
 export function CharacterFace({ player, mood, size = 76 }: S) {
+  const img = characterImg(player?.personality);
+  if (img) {
+    // Retrato realista da personalidade + expressão do momento
+    // (Yuri): credibilidade alta alegre/confiante, baixa nervoso
+    // roendo as unhas, confronto/dado/evento/prisão/vitória —
+    // badge, animação e brilho mudam com o humor, e a fala do
+    // canto é de cada personagem do seu jeito.
+    return (
+      <span className={`character-portrait character-face character-face-${mood}`}
+        style={{ width: size, height: size, borderColor: player?.color ?? "#c9a227" }}
+        role="img" aria-label={`${player?.name ?? ""}, ${player?.personality ?? ""}, ${mood}`}>
+        <img src={img} alt="" className="character-portrait-img" />
+        <span className="character-mood-badge" aria-hidden>{MOOD_BADGE[mood] ?? "🙂"}</span>
+        {mood === "preso" && <span className="character-bars" aria-hidden />}
+      </span>
+    );
+  }
   const color = player?.color ?? "#c9a227";
   const icon = player?.personalityInfo?.icon ?? "🎭";
   const skin = ["#f2c79b", "#e0ac7e", "#c98a5e", "#a96b42", "#8a5433"][

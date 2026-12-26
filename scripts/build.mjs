@@ -16,6 +16,7 @@ writeFileSync(
     detetive: img("detetive.webp", "image/webp"),
     campo: img("campo-iso.webp", "image/webp"),
     ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`comodo${i}`, img(`comodo-${i}.webp`, "image/webp")])),
+    ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`personagem${i}`, img(`personagem-${i}.webp`, "image/webp")])),
   }) + ";\n",
 );
 
