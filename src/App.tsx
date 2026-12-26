@@ -866,7 +866,7 @@ function AppScreens({ horizontal, layout, onEditLayout }: S) {
             <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg)] via-transparent to-transparent" />
             <div className="absolute inset-x-0 bottom-2 text-center">
               <p className="candle text-2xl" aria-hidden>🕯️</p>
-              <h1 className="font-display text-3xl font-black tracking-wide text-[#efe3c8] drop-shadow">{layout.texts.title || DEFAULT_LAYOUT.texts.title}</h1>
+              <h1 className="layout-title font-display font-black tracking-wide text-[#efe3c8] drop-shadow">{layout.texts.title || DEFAULT_LAYOUT.texts.title}</h1>
               <p className="text-base italic text-[var(--dim)]">{layout.texts.subtitle || DEFAULT_LAYOUT.texts.subtitle}</p>
               <p className="home-hint text-[13px] font-semibold text-[var(--accent)]">
                 {horizontal.isLandscape
@@ -1384,7 +1384,7 @@ function Die({ value, rolling, size = 64 }: { value: number; rolling?: boolean; 
   };
   return (
     <div aria-label={`Dado: ${value}`} className={rolling ? "dice-rolling" : ""}
-      style={{ width: size, height: size }}
+      style={{ width: `calc(${size}px * var(--die-scale, 1))`, height: `calc(${size}px * var(--die-scale, 1))` }}
       >
       <div className="layout-die grid h-full w-full grid-cols-3 grid-rows-3 p-[12%]">
         {Array.from({ length: 9 }, (_, i) => (
@@ -1409,11 +1409,11 @@ function DiceOverlay({ dice, onClose, onExit }: { dice: S; onClose: () => void; 
     return () => { clearTimeout(t1); clearTimeout(t2); };
   }, [dice.seq]);
   return (
-    <div className="fixed inset-0 z-40 flex flex-col bg-black/70 px-5 pt-safe-offset-3" role="dialog" aria-label={`Dados: ${dice.label}`}>
+    <div className="dice-scene fixed inset-0 z-40 flex flex-col px-5 pt-safe-offset-3" role="dialog" aria-label={`Dados: ${dice.label}`}>
       <p className="shrink-0 text-center font-display text-sm font-bold tracking-[.25em] text-[var(--accent)]">{String(dice.label).toUpperCase()}</p>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="flex min-h-full flex-col items-center justify-center gap-4 py-3">
-          <span className="flex flex-wrap items-end justify-center gap-5">
+          <span className="dice-scene-row flex flex-wrap items-end justify-center">
             {dice.rolls.map((r: S, i: number) => (
               <span key={i} className="flex flex-col items-center gap-2">
                 <Die value={r.value} rolling={rolling} size={dice.rolls.length > 3 ? 54 : 76} />
@@ -2919,7 +2919,7 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit }: S) {
             )}
           </div>
           {dice && (
-            <div className="flex flex-wrap items-end justify-center gap-4">
+            <div className="dice-scene-row flex flex-wrap items-end justify-center">
               {dice.rolls.map((r: S, i: number) => (
                 <span key={i} className="flex flex-col items-center gap-1.5">
                   <Die value={r.value} rolling={rolling} size={54} />

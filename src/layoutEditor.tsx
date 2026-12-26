@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -45,14 +45,15 @@ export const DEFAULT_LAYOUT: S = {
   displayFont: "Cinzel",
   bodyFont: "EB Garamond",
   // Template de cada tipo de carta.
-  card: { bg1: "#f5ecd2", bg2: "#e3d3a8", border: "#8a6d1f", text: "#241a08", radius: 12, borderWidth: 2 },
-  eventCard: { bg1: "#1b2b21", bg2: "#0e1712", border: "#c9a227", text: "#efe3c8", radius: 24, borderWidth: 4 },
-  detectiveCard: { bg1: "#f5ecd2", bg2: "#e3d3a8", border: "#8a6d1f", text: "#241a08", radius: 16, borderWidth: 2 },
-  identityCard: { bg1: "#241a08", bg2: "#14201a", border: "#c9a227", text: "#efe3c8", radius: 12, borderWidth: 2 },
-  die: { bg: "#f5ecd2", pip: "#241a08", border: "#8a6d1f", radius: 18 },
-  house: { color: "#ffd94d", roomColor: "#7be495", clueColor: "#ffd94d", width: 2.2 },
-  pawn: { outline: "#efe3c8" },
-  board: { border: "#8a6d1f", radius: 16 },
+  card: { bg1: "#f5ecd2", bg2: "#e3d3a8", border: "#8a6d1f", text: "#241a08", radius: 12, borderWidth: 2, scale: 1 },
+  eventCard: { bg1: "#1b2b21", bg2: "#0e1712", border: "#c9a227", text: "#efe3c8", radius: 24, borderWidth: 4, scale: 1 },
+  detectiveCard: { bg1: "#f5ecd2", bg2: "#e3d3a8", border: "#8a6d1f", text: "#241a08", radius: 16, borderWidth: 2, scale: 1 },
+  identityCard: { bg1: "#241a08", bg2: "#14201a", border: "#c9a227", text: "#efe3c8", radius: 12, borderWidth: 2, scale: 1 },
+  die: { bg: "#f5ecd2", pip: "#241a08", border: "#8a6d1f", radius: 18, size: 1, x: 0, y: 0, gap: 20, pipScale: 1, borderWidth: 2, sceneBg: "#000000", sceneOpacity: 70 },
+  house: { color: "#ffd94d", roomColor: "#7be495", clueColor: "#ffd94d", width: 2.2, radius: 14 },
+  pawn: { outline: "#efe3c8", outlineWidth: 1.6 },
+  board: { border: "#8a6d1f", radius: 16, borderWidth: 2 },
+  titleScale: 1,
   texts: {
     title: "Mistério na Mansão",
     subtitle: "Um de vocês é o Assassino. Descubra quem.",
@@ -104,6 +105,7 @@ function normalizeCard(raw: S, d: S): S {
     border: colorOr(r.border, d.border), text: colorOr(r.text, d.text),
     radius: clamp(Number(r.radius ?? d.radius), 0, 40),
     borderWidth: clamp(Number(r.borderWidth ?? d.borderWidth), 0, 8),
+    scale: clamp(Number(r.scale ?? 1), 0.6, 1.6),
   };
 }
 
@@ -152,18 +154,32 @@ export function normalizeLayout(raw: S): S {
       bg: colorOr(r.die?.bg, d.die.bg), pip: colorOr(r.die?.pip, d.die.pip),
       border: colorOr(r.die?.border, d.die.border),
       radius: clamp(Number(r.die?.radius ?? d.die.radius), 0, 50),
+      size: clamp(Number(r.die?.size ?? 1), 0.55, 1.9),
+      x: clamp(Number(r.die?.x ?? 0), -160, 160),
+      y: clamp(Number(r.die?.y ?? 0), -160, 160),
+      gap: clamp(Number(r.die?.gap ?? d.die.gap), 4, 64),
+      pipScale: clamp(Number(r.die?.pipScale ?? 1), 0.5, 1.35),
+      borderWidth: clamp(Number(r.die?.borderWidth ?? d.die.borderWidth), 0, 8),
+      sceneBg: colorOr(r.die?.sceneBg, d.die.sceneBg),
+      sceneOpacity: clamp(Number(r.die?.sceneOpacity ?? d.die.sceneOpacity), 0, 100),
     },
     house: {
       color: colorOr(r.house?.color, d.house.color),
       roomColor: colorOr(r.house?.roomColor, d.house.roomColor),
       clueColor: colorOr(r.house?.clueColor, d.house.clueColor),
       width: clamp(Number(r.house?.width ?? d.house.width), 1, 5),
+      radius: clamp(Number(r.house?.radius ?? d.house.radius), 0, 50),
     },
-    pawn: { outline: colorOr(r.pawn?.outline, d.pawn.outline) },
+    pawn: {
+      outline: colorOr(r.pawn?.outline, d.pawn.outline),
+      outlineWidth: clamp(Number(r.pawn?.outlineWidth ?? d.pawn.outlineWidth), 0, 5),
+    },
     board: {
       border: colorOr(r.board?.border, d.board.border),
       radius: clamp(Number(r.board?.radius ?? d.board.radius), 0, 40),
+      borderWidth: clamp(Number(r.board?.borderWidth ?? d.board.borderWidth), 0, 8),
     },
+    titleScale: clamp(Number(r.titleScale ?? 1), 0.7, 1.7),
     texts: {
       title: textOr(t.title, d.texts.title, 40),
       subtitle: textOr(t.subtitle, d.texts.subtitle, 80),
@@ -215,22 +231,26 @@ export function layoutStyle(cfg: S): CSSProperties {
     "--font-body": `"${cfg.bodyFont}", Georgia, serif`,
     "--card-bg1": cfg.card.bg1, "--card-bg2": cfg.card.bg2,
     "--card-border": cfg.card.border, "--card-text": cfg.card.text,
-    "--card-radius": `${cfg.card.radius}px`, "--card-border-w": `${cfg.card.borderWidth}px`,
+    "--card-radius": `${cfg.card.radius}px`, "--card-border-w": `${cfg.card.borderWidth}px`, "--card-scale": String(cfg.card.scale),
     "--event-bg1": cfg.eventCard.bg1, "--event-bg2": cfg.eventCard.bg2,
     "--event-border": cfg.eventCard.border, "--event-text": cfg.eventCard.text,
-    "--event-radius": `${cfg.eventCard.radius}px`, "--event-border-w": `${cfg.eventCard.borderWidth}px`,
+    "--event-radius": `${cfg.eventCard.radius}px`, "--event-border-w": `${cfg.eventCard.borderWidth}px`, "--event-scale": String(cfg.eventCard.scale),
     "--detective-bg1": cfg.detectiveCard.bg1, "--detective-bg2": cfg.detectiveCard.bg2,
     "--detective-border": cfg.detectiveCard.border, "--detective-text": cfg.detectiveCard.text,
-    "--detective-radius": `${cfg.detectiveCard.radius}px`, "--detective-border-w": `${cfg.detectiveCard.borderWidth}px`,
+    "--detective-radius": `${cfg.detectiveCard.radius}px`, "--detective-border-w": `${cfg.detectiveCard.borderWidth}px`, "--detective-scale": String(cfg.detectiveCard.scale),
     "--identity-bg1": cfg.identityCard.bg1, "--identity-bg2": cfg.identityCard.bg2,
     "--identity-border": cfg.identityCard.border, "--identity-text": cfg.identityCard.text,
-    "--identity-radius": `${cfg.identityCard.radius}px`, "--identity-border-w": `${cfg.identityCard.borderWidth}px`,
+    "--identity-radius": `${cfg.identityCard.radius}px`, "--identity-border-w": `${cfg.identityCard.borderWidth}px`, "--identity-scale": String(cfg.identityCard.scale),
     "--die-bg": cfg.die.bg, "--die-pip": cfg.die.pip,
     "--die-border": cfg.die.border, "--die-radius": `${cfg.die.radius}%`,
+    "--die-scale": String(cfg.die.size), "--die-x": `${cfg.die.x}px`, "--die-y": `${cfg.die.y}px`,
+    "--die-gap": `${cfg.die.gap}px`, "--die-pip-scale": String(cfg.die.pipScale),
+    "--die-border-w": `${cfg.die.borderWidth}px`, "--die-scene-bg": cfg.die.sceneBg,
+    "--die-scene-opacity": `${cfg.die.sceneOpacity}%`, "--title-scale": String(cfg.titleScale),
     "--house-color": cfg.house.color, "--house-room-color": cfg.house.roomColor,
-    "--clue-color": cfg.house.clueColor, "--house-width": String(cfg.house.width),
-    "--pawn-outline": cfg.pawn.outline,
-    "--board-border": cfg.board.border, "--board-radius": `${cfg.board.radius}px`,
+    "--clue-color": cfg.house.clueColor, "--house-width": String(cfg.house.width), "--house-radius": `${cfg.house.radius}%`,
+    "--pawn-outline": cfg.pawn.outline, "--pawn-outline-w": String(cfg.pawn.outlineWidth),
+    "--board-border": cfg.board.border, "--board-radius": `${cfg.board.radius}px`, "--board-border-w": `${cfg.board.borderWidth}px`,
   } as CSSProperties;
 }
 
@@ -283,6 +303,167 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
   const [importText, setImportText] = useState("");
   const previewRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<S>(null);
+  // ---- Pincel de anotações (Yuri): desenhar/escrever sobre a prévia
+  // marcando o que precisa mudar, para mandar a imagem para o Muse.
+  const [brushOn, setBrushOn] = useState(false);
+  const [brushColor, setBrushColor] = useState("#ff3b30");
+  const [brushWidth, setBrushWidth] = useState(5);
+  const [erasing, setErasing] = useState(false);
+  const [notes, setNotes] = useState<S>(() => {
+    try { return JSON.parse(localStorage.getItem("mansao-anotacoes-v1") || "{}"); }
+    catch { return {}; }
+  });
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const drawingRef = useRef<S>(null);
+  const strokes: S[] = notes[screen]?.strokes ?? [];
+  const noteText: string = notes[screen]?.text ?? "";
+  const setScreenNotes = (patch: S) => {
+    setNotes((prev: S) => {
+      const next = { ...prev, [screen]: { ...(prev[screen] ?? {}), ...patch } };
+      try { localStorage.setItem("mansao-anotacoes-v1", JSON.stringify(next)); } catch { /* sem espaço */ }
+      return next;
+    });
+  };
+  const paintStrokes = (ctx: CanvasRenderingContext2D, list: S[], w: number, h: number, ox = 0, oy = 0) => {
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+    for (const st of list) {
+      ctx.globalCompositeOperation = st.erase ? "destination-out" : "source-over";
+      ctx.strokeStyle = st.color;
+      ctx.lineWidth = Math.max(1, (st.width / 800) * w);
+      ctx.beginPath();
+      (st.points as number[][]).forEach(([x = 0, y = 0], i: number) => {
+        const px = ox + x * w, py = oy + y * h;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      if ((st.points as number[][]).length === 1) {
+        const [x = 0, y = 0] = (st.points as number[][])[0] ?? [];
+        ctx.moveTo(ox + x * w, oy + y * h);
+        ctx.lineTo(ox + x * w + 0.1, oy + y * h + 0.1);
+      }
+      ctx.stroke();
+    }
+    ctx.globalCompositeOperation = "source-over";
+  };
+  const redrawCanvas = () => {
+    const cv = canvasRef.current;
+    const box = previewRef.current;
+    if (!cv || !box) return;
+    const w = box.clientWidth, h = box.clientHeight;
+    if (!w || !h) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    const ctx = cv.getContext("2d");
+    if (!ctx) return;
+    ctx.scale(dpr, dpr);
+    paintStrokes(ctx, strokes, w, h);
+  };
+  useEffect(redrawCanvas, [notes, screen, brushOn]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const box = previewRef.current;
+    if (!box || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(redrawCanvas);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, [notes, screen]); // eslint-disable-line react-hooks/exhaustive-deps
+  const brushPoint = (e: ReactPointerEvent) => {
+    const cv = canvasRef.current;
+    if (!cv) return { x: 0, y: 0 };
+    const rect = cv.getBoundingClientRect();
+    const rotated = !!cv.closest(".forced-landscape-shell");
+    // Girado 90°: o x local desce na tela e o y local vai para a esquerda.
+    const lx = rotated ? e.clientY - rect.top : e.clientX - rect.left;
+    const ly = rotated ? rect.right - e.clientX : e.clientY - rect.top;
+    return {
+      x: clamp(lx / Math.max(cv.clientWidth, 1), 0, 1),
+      y: clamp(ly / Math.max(cv.clientHeight, 1), 0, 1),
+    };
+  };
+  const brushDown = (e: ReactPointerEvent) => {
+    e.preventDefault();
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    const p = brushPoint(e);
+    const stroke = { color: brushColor, width: erasing ? brushWidth * 3 : brushWidth, erase: erasing, points: [[p.x, p.y]] };
+    drawingRef.current = stroke;
+    const cv = canvasRef.current;
+    const ctx = cv?.getContext("2d");
+    if (cv && ctx) {
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      ctx.save(); ctx.scale(dpr, dpr);
+      paintStrokes(ctx, [stroke], cv.clientWidth, cv.clientHeight);
+      ctx.restore();
+    }
+  };
+  const brushMove = (e: ReactPointerEvent) => {
+    const cur = drawingRef.current;
+    if (!cur) return;
+    const p = brushPoint(e);
+    cur.points.push([p.x, p.y]);
+    const cv = canvasRef.current;
+    const ctx = cv?.getContext("2d");
+    if (cv && ctx) {
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      ctx.save(); ctx.scale(dpr, dpr);
+      paintStrokes(ctx, [{ ...cur, points: cur.points.slice(-2) }], cv.clientWidth, cv.clientHeight);
+      ctx.restore();
+    }
+  };
+  const brushUp = () => {
+    const cur = drawingRef.current;
+    if (!cur) return;
+    drawingRef.current = null;
+    setScreenNotes({ strokes: [...strokes, cur] });
+  };
+  const exportAnnotation = async () => {
+    const label = SCREENS.find((s) => s.id === screen)?.label ?? screen;
+    const cv = document.createElement("canvas");
+    cv.width = 1280; cv.height = 900;
+    const ctx = cv.getContext("2d");
+    if (!ctx) return;
+    ctx.fillStyle = cfg.colors.bg; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.fillStyle = cfg.colors.accent;
+    ctx.font = "900 34px Georgia, serif";
+    ctx.fillText(`Anotação — ${label}`, 40, 56);
+    ctx.font = "italic 22px Georgia, serif";
+    ctx.fillStyle = cfg.colors.dim;
+    ctx.fillText("Modo Desenvolvedor Visual · Mistério na Mansão — o que está marcado é o que precisa mudar", 40, 92);
+    ctx.fillStyle = cfg.colors.surface;
+    ctx.fillRect(40, 116, 1200, 600);
+    ctx.strokeStyle = cfg.colors.accent; ctx.lineWidth = 3;
+    ctx.strokeRect(40, 116, 1200, 600);
+    // A borracha apaga só o desenho: pinta os traços numa camada à parte.
+    const layer = document.createElement("canvas");
+    layer.width = 1200; layer.height = 600;
+    const lctx = layer.getContext("2d");
+    if (lctx) { paintStrokes(lctx, strokes, 1200, 600); ctx.drawImage(layer, 40, 116); }
+    ctx.fillStyle = cfg.colors.text;
+    ctx.font = "28px Georgia, serif";
+    const words = (noteText || "(sem texto — só a marcação)").split(/\s+/);
+    let line = "", ly = 772;
+    for (const word of words) {
+      if (ctx.measureText(`${line} ${word}`).width > 1180 && line) {
+        ctx.fillText(line, 40, ly); ly += 38; line = word;
+        if (ly > 880) break;
+      } else line = line ? `${line} ${word}` : word;
+    }
+    if (line && ly <= 880) ctx.fillText(line, 40, ly);
+    const blob = await new Promise<Blob | null>((res) => cv.toBlob(res, "image/png"));
+    if (!blob) { setMsg("⚠️ Não consegui gerar a imagem da anotação."); return; }
+    const file = new File([blob], `anotacao-${screen}.png`, { type: "image/png" });
+    const nav = navigator as S;
+    if (nav.canShare?.({ files: [file] })) {
+      try {
+        await nav.share({ files: [file], title: `Anotação — ${label}` });
+        setMsg("✅ Anotação pronta para mandar. É só escolher onde enviar.");
+        return;
+      } catch { /* cancelou: baixa o arquivo */ }
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = file.name; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    setMsg("✅ Imagem da anotação baixada. Manda esse arquivo para o Muse ver o que mudar.");
+  };
+
 
   const set = (patch: S) => onChange(normalizeLayout({ ...cfg, ...patch }));
   const setNested = (key: string, patch: S) => set({ [key]: { ...cfg[key], ...patch } });
@@ -439,7 +620,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
   const miniCard = (name: string, text: string, kind = "[Ação/Resposta]") => (
     <div className="layout-card" style={{
       flex: 1, minWidth: 0, padding: 5, textAlign: "left",
-      transform: `scale(${0.72 + cfg.handScale * 0.28})`, transformOrigin: "top left",
+      transform: `scale(${(0.72 + cfg.handScale * 0.28) * cfg.card.scale})`, transformOrigin: "top left",
     }}>
       <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(10), lineHeight: 1.1 }}>{name}</p>
       <p style={{ fontSize: fs(9), lineHeight: 1.12, marginTop: 2 }}>{text}</p>
@@ -493,11 +674,11 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
             style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", border: `${Math.max(1, cfg.board.radius / 8)}px solid var(--board-border)`, borderRadius: "var(--board-radius)" }} />
           <span aria-hidden style={{
             position: "absolute", left: "38%", top: "30%", width: 34, height: 34,
-            border: `${cfg.house.width + 1}px solid var(--house-color)`, borderRadius: 5,
+            border: `${cfg.house.width + 1}px solid var(--house-color)`, borderRadius: `${cfg.house.radius}%`,
           }} />
           <span aria-hidden style={{
             position: "absolute", left: "58%", top: "52%", width: 34, height: 34,
-            border: `${cfg.house.width + 1}px solid var(--house-room-color)`, borderRadius: 5,
+            border: `${cfg.house.width + 1}px solid var(--house-room-color)`, borderRadius: `${cfg.house.radius}%`,
           }} />
           <span aria-hidden style={{
             position: "absolute", left: "42%", top: "36%", fontSize: Math.round(26 * cfg.pawnScale),
@@ -544,7 +725,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
         <img src={images.mansao} alt="" draggable={false} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
         <div style={{ position: "absolute", insetInline: 0, bottom: 8, textAlign: "center", paddingInline: 8 }}>
           <p aria-hidden style={{ fontSize: fs(18) }}>🕯️</p>
-          <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(24), lineHeight: 1.05, color: "#efe3c8", textShadow: "0 2px 8px #000" }}>{cfg.texts.title}</p>
+          <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: Math.round(fs(24) * cfg.titleScale), lineHeight: 1.05, color: "#efe3c8", textShadow: "0 2px 8px #000" }}>{cfg.texts.title}</p>
           <p style={{ fontStyle: "italic", fontSize: fs(13), color: "var(--dim)" }}>{cfg.texts.subtitle}</p>
         </div>
       </div>
@@ -633,7 +814,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
       <div className="layout-die" style={{ width: size, height: size, display: "grid", gridTemplateColumns: "repeat(3,1fr)", gridTemplateRows: "repeat(3,1fr)", padding: size * 0.12 }}>
         {Array.from({ length: 9 }, (_, i) => (
           <span key={i} style={{ display: "grid", placeItems: "center" }}>
-            {(pips[value] ?? []).includes(i) && <span className="layout-die-pip" style={{ width: "78%", height: "78%" }} />}
+            {(pips[value] ?? []).includes(i) && <span className="layout-die-pip" style={{ width: `${Math.round(78 * cfg.die.pipScale)}%`, height: `${Math.round(78 * cfg.die.pipScale)}%` }} />}
           </span>
         ))}
       </div>
@@ -641,12 +822,14 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
   };
 
   const previewDado = (
-    <div style={{ height: "100%", display: "grid", placeItems: "center", padding: 12, textAlign: "center" }}>
+    <div style={{ height: "100%", display: "grid", placeItems: "center", padding: 12, textAlign: "center",
+      background: `color-mix(in srgb, ${cfg.die.sceneBg} ${cfg.die.sceneOpacity}%, transparent)` }}>
       <div>
         <p style={{ fontFamily: "var(--font-display)", fontSize: fs(12), letterSpacing: 3, color: "var(--accent)", fontWeight: 900 }}>🎲 DADOS DA MESA</p>
-        <div style={{ display: "flex", gap: 22, justifyContent: "center", marginTop: 14 }}>
-          <div>{dieMock(5, 92)}<p style={{ marginTop: 6, fontSize: fs(14) }}>Yuri: 5</p></div>
-          <div>{dieMock(2, 92)}<p style={{ marginTop: 6, fontSize: fs(14) }}>Helena: 2</p></div>
+        <div style={{ display: "flex", gap: cfg.die.gap, justifyContent: "center", marginTop: 14,
+          transform: `translate(${cfg.die.x}px, ${cfg.die.y}px)` }}>
+          <div>{dieMock(5, Math.round(92 * cfg.die.size))}<p style={{ marginTop: 6, fontSize: fs(14) }}>Yuri: 5</p></div>
+          <div>{dieMock(2, Math.round(92 * cfg.die.size))}<p style={{ marginTop: 6, fontSize: fs(14) }}>Helena: 2</p></div>
         </div>
         <p style={{ fontStyle: "italic", fontSize: fs(15), marginTop: 12 }}>Yuri tirou o maior dado e começa a rodada.</p>
         <span style={{ display: "inline-block", marginTop: 12, background: "var(--accent)", color: "var(--on-accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(14) }}>← Entendi, voltar à mesa</span>
@@ -719,8 +902,8 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginTop: 7 }}>
           {["💬 Conversa", "📖 Biografia", "❓ Como jogar", "📺 TV", "✉️ Convidar", "🛠️ Modo Desenvolvedor Visual"].map((b) => (
             <span key={b} style={{
-              textAlign: "center", border: b.includes("Editar") ? "2px solid var(--accent)" : "1px solid var(--border)",
-              color: b.includes("Editar") ? "var(--accent)" : "var(--text)",
+              textAlign: "center", border: b.includes("Desenvolvedor") ? "2px solid var(--accent)" : "1px solid var(--border)",
+              color: b.includes("Desenvolvedor") ? "var(--accent)" : "var(--text)",
               background: "var(--surface)", borderRadius: cfg.radius, padding: btnPad,
               fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12),
             }}>{b}</span>
@@ -787,6 +970,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
       {colorRow(`${title}: texto`, cfg[key].text, (v) => setNested(key, { text: v }))}
       {slider(`${title}: cantos`, cfg[key].radius, 0, 40, 1, (v) => setNested(key, { radius: v }), (v) => `${Math.round(v)}px`)}
       {slider(`${title}: grossura da borda`, cfg[key].borderWidth, 0, 8, 0.5, (v) => setNested(key, { borderWidth: v }), (v) => `${v}px`)}
+      {slider(`Tamanho específico: ${title.toLowerCase()}`, cfg[key].scale, 0.6, 1.6, 0.01, (v) => setNested(key, { scale: v }), (v) => `${Math.round(v * 100)}%`)}
     </fieldset>
   );
 
@@ -796,6 +980,10 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
         <h2>🛠️ Modo Desenvolvedor Visual</h2>
         <span className="layout-editor-hint">Clique num bloco, arraste para mover, puxe o canto ⤡ para mudar o tamanho.</span>
         <span style={{ flex: 1 }} />
+        <button type="button" aria-pressed={brushOn} onClick={() => setBrushOn(!brushOn)}
+          className={`layout-editor-btn ${brushOn ? "layout-editor-btn-main" : "layout-editor-btn-ghost"}`}>
+          ✏️ Pincel de anotações
+        </button>
         <button type="button" onClick={resetAll}
           className="layout-editor-btn layout-editor-btn-ghost">
           {resetArmed ? "↩️ Confirmar padrão" : "↩️ Voltar ao padrão"}
@@ -815,15 +1003,58 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
         ))}
       </div>
 
+      {brushOn && (
+        <div className="layout-editor-brush" aria-label="Ferramentas do pincel de anotações">
+          <span className="layout-editor-brush-label">✏️ Desenhe sobre a prévia marcando o que precisa mudar:</span>
+          {["#ff3b30", "#ffd60a", "#34c759", "#0a84ff", "#ffffff", "#000000"].map((c) => (
+            <button key={c} type="button" aria-label={`Cor do pincel ${c}`} aria-pressed={!erasing && brushColor === c}
+              onClick={() => { setBrushColor(c); setErasing(false); }}
+              className="layout-editor-swatch"
+              style={{ background: c, outline: !erasing && brushColor === c ? "3px solid var(--accent)" : "1px solid var(--border)" }} />
+          ))}
+          <input aria-label="Outra cor do pincel" type="color" value={brushColor}
+            onChange={(e) => { setBrushColor(e.target.value); setErasing(false); }} />
+          <label className="layout-editor-brush-width">
+            Grossura
+            <input aria-label="Grossura do pincel" type="range" min={2} max={18} step={1} value={brushWidth}
+              onChange={(e) => setBrushWidth(Number(e.target.value))} />
+          </label>
+          <button type="button" aria-pressed={erasing} onClick={() => setErasing(!erasing)}
+            className={`layout-editor-screen-btn ${erasing ? "is-on" : ""}`}>🧽 Borracha</button>
+          <button type="button" disabled={!strokes.length}
+            onClick={() => setScreenNotes({ strokes: strokes.slice(0, -1) })}
+            className="layout-editor-screen-btn">↩️ Desfazer</button>
+          <button type="button" disabled={!strokes.length}
+            onClick={() => setScreenNotes({ strokes: [] })}
+            className="layout-editor-screen-btn">🗑️ Limpar</button>
+          <input aria-label="O que precisa mudar (texto da anotação)" value={noteText} maxLength={220}
+            onChange={(e) => setScreenNotes({ text: e.target.value })}
+            placeholder="Escreva o que precisa mudar…"
+            className="layout-editor-brush-note" />
+          <button type="button" onClick={exportAnnotation}
+            className="layout-editor-btn layout-editor-btn-main">⬇️ Salvar anotação (imagem)</button>
+        </div>
+      )}
+
       <div className="layout-editor-body">
         <div ref={previewRef} className="layout-editor-preview" aria-label={`Prévia ao vivo: ${SCREENS.find((s) => s.id === screen)?.label}`}>
           {previews[screen]}
+          <canvas ref={canvasRef} role="img" aria-label="Anotações desenhadas sobre a prévia"
+            onPointerDown={brushOn ? brushDown : undefined}
+            onPointerMove={brushOn ? brushMove : undefined}
+            onPointerUp={brushOn ? brushUp : undefined}
+            onPointerCancel={brushOn ? brushUp : undefined}
+            style={{
+              position: "absolute", inset: 0, width: "100%", height: "100%", zIndex: 30,
+              pointerEvents: brushOn ? "auto" : "none", touchAction: "none",
+              cursor: brushOn ? "crosshair" : undefined,
+            }} />
         </div>
 
         <aside className="layout-editor-controls">
           <div className="layout-editor-tabs" role="tablist" aria-label="Parte para editar">
             {[
-              ["blocos", "🧩 Blocos"], ["cores", "🎨 Cores"], ["cartas", "🎴 Cartas"],
+              ["blocos", "🧩 Blocos"], ["cores", "🎨 Cores"], ["cartas", "🎴 Cartas"], ["dado", "🎲 Cena do dado"],
               ["pecas", "♟️ Peões e casas"], ["textos", "🔤 Fontes e textos"],
             ].map(([id, label]) => (
               <button key={id} type="button" role="tab" aria-selected={tab === id}
@@ -897,6 +1128,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
               {colorRow("Vermelho", cfg.colors.blood, (v) => setNested("colors", { blood: v }))}
               {colorRow("Borda do mapa", cfg.board.border, (v) => setNested("board", { border: v }))}
               {slider("Cantos do mapa", cfg.board.radius, 0, 40, 1, (v) => setNested("board", { radius: v }), (v) => `${Math.round(v)}px`)}
+              {slider("Grossura da borda do mapa", cfg.board.borderWidth, 0, 8, 0.5, (v) => setNested("board", { borderWidth: v }), (v) => `${v}px`)}
             </div>
           )}
 
@@ -906,12 +1138,40 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
               {cardControls("Carta de Evento", "eventCard")}
               {cardControls("Carta do Detetive", "detectiveCard")}
               {cardControls("Carta de identidade", "identityCard")}
+              <p className="layout-editor-note">Cada tipo de carta tem o seu tamanho específico — mexa num sem mexer nos outros. Veja na prévia da tela de cada carta.</p>
+            </div>
+          )}
+
+          {tab === "dado" && (
+            <div>
+              <p className="layout-editor-note">Cena do dado sozinha: tamanho, posição na tela, cores e o fundo da cena. Veja na prévia 🎲 Dado.</p>
               <fieldset className="layout-editor-group">
-                <legend>Dado</legend>
+                <legend>Tamanho e posição da cena</legend>
+                {slider("Tamanho dos dados", cfg.die.size, 0.55, 1.9, 0.01, (v) => setNested("die", { size: v }), (v) => `${Math.round(v * 100)}%`)}
+                {slider("Posição: para os lados", cfg.die.x, -160, 160, 2, (v) => setNested("die", { x: v }), (v) => `${Math.round(v)}px`)}
+                {slider("Posição: para cima/baixo", cfg.die.y, -160, 160, 2, (v) => setNested("die", { y: v }), (v) => `${Math.round(v)}px`)}
+                {slider("Espaço entre os dados", cfg.die.gap, 4, 64, 1, (v) => setNested("die", { gap: v }), (v) => `${Math.round(v)}px`)}
+                <div className="layout-editor-nudge" aria-label="Mover a cena do dado">
+                  <button type="button" aria-label="Cena do dado para cima" onClick={() => setNested("die", { y: cfg.die.y - 10 })}>↑</button>
+                  <button type="button" aria-label="Cena do dado para a esquerda" onClick={() => setNested("die", { x: cfg.die.x - 10 })}>←</button>
+                  <button type="button" aria-label="Centralizar cena do dado" onClick={() => setNested("die", { x: 0, y: 0 })}>◎</button>
+                  <button type="button" aria-label="Cena do dado para a direita" onClick={() => setNested("die", { x: cfg.die.x + 10 })}>→</button>
+                  <button type="button" aria-label="Cena do dado para baixo" onClick={() => setNested("die", { y: cfg.die.y + 10 })}>↓</button>
+                </div>
+              </fieldset>
+              <fieldset className="layout-editor-group">
+                <legend>Cores do dado</legend>
                 {colorRow("Dado: fundo", cfg.die.bg, (v) => setNested("die", { bg: v }))}
                 {colorRow("Dado: bolinhas", cfg.die.pip, (v) => setNested("die", { pip: v }))}
                 {colorRow("Dado: borda", cfg.die.border, (v) => setNested("die", { border: v }))}
                 {slider("Dado: cantos", cfg.die.radius, 0, 50, 1, (v) => setNested("die", { radius: v }), (v) => `${Math.round(v)}%`)}
+                {slider("Dado: grossura da borda", cfg.die.borderWidth, 0, 8, 0.5, (v) => setNested("die", { borderWidth: v }), (v) => `${v}px`)}
+                {slider("Dado: tamanho das bolinhas", cfg.die.pipScale, 0.5, 1.35, 0.01, (v) => setNested("die", { pipScale: v }), (v) => `${Math.round(v * 100)}%`)}
+              </fieldset>
+              <fieldset className="layout-editor-group">
+                <legend>Fundo da cena</legend>
+                {colorRow("Cor do fundo da cena", cfg.die.sceneBg, (v) => setNested("die", { sceneBg: v }))}
+                {slider("Escurecer o fundo", cfg.die.sceneOpacity, 0, 100, 1, (v) => setNested("die", { sceneOpacity: v }), (v) => `${Math.round(v)}%`)}
               </fieldset>
             </div>
           )}
@@ -920,10 +1180,12 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
             <div>
               {slider("Tamanho dos peões", cfg.pawnScale, 0.6, 1.8, 0.01, (v) => set({ pawnScale: v }), (v) => `${Math.round(v * 100)}%`)}
               {colorRow("Contorno dos peões", cfg.pawn.outline, (v) => setNested("pawn", { outline: v }))}
+              {slider("Grossura do contorno dos peões", cfg.pawn.outlineWidth, 0, 5, 0.1, (v) => setNested("pawn", { outlineWidth: v }), (v) => `${v.toFixed(1)}px`)}
               {colorRow("Destaque da casa (contorno)", cfg.house.color, (v) => setNested("house", { color: v }))}
               {colorRow("Destaque de outro cômodo", cfg.house.roomColor, (v) => setNested("house", { roomColor: v }))}
               {colorRow("Pino da pista escondida", cfg.house.clueColor, (v) => setNested("house", { clueColor: v }))}
               {slider("Grossura do contorno das casas", cfg.house.width, 1, 5, 0.1, (v) => setNested("house", { width: v }), (v) => `${v.toFixed(1)}px`)}
+              {slider("Cantos do destaque das casas", cfg.house.radius, 0, 50, 1, (v) => setNested("house", { radius: v }), (v) => `${Math.round(v)}%`)}
               <p className="layout-editor-note">O destaque continua só o contorno transparente da casa marrom — nunca tampa o mapa.</p>
             </div>
           )}
@@ -944,6 +1206,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
                   {BODY_FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
                 </select>
               </label>
+              {slider("Tamanho do título do jogo", cfg.titleScale, 0.7, 1.7, 0.01, (v) => set({ titleScale: v }), (v) => `${Math.round(v * 100)}%`)}
               {([
                 ["title", "Título do jogo", 40], ["subtitle", "Frase da tela inicial", 80],
                 ["create", "Botão criar mesa", 30], ["enter", "Botão entrar", 20],
