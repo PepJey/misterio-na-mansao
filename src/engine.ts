@@ -393,7 +393,7 @@ export function makePlayer(name: string, bot: boolean, host = false) {
   return {
     id: uid(), token: uid() + uid(), name, bot, host,
     role: null, accomplice: false, cred: null, personality: null, color: COLORS[0],
-    room: 7, tile: tileAt(50, 81.3), hand: [], detectiveHand: [], proofs: [], notices: [],
+    room: 7, tile: tileAt(50, 81.3), hand: [], detectiveHand: [], proofs: [], notices: [], knownProofs: {},
     jailed: false, jailServeRound: -1, protectedUntil: -1,
     silencedUntil: -1, blockedRound: -1, lockedRound: -1, noActionRound: -1,
     frozenRound: -1, visitedCrime: false, usedAction: false, usedResponse: false,
@@ -414,7 +414,7 @@ export function startMatch(st: S) {
   const personalities = shuffle(PERSONALITIES);
   st.players.forEach((p: S, i: number) => {
     p.color = COLORS[i % COLORS.length];
-    p.hand = []; p.detectiveHand = []; p.proofs = []; p.notices = [];
+    p.hand = []; p.detectiveHand = []; p.proofs = []; p.notices = []; p.knownProofs = {};
     p.accomplice = false; p.jailed = false; p.protectedUntil = -1;
     p.silencedUntil = -1; p.blockedRound = -1; p.lockedRound = -1; p.noActionRound = -1;
     p.frozenRound = -1; p.visitedCrime = false; p.usedAction = false; p.usedResponse = false;
@@ -1192,8 +1192,19 @@ function encounter(st: S, p: S) {
   setDice(st, "Confronto na mansão", [{ name: p.name, value: mine }, { name: other.name, value: theirs }],
     mine === theirs ? "Empate: ninguém ganha influência." : `${mine > theirs ? p.name : other.name} tirou o maior dado e ganhou a influência.`,
     { kind: "confronto", winnerName: mine === theirs ? null : mine > theirs ? p.name : other.name, room: ROOMS[p.room] });
+  // Com quem cada prova está é segredo (Yuri): só aparece no
+  // confronto, para os dois que estão no mesmo cômodo — aviso
+  // secreto para cada um, nunca anúncio para a mesa toda.
   if (mine === theirs) {
-    log(st, `Encontro em ${ROOMS[p.room]}: ${p.name} (${mine}) e ${other.name} (${theirs}) empataram nos dados — ninguém ganha influência e nenhuma prova troca de mãos.`);
+    log(st, `Encontro em ${ROOMS[p.room]}: ${p.name} (${mine}) e ${other.name} (${theirs}) empataram nos dados — ninguém ganha influência.`);
+    if (other.proofs.length) { p.knownProofs = p.knownProofs ?? {}; p.knownProofs[other.id] = other.proofs[0]; }
+    if (p.proofs.length) { other.knownProofs = other.knownProofs ?? {}; other.knownProofs[p.id] = p.proofs[0]; }
+    notice(p, other.proofs.length
+      ? `No confronto em ${ROOMS[p.room]}, você viu: ${other.name} carrega uma prova.`
+      : `No confronto em ${ROOMS[p.room]}, você viu: ${other.name} não carrega prova.`);
+    notice(other, p.proofs.length
+      ? `No confronto em ${ROOMS[p.room]}, você viu: ${p.name} carrega uma prova.`
+      : `No confronto em ${ROOMS[p.room]}, você viu: ${p.name} não carrega prova.`);
     return;
   }
   const winner = mine > theirs ? p : other;
@@ -1204,7 +1215,12 @@ function encounter(st: S, p: S) {
     winner.proofs.push(proofId);
     const pr = st.proofs.find((x: S) => x.id === proofId);
     if (pr) { pr.holder = winner.id; pr.found = true; if (winner.id === st.detectiveId) { pr.status = "detective"; winner.proofs = winner.proofs.filter((id: string) => id !== proofId); } }
-    log(st, `${loser.name} estava carregando uma prova e teve que entregar para ${winner.name} na hora!`, "bad");
+    const proofName = pr ? (PROOF_DEFS[pr.def]?.name ?? "uma prova") : "uma prova";
+    loser.knownProofs = loser.knownProofs ?? {}; loser.knownProofs[winner.id] = proofId;
+    notice(winner, `No confronto em ${ROOMS[p.room]}, ${loser.name} carregava ${proofName} — agora está com você.`);
+    notice(loser, `No confronto em ${ROOMS[p.room]}, ${winner.name} viu ${proofName} com você e ficou com ela.`);
+  } else {
+    notice(winner, `No confronto em ${ROOMS[p.room]}, você viu: ${loser.name} não carrega prova.`);
   }
 }
 export function addRobot(st: S) {
@@ -1812,7 +1828,9 @@ export function viewFor(st: S, me: S) {
       id: p.id, name: p.name, bot: p.bot, host: p.host, color: p.color,
       personality: p.personality, personalityInfo: personalityInfo(p.personality), cred: p.cred, room: p.room, tile: p.tile ?? tileAt(50, 81.3),
       handCount: p.hand.length, detectiveHandCount: p.detectiveHand.length,
-      proofCount: p.proofs.length, jailed: p.jailed,
+      proofCount: p.id === me.id ? p.proofs.length : 0,
+      proofKnown: p.proofs.length > 0 && (p.id === me.id
+        || (!!me.knownProofs?.[p.id] && p.proofs.includes(me.knownProofs[p.id]))), jailed: p.jailed,
       silenced: st.round <= (p.silencedUntil ?? -1),
       blocked: p.blockedRound === st.round, locked: p.lockedRound === st.round,
       noAction: p.noActionRound === st.round,

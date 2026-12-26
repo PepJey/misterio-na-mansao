@@ -650,14 +650,10 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
 
   const previewPartida = (
     <div style={{
-      height: "100%", display: "grid", gap: 8, padding: 8,
-      gridTemplateColumns: cfg.mapSide === "right"
-        ? `minmax(0,${100 - cfg.mapWidth}fr) minmax(0,${cfg.mapWidth}fr)`
-        : `minmax(0,${cfg.mapWidth}fr) minmax(0,${100 - cfg.mapWidth}fr)`,
-      gridTemplateRows: `auto ${cfg.actionBottom ? `minmax(0,${100 - cfg.actionHeight}fr) minmax(0,${cfg.actionHeight}fr)` : `minmax(0,${cfg.actionHeight}fr) minmax(0,${100 - cfg.actionHeight}fr)`}`,
-      gridTemplateAreas: cfg.mapSide === "right"
-        ? (cfg.actionBottom ? `"header header" "side board" "action board"` : `"header header" "action board" "side board"`)
-        : (cfg.actionBottom ? `"header header" "board side" "board action"` : `"header header" "board action" "board side"`),
+      height: "100%", display: "grid", gap: 6, padding: 8,
+      gridTemplateColumns: "minmax(0,1.9fr) minmax(0,1fr)",
+      gridTemplateRows: "auto minmax(0,52fr) minmax(0,13fr) minmax(0,35fr)",
+      gridTemplateAreas: `"header header" "board right" "board cardfull" "bottom cardfull"`,
     }}>
       {blockBox("header", "header", (
         <div style={{ display: "flex", gap: 6, alignItems: "center", padding: "4px 6px", background: "var(--surface)" }}>
@@ -670,52 +666,43 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
         </div>
       ))}
       {blockBox("board", "board", (
-        <div style={{ position: "relative", height: "100%", minHeight: 120 }}>
+        <div style={{ position: "relative", height: "100%", minHeight: 100 }}>
           <MansionBoardArt slice style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: `${Math.max(1, cfg.board.radius / 8)}px solid var(--board-border)`, borderRadius: "var(--board-radius)" }} />
-          <span aria-hidden style={{
-            position: "absolute", left: "38%", top: "30%", width: 34, height: 34,
-            border: `${cfg.house.width + 1}px solid var(--house-color)`, borderRadius: `${cfg.house.radius}%`,
-          }} />
-          <span aria-hidden style={{
-            position: "absolute", left: "58%", top: "52%", width: 34, height: 34,
-            border: `${cfg.house.width + 1}px solid var(--house-room-color)`, borderRadius: `${cfg.house.radius}%`,
-          }} />
-          <span aria-hidden style={{
-            position: "absolute", left: "42%", top: "36%", fontSize: Math.round(26 * cfg.pawnScale),
-            textShadow: `0 0 3px var(--pawn-outline), 0 2px 2px rgba(0,0,0,.6)`,
-          }}>♟️</span>
-          <span aria-hidden style={{
-            position: "absolute", left: "70%", top: "22%", width: 22, height: 22, borderRadius: "50%",
-            border: `2px solid var(--clue-color)`, display: "grid", placeItems: "center", fontSize: 12,
-          }}>🔎</span>
-          <span style={{
-            position: "absolute", left: 6, bottom: 6, background: "var(--accent)", color: "var(--on-accent)",
-            borderRadius: 8, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(11),
-          }}>🎯 Focar no meu personagem</span>
+          <span aria-hidden style={{ position: "absolute", left: "42%", top: "36%", fontSize: Math.round(26 * cfg.pawnScale), textShadow: `0 0 3px var(--pawn-outline), 0 2px 2px rgba(0,0,0,.6)` }}>♟️</span>
+          <span style={{ position: "absolute", left: 6, bottom: 6, background: "var(--accent)", color: "var(--on-accent)", borderRadius: 8, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(11) }}>🎯 Focar no meu personagem</span>
         </div>
       ))}
-      {blockBox("action", "action", (
-        <div style={{ padding: 8, background: "var(--surface)", height: "100%" }}>
-          <p style={{ fontFamily: "var(--font-display)", fontSize: fs(10), letterSpacing: 2, color: "var(--accent)", fontWeight: 900 }}>INVESTIGAÇÃO — VEZ DE AGIR</p>
-          <p style={{ fontSize: fs(15), fontWeight: 700, lineHeight: 1.2 }}>👉 Sua vez: role o dado.</p>
-          <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
-            <span style={{ flex: 1, textAlign: "center", background: "var(--accent)", color: "var(--on-accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(13) }}>🎲 Rolar o dado</span>
-            <span style={{ flex: 1, textAlign: "center", border: "1px solid var(--border)", background: "var(--surface2)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12) }}>Encerrar a vez</span>
-          </div>
-        </div>
-      ))}
-      {blockBox("side", "side", (
-        <div style={{ padding: 8, background: "var(--bg)", height: "100%", overflow: "hidden" }}>
-          <p style={{ fontFamily: "var(--font-display)", fontSize: fs(10), letterSpacing: 2, color: "var(--accent)", fontWeight: 900 }}>{cfg.texts.credTitle}</p>
+      {blockBox("action", "right", (
+        <div style={{ padding: 8, background: "var(--surface)", height: "100%", overflow: "hidden" }}>
+          <p style={{ fontFamily: "var(--font-display)", fontSize: fs(10), letterSpacing: 2, color: "var(--accent)", fontWeight: 900 }}>DISCUSSÃO DA MESA</p>
+          <p style={{ fontSize: fs(14), fontWeight: 700, lineHeight: 1.2 }}>Use 1 carta de Resposta ou passe.</p>
+          <p style={{ fontFamily: "var(--font-display)", fontSize: fs(10), letterSpacing: 2, color: "var(--accent)", fontWeight: 900, marginTop: 7 }}>{cfg.texts.credTitle}</p>
           <div style={{ marginTop: 4 }}>{credRows}</div>
-          <p style={{ fontFamily: "var(--font-display)", fontSize: fs(10), letterSpacing: 2, color: "var(--accent)", fontWeight: 900, marginTop: 8 }}>{cfg.texts.handTitle} — 3 CARTAS</p>
-          <div style={{ display: "flex", gap: 6, marginTop: 4 }}>
-            {miniCard("Silêncio Forçado", "Um jogador fica sem falar por uma rodada.")}
-            {miniCard("Manipulação", "Você não ganha nem perde credibilidade nesta rodada.")}
-            {miniCard("Troca Discreta", "Troque uma carta da sua mão com outro jogador.")}
-          </div>
         </div>
       ))}
+      <div style={{ gridArea: "bottom", display: "flex", gap: 8, alignItems: "stretch", minHeight: 0 }}>
+        <span aria-hidden style={{ flex: "0 0 auto", width: 74, height: 74, alignSelf: "center", borderRadius: "50%", border: "3px solid var(--accent)", background: "radial-gradient(circle at 50% 35%, #2c2110, #120b05 78%)", display: "grid", placeItems: "center", fontSize: 34 }}>🎭</span>
+        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
+          <p style={{ background: "linear-gradient(to right,#5c1611,#3d0f0c)", border: "2px solid #9e2b25", color: "#f6ddd6", borderRadius: 10, padding: "7px 10px", fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(11), letterSpacing: 2 }}>🔎 PROVAS</p>
+          <div style={{ display: "flex", gap: 6, flex: 1 }}>
+            {["DESTRU…", "TROCA …", "INTUIÇ…"].map((n, i) => (
+              <span key={n} className="layout-card" style={{ flex: 1, padding: "7px 9px", borderRadius: 10, outline: i === 0 ? "3px solid #22c55e" : "none" }}>
+                <strong style={{ display: "block", fontFamily: "var(--font-display)", fontSize: fs(13) }}>{n} ⚔️</strong>
+                <span style={{ fontSize: fs(11), fontWeight: 700, color: "#1d6b3a" }}>minhas cartas</span>
+              </span>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div style={{ gridArea: "cardfull", display: "flex", alignItems: "center", gap: 4, background: "linear-gradient(to bottom,#14532d,#0b3520)", border: "2px solid #22c55e", borderRadius: 14, padding: 8, minHeight: 0 }}>
+        <span aria-hidden style={{ color: "#4ade80", fontSize: 30, fontWeight: 900 }}>‹</span>
+        <div className="layout-card" style={{ flex: 1, textAlign: "center", padding: "12px 10px", borderRadius: 12 }}>
+          <p aria-hidden style={{ fontSize: fs(16) }}>⚔️🛡️</p>
+          <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(17), lineHeight: 1.1 }}>Destruição de Prova</p>
+          <p style={{ fontSize: fs(12), marginTop: 5 }}>Aqui fica a carta inteira e o que ela faz.</p>
+        </div>
+        <span aria-hidden style={{ color: "#4ade80", fontSize: 30, fontWeight: 900 }}>›</span>
+      </div>
     </div>
   );
 

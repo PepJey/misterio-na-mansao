@@ -361,7 +361,7 @@ function baseMood(st: S, player: S): { mood: Mood; key: string } {
 }
 
 // Personagem no canto da tela, reagindo a cada coisa que acontece.
-export function CharacterCorner({ st, player, tv }: S) {
+export function CharacterCorner({ st, player, tv, inline }: S) {
   const [reaction, setReaction] = useState<S>(null);
   const [minimized, setMinimized] = useState(false);
   const seen = useRef<{ dice: number; event: number; phase: string; cred: number | null }>(
@@ -422,19 +422,19 @@ export function CharacterCorner({ st, player, tv }: S) {
     return (
       <button type="button" onClick={() => setMinimized(false)}
         aria-label={`Mostrar ${player.name} reagindo no canto`}
-        className="character-corner character-corner-min">
+        className={`character-corner character-corner-min ${inline ? "character-corner-inline" : ""}`}>
         <CharacterFace player={player} mood={mood} size={44} />
       </button>
     );
   }
   return (
-    <div className={`character-corner ${tv ? "character-corner-tv" : ""}`}
+    <div className={`character-corner ${tv ? "character-corner-tv" : ""} ${inline ? "character-corner-inline" : ""}`}
       aria-label={`${player.name}, ${player.personality ?? ""}, reagindo: ${line}`}>
       <p key={reaction?.at ?? "base"} className="character-bubble" role="status">{line}</p>
       <button type="button" onClick={() => setMinimized(true)}
         aria-label={`Minimizar ${player.name} no canto`}
         className="character-corner-btn">
-        <CharacterFace player={player} mood={mood} size={tv ? 96 : 78} />
+        <CharacterFace player={player} mood={mood} size={inline ? 92 : tv ? 96 : 78} />
         <span className="character-corner-name" style={{ color: player.color }}>
           {player.name}
           <small>{player.personality ?? ""}{player.cred !== null && player.cred !== undefined ? ` · ⭐ ${player.cred}` : " · Detetive"}</small>

@@ -2037,7 +2037,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
     setTvMode(next);
     try { localStorage.setItem("mansao-modo-tv", next ? "1" : "0"); } catch { /* ignore */ }
   };
-  const [selectedCard, setSelectedCard] = useState<S>(null);
+  const [selCardIdx, setSelCardIdx] = useState(0);
   const [targetId, setTargetId] = useState("");
   const [target2Id, setTarget2Id] = useState("");
   const [hideRoom, setHideRoom] = useState(4);
@@ -2111,7 +2111,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
       if (!st.interrogation) return me.id === st.detectiveId ? "Interrogação um por um: escolha quem senta agora — para cada jogador, uma carta nova do topo do baralho embaralhado." : `${detectiveP?.name}, o Detetive, interroga um por um e vai chamar o próximo.`;
       return myTurn ? "O Detetive está olhando para você e fez a pergunta: responda, entregue uma prova por +1, ou esconda." : `${actor?.name} está diante do Detetive, respondendo à pergunta.`;
     }
-    if (st.phase === "descarte") return myTurn ? "👉 Toque numa carta para descartar." : `${actor?.name} descarta uma carta.`;
+    if (st.phase === "descarte") return myTurn ? "👉 Escolha a carta embaixo e descarte na carta inteira." : `${actor?.name} descarta uma carta.`;
     if (st.phase === "votacaoEvento") {
       if (!st.voteEvent) return me.id === st.detectiveId ? "Detetive, puxe e leia o Evento da votação final." : "O Detetive puxa o Evento da votação final.";
       return myTurn ? "Você decide: o Evento da votação vale ou não?" : `${actor?.name} decide se o Evento da votação vale.`;
@@ -2180,8 +2180,23 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                   className="w-full rounded-xl bg-[var(--accent)] px-4 py-3 font-display text-base font-black text-[var(--on-accent)] disabled:opacity-50" />
               </div>
             )}
+            {/* Layout idêntico ao desenho do Yuri: mapa em cima à
+                esquerda, credibilidade/discussão à direita em
+                cima, personagem redondo + provas + minhas cartas
+                embaixo do mapa, carta inteira com setas à direita
+                embaixo. */}
             <div className={`game-grid ${tvMode && !(st.phase === "turnos" && st.turnStep === "destino" && myTurn) && st.phase !== "interrogacao" ? "game-grid-tv" : ""}`}>
-              <div className="area-action" style={blockOffsetStyle(layout, "action")}>
+              <div className="area-board" style={blockOffsetStyle(layout, "board")}>
+                {st.phase === "interrogacao" && (
+                  <InterrogationScene st={st} doAct={doAct} busy={busy} myTurn={myTurn}
+                    hideRoom={hideRoom} setHideRoom={setHideRoom}
+                    narration={narration} />
+                )}
+                {(!tvMode || (st.phase === "turnos" && st.turnStep === "destino" && myTurn)) && (
+                  <Board st={st} onMove={onMove} />
+                )}
+              </div>
+              <div className="area-right" style={blockOffsetStyle(layout, "action")}>
                 {notice && <p role="alert" className="mb-2 rounded-lg bg-[#3a1512] px-3 py-2 text-[#f0b8b0]">{notice}</p>}
                 <div className={`rounded-2xl border-2 px-3.5 py-2.5 ${myTurn || st.phase === "votacao" ? "border-[var(--accent)] bg-[#241a08]" : "border-[var(--border)] bg-[var(--surface)]"}`}>
                   <p className="font-display text-[11px] font-bold tracking-[.2em] text-[var(--accent)]">{PHASE_LABEL[st.phase]?.toUpperCase()}</p>
@@ -2203,22 +2218,20 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                   voteTarget={voteTarget} setVoteTarget={setVoteTarget}
                   voteReason={voteReason} setVoteReason={setVoteReason}
                   credGiveAll={credGiveAll} setCredGiveAll={setCredGiveAll} />
-              </div>
-              <div className="area-board" style={blockOffsetStyle(layout, "board")}>
-                {st.phase === "interrogacao" && (
-                  <InterrogationScene st={st} doAct={doAct} busy={busy} myTurn={myTurn}
-                    hideRoom={hideRoom} setHideRoom={setHideRoom}
-                    narration={narration} />
-                )}
-                {(!tvMode || (st.phase === "turnos" && st.turnStep === "destino" && myTurn)) && (
-                  <Board st={st} onMove={onMove} />
-                )}
-              </div>
-              <div className="area-side" style={blockOffsetStyle(layout, "side")}>
                 {!tvMode && <PlayersStrip st={st} layout={layout} />}
+                <IdentityStrip st={st} identityOpen={identityOpen} setIdentityOpen={setIdentityOpen} />
                 {st.phase === "fim" && <Finale st={st} doAct={doAct} busy={busy} onBack={onBack} onExit={requestExit} />}
-                <Hand st={st} layout={layout} identityOpen={identityOpen} setIdentityOpen={setIdentityOpen}
-                  onCard={(card: S) => { setSelectedCard(card); setTargetId(""); setTarget2Id(""); }}
+              </div>
+              <div className="area-bottom">
+                <BottomStrip st={st} selIdx={Math.min(selCardIdx, Math.max(0, me.hand.length - 1))}
+                  showCharacter={!eventOpen && !diceOpen && !sceneOpen}
+                  onSelect={(i: number) => { setSelCardIdx(i); setTargetId(""); setTarget2Id(""); }} />
+              </div>
+              <div className="area-cardfull">
+                <CardFullPanel st={st} selIdx={selCardIdx}
+                  onSelect={(i: number) => { setSelCardIdx(i); setTargetId(""); setTarget2Id(""); }}
+                  targetId={targetId} setTargetId={setTargetId}
+                  target2Id={target2Id} setTarget2Id={setTarget2Id}
                   doAct={doAct} />
               </div>
             </div>
@@ -2232,18 +2245,6 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
       )}
       {diceOpen && <DiceOverlay dice={st.lastDice} player={st.players.find((x: S) => x.id === me.id)} onClose={() => setSeenDiceSeq(st.lastDice.seq)} onExit={requestExit} />}
       {sceneOpen && <SceneOverlay scene={st.lastScene} onClose={() => setSeenSceneSeq(st.lastScene.seq)} />}
-      {/* Cena de carta/dado/título aberta: personagem e balão somem —
-          a carta fica sozinha na tela, sem nada por cima (Yuri). */}
-      {st.phase !== "lobby" && !eventOpen && !diceOpen && !sceneOpen && !selectedCard && (
-        <CharacterCorner st={st} player={st.players.find((x: S) => x.id === me.id)} />
-      )}
-
-      {selectedCard && (
-        <CardSheet st={st} card={selectedCard} close={() => setSelectedCard(null)} onExit={requestExit}
-          targetId={targetId} setTargetId={setTargetId} target2Id={target2Id} setTarget2Id={setTarget2Id}
-          doAct={(type: string, extra: S) => { doAct(type, extra); setSelectedCard(null); }} />
-      )}
-
       {drawer && (
         <div className="fixed inset-0 z-50 flex items-end bg-black/60" role="dialog" aria-label={drawer === "menu" ? "Menu da mesa" : drawer === "mesa" ? "Conversa da mesa" : drawer === "biografia" ? "Biografia da partida" : "Regras"}
           onClick={() => setDrawer(null)}>
@@ -2499,12 +2500,21 @@ function PlayersStrip({ st, layout }: S) {
             <li key={p.id}
               className={`relative flex items-center gap-2 rounded-xl border-2 px-2 py-1 transition-all duration-500 ${isLowest ? "border-[#e0524a] bg-[#3a1512]" : isHighest ? "border-[var(--accent)] bg-[#241a08]" : "border-[var(--border)] bg-[var(--surface)]"} ${st.actorId === p.id ? "ring-2 ring-[#ffd94d]" : ""}`}>
               <span className="w-5 shrink-0 text-center text-[11px] font-bold text-[var(--dim)]">{i + 1}º</span>
-              <PawnFigure color={p.color} letter={p.name.slice(0, 1).toUpperCase()} className="h-8 shrink-0" />
+              {/* Lupinha da pista no ícone (Yuri): só aparece para
+                  quem sabe — eu mesmo, ou quem viu no confronto.
+                  TV e espectadores nunca veem. */}
+              <span className="relative shrink-0">
+                <PawnFigure color={p.color} letter={p.name.slice(0, 1).toUpperCase()} className="h-8" />
+                {p.proofKnown && (
+                  <span className="proof-known-badge" role="img"
+                    aria-label={`${p.name} carrega uma prova (só você sabe)`} title="Carrega uma prova — só você sabe">🔎</span>
+                )}
+              </span>
               <span className="min-w-0 flex-1 leading-tight">
                 <span className="block truncate text-[14px] font-bold">{p.name}</span>
                 <span className="block truncate text-[12px] italic text-[var(--dim)]">
                   {personalityLabel(p)} · {isLowest ? "⚠️ risco de prisão" : st.rooms[p.room]}
-                  {p.jailed ? " · ⛓" : ""}{p.silenced ? " · 🤐" : ""}{p.proofCount > 0 ? ` · 🔎${p.proofCount}` : ""}
+                  {p.jailed ? " · ⛓" : ""}{p.silenced ? " · 🤐" : ""}
                 </span>
               </span>
               {delta !== undefined && (
@@ -2921,74 +2931,103 @@ function ActionPanel({ st, doAct, busy, myTurn, hideRoom: _hideRoom, setHideRoom
   );
 }
 
-function Hand({ st, layout, identityOpen, setIdentityOpen, onCard, doAct }: S) {
+// Layout desenhado pelo Yuri (print anotado, "quero exatamente isso
+// aqui idêntico"): mapa em cima à esquerda; credibilidade e
+// discussão à direita em cima; embaixo do mapa o personagem
+// redondo no canto, a faixa das provas ao lado e as "minhas
+// cartas" curtas em fileira (selecionada com contorno verde);
+// à direita embaixo a carta selecionada inteira, o que ela faz,
+// com setas < > para trocar de carta.
+function IdentityStrip({ st, identityOpen, setIdentityOpen }: S) {
+  const me = st.me;
+  return (
+    <button type="button" aria-label={identityOpen ? "Esconder minha identidade" : "Ver minha identidade secreta"}
+      onClick={() => setIdentityOpen(!identityOpen)}
+      className="layout-identity-card identity-strip w-full px-3 py-1.5 text-left">
+      <span className="block font-display text-[10px] font-bold tracking-[.2em] text-[var(--accent)]">SUA IDENTIDADE SECRETA {identityOpen ? "(toque para esconder)" : "(toque para ver — só você)"}</span>
+      <span className="block truncate text-[15px] font-bold leading-tight">
+        {identityOpen ? `${ROLE_LABEL[me.role] ?? me.role}${me.accomplice && me.role !== "assassino" ? " + 🤝 Cúmplice" : me.accomplice ? " (também Cúmplice)" : ""}` : "🎭 Carta virada — só você vê"}
+      </span>
+    </button>
+  );
+}
+
+function BottomStrip({ st, selIdx, onSelect, showCharacter }: S) {
   const me = st.me;
   const discarding = st.phase === "descarte" && st.actorId === me.id;
+  const myPlayer = st.players.find((x: S) => x.id === me.id);
   return (
-    <section aria-label="Sua mão e sua ficha" className="hand-section mt-2">
-      <p className="layout-card personality-strip flex items-center gap-2 px-2.5 py-1.5"
-        aria-label={`Sua carta de personalidade: ${me.personality ?? ""}`}>
-        <span aria-hidden className="text-xl">{me.personalityInfo?.icon ?? "🎭"}</span>
-        <span className="min-w-0 flex-1 leading-tight">
-          <strong className="block truncate font-display text-[15px] font-black">{me.personality ?? "Convidado Misterioso"}</strong>
-          <span className="block truncate text-[12px] opacity-75">
-            {me.name} · em {st.rooms[me.room]}{me.cred !== null ? ` · ⭐ ${me.cred}` : " · Detetive"}
-            {me.personalityInfo?.phrase ? ` · ${me.personalityInfo.phrase}` : ""}
-          </span>
-        </span>
-        <PawnFigure color={me.color ?? "#c9a227"} letter={me.name.slice(0, 1).toUpperCase()} className="h-9 shrink-0" />
-      </p>
-      <button type="button" aria-label={identityOpen ? "Esconder minha identidade" : "Ver minha identidade secreta"}
-        onClick={() => setIdentityOpen(!identityOpen)}
-        className="layout-identity-card mt-1.5 w-full px-3 py-2 text-left">
-        <span className="block font-display text-[11px] font-bold tracking-[.2em] text-[var(--accent)]">SUA IDENTIDADE SECRETA {identityOpen ? "(toque para esconder)" : "(toque para ver — só você)"}</span>
-        <span className="block text-[17px] font-bold leading-tight">
-          {identityOpen ? `${ROLE_LABEL[me.role] ?? me.role}${me.accomplice && me.role !== "assassino" ? " + 🤝 Cúmplice" : me.accomplice ? " (também Cúmplice)" : ""}` : "🎭 Carta virada — só você vê"}
-        </span>
-      </button>
-      {me.proofs.length > 0 && (
-        <p className="mt-1.5 rounded-xl bg-[#17301f] px-3 py-2 text-[15px]">
-          🔎 Com você: <strong>{me.proofs.map((p: S) => p.name).join(", ")}</strong>. Entregue na interrogação por +1 ⭐.
+    <section aria-label="Personagem, provas e minhas cartas" className="bottom-strip">
+      <div className="bottom-character">
+        {showCharacter && myPlayer
+          ? <CharacterCorner st={st} player={myPlayer} inline />
+          : myPlayer && <CharacterFace player={myPlayer} mood="neutro" size={84} />}
+        <p className="bottom-character-name">
+          <strong style={{ color: me.color }}>{me.name}</strong>
+          <span>{me.personality ?? ""}{me.cred !== null ? ` · ⭐ ${me.cred}` : " · Detetive"}</span>
         </p>
-      )}
-      {st.proofsDelivered.length > 0 && (
-        <p className="mt-1.5 text-[14px] italic text-[var(--dim)]">
-          Provas com o Detetive: {st.proofsDelivered.map((p: S) => p.name).join(", ")}.
-        </p>
-      )}
-      <h3 className="mt-2.5 font-display text-[13px] font-bold tracking-wider text-[var(--accent)]">
-        {layout?.texts?.handTitle || DEFAULT_LAYOUT.texts.handTitle} — {me.hand.length} CARTA(S) {discarding && "· toque numa para descartar"}
-      </h3>
-      <div className="hand-cards mt-1 flex gap-1.5 overflow-x-auto pb-1.5">
-        {me.hand.map((card: S) => {
-          const blocked = me.canPlay[card.uid];
-          return (
-            <button key={card.uid} type="button" aria-label={`Carta ${card.name}`}
-              onClick={() => discarding ? doAct("discard", { uid: card.uid }) : onCard(card)}
-              className={`layout-card hand-card-btn flex-1 p-2.5 text-left shadow-lg ${card.def === "cumplice" ? "layout-card-dark" : ""}`}>
-              <span className="flex items-start justify-between gap-1">
-                <span className="font-display text-[14px] font-black leading-tight">{card.name}</span>
-                <span aria-hidden className="text-[13px]">{card.kind === "acao-resposta" ? "⚔️🛡️" : "⚔️"}</span>
-              </span>
-              <span className="mt-1 block text-[13.5px] leading-snug">{card.text}</span>
-              <span className="mt-1 block text-[10px] font-bold uppercase tracking-wide opacity-70">
-                {card.kind === "acao-resposta" ? "[Ação/Resposta]" : "[só Ação]"}{card.role ? ` · só ${card.role}` : ""}
-              </span>
-              {blocked && card.def !== "cumplice" && <span className="mt-0.5 block text-[11px] italic leading-tight">Guardada: não é do seu papel.</span>}
-            </button>
-          );
-        })}
-        {me.hand.length === 0 && <p className="italic text-[var(--dim)]">Mão vazia — você compra no fim da rodada.</p>}
       </div>
-      <p className="hand-hint text-[13px] italic text-[var(--dim)]">
-        ⚔️ Ação na sua vez · 🛡️ Resposta na discussão. 1 de cada por rodada.
-      </p>
+      <div className="bottom-main">
+        {/* Provas (Yuri): as que peguei ficam acesas, as que
+            faltam ficam escuras. Com quem cada prova está é
+            segredo — só aparece no confronto, no mesmo cômodo. */}
+        <p className="proofs-strip" role="status"
+          aria-label={`Provas: ${me.proofs.length} com você, ${st.proofsDelivered.length} com o Detetive, ${Math.max(0, (st.proofsTotal ?? 0) - me.proofs.length - st.proofsDelivered.length)} faltando`}>
+          <span className="proofs-strip-label">🔎 Provas</span>
+          <span className="proofs-strip-items">
+            {me.proofs.map((p: S) => (
+              <span key={p.id ?? p.name} className="proof-chip proof-chip-lit" title="Com você">{p.name}</span>
+            ))}
+            {st.proofsDelivered.map((p: S) => (
+              <span key={p.id ?? p.name} className="proof-chip proof-chip-delivered" title="Com o Detetive">🎩 {p.name}</span>
+            ))}
+            {Array.from({ length: Math.max(0, (st.proofsTotal ?? 0) - me.proofs.length - st.proofsDelivered.length) }).map((_, i) => (
+              <span key={`falta-${i}`} className="proof-chip proof-chip-dark" aria-hidden>🔎 ?</span>
+            ))}
+            {(st.proofsTotal ?? 0) === 0 && me.proofs.length === 0 && (
+              <span className="proofs-strip-empty">nenhuma ainda</span>
+            )}
+          </span>
+        </p>
+        <div className="my-cards" role="listbox" aria-label={discarding ? "Minhas cartas — escolha a que vai descartar" : "Minhas cartas"}>
+          {me.hand.map((card: S, i: number) => (
+            <button key={card.uid} type="button" role="option" aria-selected={i === selIdx}
+              aria-label={`Carta ${card.name}${i === selIdx ? " (selecionada)" : ""}`}
+              onClick={() => onSelect(i)}
+              className={`layout-card my-card ${i === selIdx ? "my-card-selected" : ""} ${card.def === "cumplice" ? "layout-card-dark" : ""}`}>
+              <span className="my-card-name">{card.name}</span>
+              <span className="my-card-kind">
+                {card.kind === "acao-resposta" ? "⚔️🛡️ ação/resposta" : "⚔️ só ação"}
+                {card.role ? ` · só ${card.role}` : ""}
+              </span>
+            </button>
+          ))}
+          {me.hand.length === 0 && (
+            <p className="my-cards-empty">Mão vazia — você compra no fim da rodada.</p>
+          )}
+        </div>
+      </div>
     </section>
   );
 }
 
-function CardSheet({ st, card, close, onExit, targetId, setTargetId, target2Id, setTarget2Id, doAct }: S) {
+function CardFullPanel({ st, selIdx, onSelect, targetId, setTargetId, target2Id, setTarget2Id, doAct }: S) {
   const me = st.me;
+  const hand: S[] = me.hand ?? [];
+  const idx = hand.length ? Math.min(Math.max(selIdx, 0), hand.length - 1) : 0;
+  const card = hand[idx];
+  const discarding = st.phase === "descarte" && st.actorId === me.id;
+  const step = (d: number) => {
+    if (!hand.length) return;
+    onSelect((idx + d + hand.length) % hand.length);
+  };
+  if (!card) {
+    return (
+      <section aria-label="Carta inteira" className="card-full-panel">
+        <p className="card-full-empty">Sem cartas na mão.</p>
+      </section>
+    );
+  }
   const blocked = me.canPlay[card.uid];
   const others = st.players.filter((p: S) => p.id !== me.id);
   const suspects = others.filter((p: S) => p.cred !== null);
@@ -2999,58 +3038,64 @@ function CardSheet({ st, card, close, onExit, targetId, setTargetId, target2Id, 
   const canResposta = !blocked && card.kind === "acao-resposta" && ((st.phase === "discussao" && st.actorId === me.id) || st.phase === "votacao");
   const targetOk = (!needTarget || targetId) && (!needTwo || (targetId && target2Id && targetId !== target2Id));
   return (
-    <div className="card-scene fixed inset-0 z-50 flex items-center justify-center" role="dialog" aria-label={`Carta ${card.name}`}>
-      <div className="card-sheet-panel max-h-[96%] w-full max-w-md overflow-y-auto p-4 pb-safe-offset-4">
-        <div className="layout-card card-sheet-card mx-auto max-w-sm p-4 text-center shadow-xl">
-          <p className="text-2xl" aria-hidden>{card.kind === "acao-resposta" ? "⚔️🛡️" : "⚔️"}</p>
-          <h3 className="font-display text-2xl font-black">{card.name}</h3>
-          <p className="mt-1 text-[17px] leading-snug">{card.text}</p>
-          <p className="mt-2 text-sm font-bold uppercase tracking-wide opacity-70">
+    <section aria-label={`Carta inteira: ${card.name}`} className="card-full-panel">
+      <button type="button" aria-label="Carta anterior" onClick={() => step(-1)}
+        className="card-full-arrow" disabled={hand.length < 2}>‹</button>
+      <div className="card-full-body">
+        <div className={`layout-card card-full-card ${card.def === "cumplice" ? "layout-card-dark" : ""}`}>
+          <p className="card-full-kind" aria-hidden>{card.kind === "acao-resposta" ? "⚔️🛡️" : "⚔️"}</p>
+          <h3 className="card-full-name">{card.name}</h3>
+          <p className="card-full-text">{card.text}</p>
+          <p className="card-full-tag">
             {card.kind === "acao-resposta" ? "[Ação/Resposta]" : "[só Ação]"}{card.role ? ` · só ${card.role}` : ""}
+            {hand.length > 1 ? ` · ${idx + 1}/${hand.length}` : ""}
           </p>
         </div>
-        {blocked && <p className="mt-3 rounded-lg bg-[#2c1714] px-3 py-2 text-[#f0b8b0]">{blocked}</p>}
-        {(needTarget || needTwo) && !blocked && (
-          <div className="mt-3 space-y-2">
-            <select aria-label="Jogador alvo da carta" value={targetId} onChange={(e) => setTargetId(e.target.value)}
-              className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[17px]">
+        {blocked && <p className="card-full-blocked">{blocked}</p>}
+        {(needTarget || needTwo) && !blocked && (canAcao || canResposta) && (
+          <div className="card-full-targets">
+            <select aria-label="Jogador alvo da carta" value={targetId} onChange={(e) => setTargetId(e.target.value)}>
               <option value="">{needTwo ? "Primeiro jogador…" : "Em quem usar?"}</option>
               {pool.map((p: S) => <option key={p.id} value={p.id}>{p.name} — {p.personality ?? ""}{p.cred !== null ? ` (⭐ ${p.cred})` : ""}</option>)}
             </select>
             {needTwo && (
-              <select aria-label="Segundo jogador alvo da carta" value={target2Id} onChange={(e) => setTarget2Id(e.target.value)}
-                className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[17px]">
+              <select aria-label="Segundo jogador alvo da carta" value={target2Id} onChange={(e) => setTarget2Id(e.target.value)}>
                 <option value="">Segundo jogador…</option>
                 {suspects.map((p: S) => <option key={p.id} value={p.id}>{p.name} (⭐ {p.cred})</option>)}
               </select>
             )}
           </div>
         )}
-        <div className="mt-3 flex gap-2">
-          <button type="button" disabled={!canAcao || !targetOk}
-            onClick={() => doAct("playCard", { uid: card.uid, mode: "acao", targetId: targetId || undefined, target2Id: target2Id || undefined })}
-            className="flex-1 rounded-full bg-[var(--accent)] px-3 py-2.5 font-display text-[15px] font-black text-[var(--on-accent)] disabled:opacity-40">
-            ⚔️ Usar como Ação
-          </button>
-          {card.kind === "acao-resposta" && (
-            <button type="button" disabled={!canResposta || !targetOk}
-              onClick={() => doAct("playCard", { uid: card.uid, mode: "resposta", targetId: targetId || undefined, target2Id: target2Id || undefined })}
-              className="flex-1 rounded-full bg-[var(--emerald)] px-3 py-2.5 font-display text-[15px] font-black text-white disabled:opacity-40">
-              🛡️ Como Resposta
+        <div className="card-full-actions">
+          {discarding ? (
+            <button type="button" onClick={() => doAct("discard", { uid: card.uid })}
+              className="card-full-use">
+              Descartar esta carta
             </button>
+          ) : (
+            <>
+              <button type="button" disabled={!canAcao || !targetOk}
+                onClick={() => doAct("playCard", { uid: card.uid, mode: "acao", targetId: targetId || undefined, target2Id: target2Id || undefined })}
+                className="card-full-use">
+                ⚔️ Usar como Ação
+              </button>
+              {card.kind === "acao-resposta" && (
+                <button type="button" disabled={!canResposta || !targetOk}
+                  onClick={() => doAct("playCard", { uid: card.uid, mode: "resposta", targetId: targetId || undefined, target2Id: target2Id || undefined })}
+                  className="card-full-use card-full-use-response">
+                  🛡️ Como Resposta
+                </button>
+              )}
+            </>
           )}
         </div>
-        <div className="card-scene-actions mt-3">
-          <button type="button" onClick={close} className="card-scene-ok">OK — voltar</button>
-          <button type="button" onClick={onExit} aria-label="Sair da mesa" className="card-scene-exit">sair</button>
-        </div>
-        {!canAcao && !canResposta && !blocked && (
-          <p className="mt-2 text-center text-[15px] italic text-[var(--dim)]">
-            Ação só na sua vez; Resposta na discussão. Guarde a carta por enquanto.
-          </p>
+        {!discarding && !canAcao && !canResposta && !blocked && (
+          <p className="card-full-hint">Ação só na sua vez; Resposta na discussão.</p>
         )}
       </div>
-    </div>
+      <button type="button" aria-label="Próxima carta" onClick={() => step(1)}
+        className="card-full-arrow" disabled={hand.length < 2}>›</button>
+    </section>
   );
 }
 
