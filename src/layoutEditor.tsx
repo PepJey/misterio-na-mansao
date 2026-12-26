@@ -1060,9 +1060,9 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
         <p style={{ fontSize: fs(12), color: "#f0b8b0", marginTop: 8 }}>Vermelho = risco de prisão no final.</p>
       </div>
       <div style={{ border: "1px solid var(--accent)", background: "var(--surface)", borderRadius: cfg.radius, padding: 12, alignSelf: "start" }}>
-        <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, color: "var(--accent)", fontSize: fs(14) }}>🗳️ SEU VOTO — FALE O PORQUÊ</p>
-        <p style={{ border: "1px solid var(--border)", background: "var(--bg)", borderRadius: cfg.radius, padding: "9px 11px", fontSize: fs(14), marginTop: 8 }}>Quem é o Assassino?</p>
-        <p style={{ border: "1px solid var(--border)", background: "var(--bg)", borderRadius: cfg.radius, padding: "9px 11px", fontSize: fs(14), marginTop: 6, color: "var(--dim)" }}>Porque… (use provas e cartas)</p>
+        <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, color: "var(--accent)", fontSize: fs(14) }}>🗳️ VOTAÇÃO FINAL — TELA GRANDE</p>
+        <p style={{ border: "1px solid var(--border)", background: "var(--bg)", borderRadius: cfg.radius, padding: "9px 11px", fontSize: fs(14), marginTop: 8 }}>Todos enfileirados, Detetive de costas — clique num jogador para votar</p>
+        <p style={{ border: "1px solid var(--border)", background: "var(--bg)", borderRadius: cfg.radius, padding: "9px 11px", fontSize: fs(14), marginTop: 6, color: "var(--dim)" }}>Fale o porquê e escreva a justificativa…</p>
         <span style={{ display: "block", textAlign: "center", marginTop: 9, background: "var(--accent)", color: "var(--on-accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(15) }}>Votar</span>
         <p style={{ fontStyle: "italic", fontSize: fs(12), color: "var(--dim)", marginTop: 7 }}>A mesa vota livre, mas o Detetive prende quem tiver menos credibilidade.</p>
       </div>

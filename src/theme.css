@@ -1191,6 +1191,13 @@ html, body { overflow-x: clip; }
 .landscape-compact .scene-cards .scene-played-card {
   max-height: calc(var(--land-h) * 0.72);
 }
+.landscape-compact .card-scene .confronto-holo { height: calc(var(--land-h) * 0.25); }
+.landscape-compact .card-scene-center:has(.confronto-actors) .scene-played-card {
+  max-height: calc(var(--land-h) * 0.5);
+}
+.landscape-compact .card-scene-center:has(.confronto-actors) .card-scene-explain {
+  min-height: 0; margin-top: .35rem;
+}
 /* Fundo das outras cenas também fechado: nada vaza de trás. */
 .dice-scene {
   background: radial-gradient(ellipse at center, rgba(16,26,19,.97), rgba(4,6,5,.99) 78%);
@@ -1607,6 +1614,29 @@ html, body { overflow-x: clip; }
   padding-block: .35rem; padding-inline: .6rem;
   font-size: clamp(13.5px, calc(var(--land-h) * .037), 17px); line-height: 1.15;
 }
+/* Pausa de intervenção e encontro cabendo na coluna direita
+   deitada, com o botão de passar/rolar visível. */
+.landscape-layout .intervention-panel,
+.landscape-layout .encounter-panel {
+  padding: .45rem .6rem; border-radius: .8rem;
+}
+.landscape-layout .intervention-panel > * + *,
+.landscape-layout .encounter-panel > * + * { margin-top: .3rem; }
+.landscape-layout .intervention-panel p,
+.landscape-layout .encounter-panel p {
+  font-size: clamp(12px, calc(var(--land-h) * .033), 15px); line-height: 1.16;
+}
+.landscape-layout .intervention-panel .italic {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.landscape-layout .intervention-panel .pause-hint { display: none; }
+.landscape-layout .intervention-panel .pause-waiting {
+  font-size: clamp(10.5px, calc(var(--land-h) * .029), 13px);
+}
+.landscape-layout .intervention-panel > p:first-child {
+  font-size: clamp(10px, calc(var(--land-h) * .027), 12.5px);
+}
+
 .landscape-layout .area-right > section[aria-label^="Painel de credibilidade"] {
   flex: 1 1 auto; min-height: 0; overflow: hidden;
   display: flex; flex-direction: column;
@@ -1942,7 +1972,7 @@ html, body { overflow-x: clip; }
 }
 .confronto-actor {
   margin: 0; display: flex; flex-direction: column; align-items: center;
-  gap: .35rem; min-width: 0;
+  gap: .1rem; min-width: 0;
   animation: confronto-in .7s cubic-bezier(.2,1.4,.4,1) both;
 }
 .confronto-actor-left { --from-x: -46px; }
@@ -1951,17 +1981,68 @@ html, body { overflow-x: clip; }
   from { opacity: 0; transform: translateX(var(--from-x, 0)) scale(.92); }
   to { opacity: 1; transform: none; }
 }
-.confronto-actor-img {
+/* Hologramas do confronto (Yuri): as duas fotos projetadas
+   frente a frente — translúcidas, tom de projeção, linhas de
+   varredura, tremida leve, feixe e base de luz embaixo, na cor
+   de cada jogador. */
+.confronto-holo {
+  position: relative; display: block;
   width: min(11.5rem, 36vw); aspect-ratio: 3 / 4;
+  border: 1px solid color-mix(in srgb, var(--holo, #7fd8e8) 75%, transparent);
+  border-radius: 1.1rem; overflow: hidden;
+  background: linear-gradient(180deg, rgba(127,216,232,.16), rgba(127,216,232,.04));
+  box-shadow: 0 0 26px color-mix(in srgb, var(--holo, #7fd8e8) 45%, transparent),
+    inset 0 0 34px rgba(127,216,232,.28);
+  animation: confronto-holo-flicker 3.4s steps(1) infinite;
+}
+.confronto-actor-img {
+  position: absolute; inset: 0; width: 100%; height: 100%;
   object-fit: cover; object-position: center 18%;
-  border: 3px solid var(--accent); border-radius: 1.1rem;
-  box-shadow: 0 18px 44px rgba(0,0,0,.7), 0 0 34px rgba(158,43,37,.35);
+  opacity: .86;
+  filter: saturate(.72) contrast(1.08) brightness(1.12) hue-rotate(-8deg)
+    drop-shadow(0 0 10px rgba(127,216,232,.55));
   animation: confronto-pulse 2.2s ease-in-out infinite;
 }
 .confronto-actor-right .confronto-actor-img { transform: scaleX(-1); }
+.confronto-holo-lines {
+  position: absolute; inset: 0; pointer-events: none;
+  background: repeating-linear-gradient(180deg,
+    rgba(190,240,255,.20) 0 1px, transparent 1px 4px);
+  mix-blend-mode: screen;
+}
+.confronto-holo-scan {
+  position: absolute; left: 0; right: 0; height: 22%; top: -24%;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent, rgba(190,240,255,.34), transparent);
+  animation: confronto-holo-scan 2.6s linear infinite;
+}
+@keyframes confronto-holo-scan {
+  from { top: -24%; } to { top: 104%; }
+}
+@keyframes confronto-holo-flicker {
+  0%, 100% { opacity: 1; }
+  7% { opacity: .82; } 8% { opacity: 1; }
+  43% { opacity: .9; } 44% { opacity: 1; }
+  71% { opacity: .78; transform: translateX(1px); } 72% { opacity: 1; transform: none; }
+}
+.confronto-holo-beam {
+  display: block; width: 72%; height: 1.15rem; margin-top: -2px;
+  background: linear-gradient(180deg,
+    color-mix(in srgb, var(--holo, #7fd8e8) 42%, transparent), transparent);
+  clip-path: polygon(6% 0, 94% 0, 100% 100%, 0 100%);
+  filter: blur(1px);
+}
+.confronto-holo-base {
+  display: block; width: 88%; height: .55rem; margin-top: -.3rem;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center,
+    color-mix(in srgb, var(--holo, #7fd8e8) 80%, white) 0%,
+    color-mix(in srgb, var(--holo, #7fd8e8) 38%, transparent) 55%, transparent 75%);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--holo, #7fd8e8) 65%, transparent);
+}
 @keyframes confronto-pulse {
-  0%, 100% { filter: brightness(1) saturate(1.05); }
-  50% { filter: brightness(1.14) saturate(1.2); }
+  0%, 100% { filter: saturate(.72) contrast(1.08) brightness(1.1) hue-rotate(-8deg) drop-shadow(0 0 10px rgba(127,216,232,.5)); }
+  50% { filter: saturate(.82) contrast(1.12) brightness(1.22) hue-rotate(-8deg) drop-shadow(0 0 16px rgba(127,216,232,.75)); }
 }
 .confronto-actor-fallback {
   display: flex; align-items: center; justify-content: center;
@@ -1995,14 +2076,14 @@ html, body { overflow-x: clip; }
   from { opacity: 0; transform: scale(.4) rotate(-14deg); }
   to { opacity: 1; transform: none; }
 }
-.confronto-actors-small .confronto-actor-img { width: min(7.5rem, 30vw); border-radius: .9rem; }
+.confronto-actors-small .confronto-holo { width: min(7.5rem, 30vw); border-radius: .9rem; }
 .confronto-actors-small .confronto-actor figcaption strong { font-size: 1rem; }
 .confronto-actors-small .confronto-actor figcaption small { font-size: .8rem; }
 .confronto-actors-small .confronto-vs { font-size: 1.4rem; }
-.landscape-compact .confronto-actor-img {
+.landscape-compact .confronto-holo {
   width: auto; height: calc(var(--land-h) * 0.34); aspect-ratio: 3 / 4;
 }
-.landscape-compact .confronto-actors-small .confronto-actor-img {
+.landscape-compact .confronto-actors-small .confronto-holo {
   height: calc(var(--land-h) * 0.26);
 }
 .landscape-compact .card-scene-center { overflow-y: auto; justify-content: flex-start; }
@@ -2044,4 +2125,193 @@ html, body { overflow-x: clip; }
 .character-face-vitoria { box-shadow: 0 0 0 3px rgba(201,162,39,.55), 0 12px 30px rgba(0,0,0,.6); }
 @media (prefers-reduced-motion: reduce) {
   .confronto-actor, .confronto-vs, .confronto-actor-img { animation: none; }
+}
+
+/* ================================================================
+   Carta jogada dizendo em quem foi usada (Yuri): alvo grande na
+   própria carta, quem usou em cima, em quem logo abaixo do nome.
+   ================================================================ */
+.card-scene-target {
+  margin-top: .35rem;
+  font-family: var(--font-display); font-weight: 900;
+  font-size: clamp(1.05rem, 4.5vw, 1.45rem); line-height: 1.15;
+  color: var(--accent); text-wrap: balance;
+}
+.scene-cards-dupla .card-scene-target { font-size: clamp(.95rem, 3.8vw, 1.2rem); }
+
+/* ================================================================
+   Votação final na tela grande (Yuri): arte do salão com o
+   Detetive de costas olhando a fileira; todos os jogadores
+   enfileirados no palco, vota clicando neles. Menor
+   credibilidade com risco vermelho — é quem o Detetive prende.
+   ================================================================ */
+.voting-scene {
+  overflow: hidden; background: #070b08; color: #f5ecd2;
+  animation: scene-darken .4s ease-out both;
+}
+.voting-scene-embedded {
+  position: relative; height: 100%; min-height: min(78vh, 52rem);
+  border-radius: 1rem; border: 1px solid var(--border);
+}
+.voting-scene-bg {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; object-position: center 32%;
+}
+.voting-scene-shade {
+  position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(4,6,5,.72) 0%, rgba(4,6,5,0) 26%,
+    rgba(4,6,5,0) 52%, rgba(4,6,5,.82) 100%);
+}
+.voting-scene-inner {
+  position: relative; height: 100%; min-height: 0;
+  display: flex; flex-direction: column;
+  padding: .8rem 1rem calc(.8rem + env(safe-area-inset-bottom, 0px));
+  gap: .5rem;
+}
+.voting-scene-head {
+  display: flex; align-items: flex-start; gap: .8rem; flex: none;
+  text-shadow: 0 2px 10px rgba(0,0,0,.9);
+}
+.voting-scene-kicker {
+  font-family: var(--font-display); font-weight: 900; font-size: .8rem;
+  letter-spacing: .35em; color: var(--accent);
+}
+.voting-scene-title {
+  font-weight: 900; line-height: 1.02;
+  font-size: clamp(1.7rem, 6vw, 3.2rem); color: #f5ecd2;
+}
+.voting-scene-sub { font-size: clamp(.95rem, 2.6vw, 1.2rem); font-style: italic; color: #efe3c8; }
+.voting-scene-close {
+  flex: none; margin-left: auto; min-height: 44px;
+  padding: .5rem .9rem; border-radius: 9999px;
+  border: 2px solid var(--accent); background: rgba(20,14,4,.88);
+  color: var(--accent); font-family: var(--font-display); font-weight: 900;
+}
+/* Fileira no palco sem tapar o Detetive: ele fica de costas em
+   primeiro plano, olhando para os jogadores enfileirados. */
+.voting-lineup {
+  flex: none; height: min(56dvh, 33rem); min-height: 0;
+  display: flex; align-items: flex-end; justify-content: center;
+  gap: clamp(.35rem, 1.4vw, 1rem);
+  padding: 0 clamp(0rem, 4vw, 4rem);
+}
+.voting-suspect {
+  flex: 1 1 0; min-width: 0; max-width: 12rem; height: 100%;
+  display: flex; flex-direction: column; justify-content: flex-end;
+  background: none; border: none; padding: 0; cursor: default;
+  color: inherit; text-align: center;
+  animation: voting-rise .55s ease-out both;
+  transition: transform .18s ease;
+}
+@keyframes voting-rise {
+  from { opacity: 0; transform: translateY(26px); }
+  to { opacity: 1; transform: none; }
+}
+.voting-suspect-clickable { cursor: pointer; }
+.voting-suspect-clickable:hover, .voting-suspect-clickable:focus-visible {
+  transform: translateY(-6px);
+}
+.voting-suspect-sel { transform: translateY(-8px) scale(1.03); }
+.voting-suspect-frame {
+  position: relative; flex: 1 1 auto; min-height: 0; width: 100%;
+  border: 3px solid var(--border); border-radius: .9rem .9rem .4rem .4rem;
+  overflow: hidden; background: #14100a;
+  box-shadow: 0 18px 38px rgba(0,0,0,.72);
+}
+.voting-suspect-img {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; object-position: center 18%;
+}
+.voting-suspect-fallback {
+  position: absolute; inset: 0; display: grid; place-items: center; font-size: 3rem;
+}
+.voting-suspect-sel .voting-suspect-frame {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px var(--accent), 0 22px 44px rgba(0,0,0,.8), 0 0 44px rgba(201,162,39,.55);
+}
+.voting-suspect-lowest .voting-suspect-frame {
+  box-shadow: 0 0 0 2px rgba(224,82,74,.85), 0 18px 38px rgba(0,0,0,.72), 0 0 34px rgba(224,82,74,.4);
+}
+.voting-suspect-tally, .voting-suspect-voted, .voting-suspect-risk {
+  position: absolute; z-index: 2;
+  font-family: var(--font-display); font-weight: 900; font-size: .8rem;
+  padding: .16rem .5rem; border-radius: 9999px; line-height: 1.25;
+  text-shadow: none; white-space: nowrap;
+}
+.voting-suspect-tally { top: .4rem; right: .4rem; background: var(--accent); color: var(--on-accent); }
+.voting-suspect-voted { top: .4rem; left: .4rem; background: rgba(23,48,31,.92); color: #b7e4c7; }
+.voting-suspect-risk { bottom: .4rem; left: 50%; transform: translateX(-50%); background: rgba(58,21,18,.94); color: #f0b8b0; }
+.voting-suspect-plate {
+  flex: none; margin-top: .4rem; padding: .35rem .4rem .45rem;
+  border-radius: .6rem; background: rgba(10,8,5,.86);
+  border: 1px solid rgba(201,162,39,.35);
+  display: flex; flex-direction: column; line-height: 1.15; min-width: 0;
+}
+.voting-suspect-plate strong {
+  font-family: var(--font-display); font-weight: 900;
+  font-size: clamp(.92rem, 2.6vw, 1.25rem);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.voting-suspect-plate small {
+  font-style: italic; color: #d8c9a3; font-size: clamp(.68rem, 1.9vw, .85rem);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.voting-suspect-cred { font-family: var(--font-display); font-weight: 900; font-size: clamp(.95rem, 2.6vw, 1.3rem); }
+.voting-scene-foot {
+  flex: none; margin-top: auto; border-radius: 1rem; padding: .65rem .85rem;
+  background: rgba(8,10,8,.9); border: 1px solid rgba(201,162,39,.4);
+  box-shadow: 0 16px 40px rgba(0,0,0,.6);
+}
+.voting-scene-status { font-size: clamp(1rem, 2.8vw, 1.3rem); font-weight: 700; line-height: 1.25; }
+.voting-votes {
+  display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .45rem;
+  max-height: 5.2rem; overflow-y: auto; overscroll-behavior: contain;
+}
+.voting-votes li {
+  border-radius: 9999px; padding: .22rem .65rem;
+  background: rgba(36,26,8,.95); border: 1px solid rgba(201,162,39,.45);
+  font-size: .92rem; line-height: 1.3;
+}
+.voting-scene-row { display: flex; gap: .6rem; margin-top: .55rem; }
+.voting-scene-reason {
+  flex: 1 1 auto; min-width: 0; min-height: 48px;
+  border-radius: .8rem; border: 2px solid var(--border);
+  background: #0d0f0c; color: #f5ecd2; padding: .6rem .8rem; font-size: 1.05rem;
+}
+.voting-scene-btn {
+  min-height: 48px; padding: .65rem 1.2rem; border-radius: .8rem;
+  background: var(--accent); color: var(--on-accent);
+  font-family: var(--font-display); font-weight: 900; font-size: 1.05rem;
+}
+.voting-scene-btn:disabled { opacity: .4; }
+.voting-scene-btn-ghost { background: transparent; border: 2px solid var(--border); color: #f5ecd2; }
+.voting-scene-btn-arrest { margin-top: .55rem; width: 100%; background: #9e2b25; color: #fff; }
+.voting-scene-rule { margin-top: .5rem; font-size: .92rem; font-style: italic; color: #d8c9a3; line-height: 1.3; }
+/* Telefone em pé: fileira em duas linhas, ninguém some. */
+@media (orientation: portrait) and (max-width: 700px) {
+  .voting-lineup { flex-wrap: wrap; align-content: flex-end; padding: 0; }
+  .voting-suspect { flex: 1 1 29%; max-width: 33%; height: auto; }
+  .voting-suspect-frame { flex: none; aspect-ratio: 3 / 3.6; }
+  .voting-scene-vote { flex-direction: column; }
+  .voting-scene-vote .voting-scene-btn { width: 100%; }
+}
+/* Telefone deitado (altura curta): título e rodapé enxutos,
+   fileira manda na tela. */
+.landscape-compact .voting-scene-inner { padding: .45rem .8rem; gap: .35rem; }
+.landscape-compact .voting-scene-title { font-size: clamp(1.3rem, calc(var(--land-h) * 0.075), 2.2rem); }
+.landscape-compact .voting-scene-sub { font-size: .92rem; }
+.landscape-compact .voting-scene-foot { padding: .45rem .7rem; }
+.landscape-compact .voting-scene-status { font-size: 1rem; }
+.landscape-compact .voting-scene-rule { display: none; }
+.landscape-compact .voting-votes { max-height: 3.4rem; }
+.landscape-compact .voting-lineup { height: calc(var(--land-h) * 0.52); }
+@media (orientation: portrait) and (max-width: 700px) {
+  .voting-lineup { height: auto; flex: 1 1 auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voting-scene, .voting-suspect { animation: none; }
+  .voting-suspect { transition: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .confronto-holo, .confronto-holo-scan, .confronto-actor-img { animation: none; }
 }

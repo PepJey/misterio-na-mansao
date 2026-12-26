@@ -246,12 +246,41 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
   // runBots: assinatura parada 8 vezes ou 300 passos, para.
   let botTimer: ReturnType<typeof setTimeout> | null = null;
   let nextBotDelay = 1300;
+  // Carta limpa na tela antes do rebate (Yuri): o robô só rebate
+  // depois que a carta jogada foi vista e explicada — aí as duas
+  // aparecem lado a lado. Mesmo tempo da cena da carta na tela.
+  const rebateDelay = () => {
+    const cards: S[] = hostSt?.lastScene?.cards ?? [];
+    const readMs = Math.min(5200, 2400
+      + cards.reduce((n: number, c: S) => n + String(c.text ?? "").length, 0) * 34);
+    return 1250 + readMs + 1200;
+  };
   let botSteps = 0;
   let botLastSig = "";
   let botSame = 0;
+  let scheduledRebateSeq = 0;
+  let scheduledCardSeq = 0;
   function scheduleBots() {
-    if (botTimer || !session || session.role !== "host" || !hostSt) return;
-    const delay = hostSt.rebate ? 4600 : nextBotDelay;
+    if (!session || session.role !== "host" || !hostSt) return;
+    // Intervenção no meio da vez do robô: a carta limpa (e o
+    // rebate, quando houver) entra na fila antes do próximo passo
+    // do robô — ele espera a cena, um passo de cada vez.
+    const rebateSeq = hostSt.rebate?.seq ?? 0;
+    const cardSeq = hostSt.lastScene?.cards?.length ? hostSt.lastScene.seq : 0;
+    if (botTimer) {
+      const fresh = (rebateSeq && rebateSeq !== scheduledRebateSeq)
+        || (cardSeq && cardSeq !== scheduledCardSeq);
+      if (!fresh) return;
+      clearTimeout(botTimer);
+      botTimer = null;
+      nextBotDelay = rebateDelay();
+    }
+    const freshCard = !!cardSeq && cardSeq !== scheduledCardSeq;
+    scheduledRebateSeq = rebateSeq;
+    scheduledCardSeq = cardSeq;
+    const delay = hostSt.rebate || freshCard ? Math.max(nextBotDelay, rebateDelay())
+      : hostSt.turnStep === "encontro" ? Math.max(nextBotDelay, 5400)
+      : nextBotDelay;
     nextBotDelay = 1300;
     botTimer = setTimeout(() => {
       botTimer = null;
@@ -267,12 +296,25 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
       try { did = botStep(hostSt); } catch { did = false; }
       if (!did) { botSteps = 0; botSame = 0; botLastSig = ""; return; }
       if (hostSt.rebate) {
-        nextBotDelay = 4600;
+        nextBotDelay = rebateDelay();
+      } else if (hostSt.turnStep === "encontro") {
+        // Robô contra robô organizado (Yuri): entrou no cômodo
+        // ocupado, a explicação do encontro fica na tela (peão
+        // entrando + o que está valendo) e só depois ele rola.
+        // Se investigou a prova antes, espera a cena da pista
+        // terminar também — nada de dado por cima de dado.
+        const pistaNova = (hostSt.lastDice?.seq ?? 0) !== prevDiceSeq
+          && hostSt.lastDice?.kind === "pista";
+        nextBotDelay = pistaNova ? 9800 : 5400;
+      } else if ((hostSt.lastScene?.seq ?? 0) !== prevSceneSeq && hostSt.lastScene?.cards?.length) {
+        // Carta do robô limpa na tela (ou rebate lado a lado)
+        // antes do próximo passo.
+        nextBotDelay = rebateDelay();
       } else if ((hostSt.lastDice?.seq ?? 0) !== prevDiceSeq) {
         const kind = hostSt.lastDice?.kind;
         nextBotDelay = kind === "pista" ? 5400 : kind === "movimento" ? 3700 : 4600;
       } else if ((hostSt.lastScene?.seq ?? 0) !== prevSceneSeq) {
-        nextBotDelay = 3900;
+        nextBotDelay = 4600;
       } else {
         const tiles = tilesFor(hostSt);
         let moved = 0;

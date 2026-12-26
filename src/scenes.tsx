@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { characterImg } from "./characters";
+import { votacaoImg as votacaoFundo } from "./assets";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type S = any;
@@ -43,21 +44,34 @@ export function AnimatedTitle({ text, className }: S) {
 // Quem está confrontando (Yuri): os dois personagens frente a
 // frente, imagem realista, nome do jogador e personalidade —
 // expressão de confronto (aproxima, brilho vermelho/dourado).
-export function ConfrontoActors({ actors, small }: S) {
+export function ConfrontoActors({ actors, small, versus = true }: S) {
   const list = (actors ?? []).filter(Boolean);
   if (list.length < 2) return null;
   return (
     <div className={`confronto-actors ${small ? "confronto-actors-small" : ""}`}
-      role="img" aria-label={`Confronto: ${list[0].name}, ${list[0].personality ?? ""}, contra ${list[1].name}, ${list[1].personality ?? ""}`}>
+      role="img" aria-label={versus
+        ? `Confronto: ${list[0].name}, ${list[0].personality ?? ""}, contra ${list[1].name}, ${list[1].personality ?? ""}`
+        : `${list[0].name} usou a carta em ${list[1].name}`}>
       {list.slice(0, 2).map((a: S, i: number) => (
         <Fragment key={i}>
-          {i > 0 && <span className="confronto-vs font-display" aria-hidden>⚔️<small>VS</small></span>}
+          {i > 0 && (versus
+            ? <span className="confronto-vs font-display" aria-hidden>⚔️<small>VS</small></span>
+            : <span className="confronto-vs font-display" aria-hidden>🎯<small>EM</small></span>)}
           <figure className={`confronto-actor ${i === 0 ? "confronto-actor-left" : "confronto-actor-right"}`}
-            style={{ animationDelay: `${i * 0.35}s` }}>
-            {characterImg(a.personality)
-              ? <img src={characterImg(a.personality)} alt={`${a.name} — ${a.personality ?? ""}`}
-                  className="confronto-actor-img" style={{ borderColor: a.color }} />
-              : <span className="confronto-actor-img confronto-actor-fallback" aria-hidden>🎭</span>}
+            style={{ animationDelay: `${i * 0.35}s`, ["--holo" as string]: a.color }}>
+            {/* Holograma (Yuri): a foto do personagem projetada,
+                frente a frente com a do outro — translúcida, com
+                linhas de projeção, brilho e base de luz. */}
+            <span className="confronto-holo">
+              {characterImg(a.personality)
+                ? <img src={characterImg(a.personality)} alt={`${a.name} — ${a.personality ?? ""}`}
+                    className="confronto-actor-img" />
+                : <span className="confronto-actor-img confronto-actor-fallback" aria-hidden>🎭</span>}
+              <span className="confronto-holo-lines" aria-hidden />
+              <span className="confronto-holo-scan" aria-hidden />
+            </span>
+            <span className="confronto-holo-beam" aria-hidden />
+            <span className="confronto-holo-base" aria-hidden />
             <figcaption>
               <strong style={{ color: a.color }}>{a.name}</strong>
               <small>{a.personality ?? ""}</small>
@@ -77,7 +91,10 @@ export function SceneOverlay({ scene, onClose }: S) {
   useEffect(() => {
     setStage("carta");
     if (!cards.length) {
-      const t = setTimeout(() => closeRef.current(), 3200);
+      // Título com explicação (rodada: quem puxa o Evento) fica
+      // tempo de ler antes de sumir — um passo de cada vez.
+      const ms = scene.text ? Math.min(6500, 3600 + String(scene.text).length * 22) : 3200;
+      const t = setTimeout(() => closeRef.current(), ms);
       return () => clearTimeout(t);
     }
     const readMs = Math.min(5200, 2400
@@ -92,7 +109,7 @@ export function SceneOverlay({ scene, onClose }: S) {
     const dupla = cards.length > 1;
     return (
       <div className="card-scene fixed inset-0 z-40" role="dialog" aria-modal="true"
-        aria-label={`${scene.title}. ${scene.subtitle}. ${cards.map((c: S) => `${c.byName}: ${c.name}. ${c.text}`).join(" ")}`}>
+        aria-label={`${scene.title}. ${scene.subtitle}. ${cards.map((c: S) => `${c.byName} usou ${c.name}${c.targetName ? ` em ${c.targetName}` : " sem jogador alvo"}${c.target2Name ? ` e em ${c.target2Name}` : ""}. ${c.text}`).join(" ")}`}>
         <div className="card-scene-center">
           <p className="scene-cards-kicker font-display text-sm font-black tracking-[.3em] text-[var(--accent)]">
             {scene.kind === "rebate" ? "⚔️ REBATE — AS DUAS LADO A LADO"
@@ -100,7 +117,7 @@ export function SceneOverlay({ scene, onClose }: S) {
               : "🎴 CARTA NA MESA"}
             {scene.room ? ` · ${String(scene.room).toUpperCase()}` : ""}
           </p>
-          <ConfrontoActors actors={scene.actors} />
+          <ConfrontoActors actors={scene.actors} versus={scene.kind === "rebate" || !!scene.confronto} />
           <div className={`scene-cards ${dupla ? "scene-cards-dupla" : ""}`}>
             {cards.map((c: S, i: number) => (
               <Fragment key={`${c.byId}-${c.def}-${i}`}>
@@ -115,6 +132,11 @@ export function SceneOverlay({ scene, onClose }: S) {
                     {c.kind === "acao-resposta" ? " · ⚔️🛡️" : " · ⚔️"}
                   </p>
                   <h2 className="card-scene-name">{c.name}</h2>
+                  <p className="card-scene-target">
+                    {c.targetName
+                      ? <>🎯 em <strong>{c.targetName}</strong>{c.target2Name ? <> e em <strong>{c.target2Name}</strong></> : null}</>
+                      : "🎯 sem jogador alvo"}
+                  </p>
                   <div className={`card-scene-explain ${stage === "carta" ? "is-waiting" : "is-shown"}`}
                     aria-hidden={stage === "carta"}>
                     <p className="card-scene-text">{c.text}</p>
@@ -151,6 +173,9 @@ export function SceneOverlay({ scene, onClose }: S) {
       <p className="scene-overlay-subtitle font-display font-black tracking-wide text-[var(--accent)]">
         <AnimatedTitle text={scene.subtitle} />
       </p>
+      {scene.text && (
+        <p className="scene-overlay-text mt-3 max-w-xl text-lg italic leading-snug text-[#efe3c8]">{scene.text}</p>
+      )}
       <button type="button" onClick={onClose} aria-label="OK, voltar à mesa"
         className="scene-overlay-btn card-scene-ok mt-6">
         OK
@@ -715,5 +740,156 @@ export function ChatTabs({ st, mode, busy, onSendPlayer, onSendSpectator }: S) {
         </p>
       )}
     </div>
+  );
+}
+
+// ================================================================
+// Votação final na tela grande (Yuri): arte com todos os
+// jogadores enfileirados no palco, o Detetive de costas olhando
+// para eles, e a gente vota clicando no jogador. A justificativa
+// é falada na mesa e escrita aqui; a mesa vota livre, mas o
+// Detetive prende a menor credibilidade (empate, ele escolhe
+// clicando num dos empatados). Na TV a mesma cena, sem votar,
+// mostrando os votos e os porquês conforme chegam.
+// ================================================================
+export function VotingScene({ st, me, doAct, busy, tv, embedded, onClose }: S) {
+  const [selected, setSelected] = useState("");
+  const [reason, setReason] = useState("");
+  const suspects: S[] = st.players.filter((p: S) => p.cred !== null);
+  const detectiveP = st.players.find((p: S) => p.id === st.detectiveId);
+  const lowest = suspects.length ? Math.min(...suspects.map((p: S) => p.cred)) : null;
+  const tally: Record<string, number> = {};
+  for (const v of Object.values(st.votes ?? {}) as S[]) tally[v.targetId] = (tally[v.targetId] ?? 0) + 1;
+  const myVote = me ? st.votes?.[me.id] : null;
+  const arrestTie: string[] = st.arrestTie ?? [];
+  const canVote = !tv && me && st.phase === "votacao" && !myVote && !me.silenced && !arrestTie.length;
+  const canArrest = !tv && me && st.phase === "votacao" && arrestTie.length > 0 && me.id === st.detectiveId;
+  const pending = suspects.filter((p: S) => !p.silenced && !st.votes?.[p.id]);
+  const selectedP = suspects.find((p: S) => p.id === selected);
+  const clickSuspect = (p: S) => {
+    if (canVote) setSelected(p.id);
+    else if (canArrest && arrestTie.includes(p.id)) setSelected(p.id);
+  };
+  const status = st.phase === "votacaoEvento"
+    ? !st.voteEvent
+      ? `${detectiveP?.name ?? "O Detetive"}, de costas para nós, puxa e lê o Evento da votação.`
+      : `${st.players.find((p: S) => p.id === st.voteEvent.deciderId)?.name ?? "Alguém"} decide se o Evento da votação vale.`
+    : arrestTie.length
+      ? `Empate na menor credibilidade (${lowest}): ${detectiveP?.name ?? "o Detetive"} escolhe quem prender, clicando num dos empatados.`
+      : tv
+        ? `A mesa vota clicando nos jogadores. ${detectiveP?.name ?? "O Detetive"} observa de costas — e prende quem tiver menos credibilidade.`
+        : myVote
+          ? `Seu voto foi em ${suspects.find((p: S) => p.id === myVote.targetId)?.name ?? "alguém"}. ${pending.length ? `Falta votar: ${pending.map((p: S) => p.name).join(", ")}.` : "Todos votaram."}`
+          : me?.silenced
+            ? "🤐 Silêncio Forçado: você não pode votar, porque não pode falar o porquê."
+            : "Clique num jogador da fileira para votar nele — e fale o porquê.";
+  return (
+    <section
+      className={`voting-scene ${embedded ? "voting-scene-embedded" : "fixed inset-0 z-30"}`}
+      role="dialog" aria-label="Votação final: todos os jogadores enfileirados, o Detetive de costas olhando. Clique num jogador para votar.">
+      <img src={votacaoFundo} alt="" aria-hidden className="voting-scene-bg" />
+      <div className="voting-scene-shade" aria-hidden />
+      <div className="voting-scene-inner">
+        <header className="voting-scene-head">
+          <div className="min-w-0">
+            <p className="voting-scene-kicker">🗳️ A MESA DECIDE</p>
+            <h2 className="voting-scene-title font-display">
+              <AnimatedTitle text="VOTAÇÃO FINAL" />
+            </h2>
+            <p className="voting-scene-sub">Quem é o Assassino? {detectiveP ? <>🕵️ <strong>{detectiveP.name}</strong>, o Detetive, olha de costas para a fileira.</> : null}</p>
+          </div>
+          {!tv && onClose && (
+            <button type="button" onClick={onClose} aria-label="Ver a mesa e minhas cartas"
+              className="voting-scene-close">🂡 Mesa/cartas</button>
+          )}
+        </header>
+
+        <div className="voting-lineup" role="group" aria-label="Jogadores enfileirados para votar">
+          {suspects.map((p: S, i: number) => {
+            const img = characterImg(p.personality);
+            const isLowest = p.cred === lowest;
+            const clickable = canVote || (canArrest && arrestTie.includes(p.id));
+            const voted = !!st.votes?.[p.id];
+            return (
+              <button key={p.id} type="button" disabled={!clickable || busy}
+                onClick={() => clickSuspect(p)}
+                aria-pressed={selected === p.id}
+                aria-label={canArrest
+                  ? `Prender ${p.name}, ${p.personality ?? ""}, credibilidade ${p.cred}`
+                  : `Votar em ${p.name}, ${p.personality ?? ""}, credibilidade ${p.cred}${isLowest ? ", menor credibilidade: o Detetive prende" : ""}`}
+                className={`voting-suspect ${selected === p.id ? "voting-suspect-sel" : ""} ${isLowest ? "voting-suspect-lowest" : ""} ${clickable ? "voting-suspect-clickable" : ""}`}
+                style={{ animationDelay: `${i * 0.12}s` }}>
+                <span className="voting-suspect-frame" style={{ borderColor: p.color }}>
+                  {img
+                    ? <img src={img} alt={`${p.name} — ${p.personality ?? ""}`} className="voting-suspect-img" />
+                    : <span className="voting-suspect-fallback" aria-hidden>🎭</span>}
+                  {tally[p.id] ? <span className="voting-suspect-tally" aria-label={`${tally[p.id]} voto(s)`}>🗳️ {tally[p.id]}</span> : null}
+                  {voted && <span className="voting-suspect-voted" aria-hidden>✓ votou</span>}
+                  {isLowest && <span className="voting-suspect-risk">⚠️ menor ⭐</span>}
+                </span>
+                <span className="voting-suspect-plate">
+                  <strong style={{ color: p.color }}>{p.name}</strong>
+                  <small>{p.personality ?? ""}{p.jailed ? " · ⛓ preso" : ""}{p.silenced ? " · 🤐 silêncio" : ""}</small>
+                  <span className="voting-suspect-cred">⭐ {p.cred}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="voting-scene-foot">
+          <p className="voting-scene-status" role="status">{status}</p>
+          {Object.keys(st.votes ?? {}).length > 0 && (
+            <ul className="voting-votes" aria-label="Votos dados e os porquês">
+              {(Object.entries(st.votes ?? {}) as [string, S][]).map(([voterId, v]) => {
+                const voter = st.players.find((p: S) => p.id === voterId);
+                const target = st.players.find((p: S) => p.id === v.targetId);
+                return (
+                  <li key={voterId}>
+                    <strong>{voter?.name}</strong> → <strong>{target?.name}</strong>
+                    {v.reason ? <span> — “{v.reason}”</span> : null}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {st.phase === "votacaoEvento" && !st.voteEvent && !tv && me?.id === st.detectiveId && (
+            <button type="button" className="voting-scene-btn" disabled={busy}
+              onClick={() => doAct("drawEvent")}>🎴 Puxar o Evento da votação</button>
+          )}
+          {st.phase === "votacaoEvento" && st.voteEvent?.step === "decisao" && !tv && me?.id === st.voteEvent.deciderId && (
+            <div className="voting-scene-row">
+              <button type="button" className="voting-scene-btn flex-1" disabled={busy}
+                onClick={() => doAct("voteEventDecision", { apply: true })}>O Evento vale!</button>
+              <button type="button" className="voting-scene-btn voting-scene-btn-ghost flex-1" disabled={busy}
+                onClick={() => doAct("voteEventDecision", { apply: false })}>Não vale</button>
+            </div>
+          )}
+          {canVote && (
+            <div className="voting-scene-row voting-scene-vote">
+              <input aria-label="Por que você vota nessa pessoa" value={reason}
+                onChange={(e) => setReason(e.target.value)} maxLength={280}
+                placeholder={selectedP ? `Fale o porquê e escreva: voto em ${selectedP.name} porque…` : "Clique num jogador, fale o porquê e escreva aqui…"}
+                className="voting-scene-reason" />
+              <button type="button" className="voting-scene-btn" disabled={busy || !selected || !reason.trim()}
+                onClick={() => doAct("vote", { targetId: selected, reason: reason.trim() })}>
+                🗳️ Votar{selectedP ? ` em ${selectedP.name}` : ""}
+              </button>
+            </div>
+          )}
+          {canArrest && (
+            <button type="button" className="voting-scene-btn voting-scene-btn-arrest"
+              disabled={busy || !selected || !arrestTie.includes(selected)}
+              onClick={() => doAct("arrest", { targetId: selected })}>
+              ⛓ Prender{selectedP && arrestTie.includes(selected) ? ` ${selectedP.name}` : " — clique num empatado"}
+            </button>
+          )}
+          <p className="voting-scene-rule">
+            A mesa vota livre, mas o Detetive é obrigado a prender quem tiver <strong>menos credibilidade</strong>
+            {lowest !== null ? <> — agora é {suspects.filter((p: S) => p.cred === lowest).map((p: S) => p.name).join(" e ")} (⭐ {lowest})</> : null}.
+          </p>
+        </div>
+      </div>
+    </section>
   );
 }

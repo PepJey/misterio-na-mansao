@@ -490,11 +490,13 @@ function setRoom(st: S, p: S, room: number) {
   if (tiles.length) {
     p.room = room;
     p.tile = tiles[Math.floor(Math.random() * tiles.length)]?.id;
+    pruneEncounterPairs(st);
     return;
   }
   const any = tilesFor(st).filter((t) => !t.off);
   const tile = any[Math.floor(Math.random() * any.length)];
   if (tile) { p.tile = tile.id; p.room = tile.room; }
+  pruneEncounterPairs(st);
 }
 const randomRoom = (st: S) => {
   const rooms = playableRooms(st);
@@ -769,6 +771,7 @@ export function freshLobby(hostName: string, houses?: S, rooms?: S): S {
     detectiveDeck: [], detectiveDiscard: [],
     direction: 1, starterId: null, drawerId: null, turnOrder: [], turnIndex: 0,
     currentId: null, turnStep: null, moveRoll: null, lastEvent: null, lastDice: null, lastScene: null, rebate: null, spectatorChat: [],
+    encounterWith: null, encounterChoices: null, encounterInfo: null, encounterPairs: [], pendingEntry: false, intervention: null,
     discussionQueue: [], discardQueue: [], interrogation: null,
     interrogationQueue: [], interrogatedIds: [], detectiveBonusCard: false, lastQuestionIdx: -1,
     votes: {}, voteEvent: null, extraRoundUsed: false, extraRound: false,
@@ -796,6 +799,7 @@ export function startMatch(st: S) {
   st.extraRoundUsed = false; st.extraRound = false;
   st.biography = []; st.votes = {}; st.wantsVote = {}; st.winner = null;
   st.arrestedId = null; st.finalStory = null; st.lastEvent = null; st.lastScene = null; st.rebate = null;
+  st.encounterWith = null; st.encounterChoices = null; st.encounterInfo = null; st.encounterPairs = []; st.pendingEntry = false; st.intervention = null;
   const detId = st.detectiveChoice && playerById(st, st.detectiveChoice) ? st.detectiveChoice : st.hostId;
   st.detectiveId = detId; st.originalDetectiveId = detId; st.suspendedUntil = -1;
   const others = st.players.filter((p: S) => p.id !== detId);
@@ -921,8 +925,12 @@ function beginRound(st: S) {
   st.phase = "evento";
   st.eventDrawn = false;
   log(st, `— Rodada ${st.round} de ${st.totalRounds}${st.extraRound ? " (rodada extra)" : ""}. ${drawer?.name} começa e puxa a carta de Evento. —`, "event");
-  setScene(st, "rodada", `RODADA ${st.round}`, "ROLEM OS DADOS",
-    `Rodada ${st.round} de ${st.totalRounds}. Rolem os dados. ${drawer?.name} começa e puxa a carta de Evento.`);
+  // Rodada anunciada com nome (Yuri): já na rodada 1 a tela mostra
+  // quem puxa a carta de Evento — "Rafael puxa a carta de Evento" —
+  // antes de a carta virar; depois, a carta mostra quem puxou.
+  setScene(st, "rodada", `RODADA ${st.round}`,
+    `${String(drawer?.name ?? "Alguém").toUpperCase()} PUXA A CARTA DE EVENTO`,
+    `Rodada ${st.round} de ${st.totalRounds}. ${drawer?.name} começa a rodada e puxa a carta de Evento.`);
 }
 function beginTurns(st: S) {
   const order = seatingOrder(st, st.roundStarterId ?? st.starterId);
@@ -932,6 +940,18 @@ function beginTurns(st: S) {
   advanceTurn(st, true);
 }
 function currentActor(st: S): S | null {
+  // Rebate pendente vem primeiro em qualquer fase: carta de
+  // intervenção no mesmo cômodo abre o confronto e a mesa espera
+  // rebater ou passar antes de seguir.
+  if (st.rebate && st.phase !== "lobby" && st.phase !== "fim")
+    return st.players.find((x: S) => x.id === st.rebate.toId) ?? null;
+  if (st.intervention?.waitingIds?.length) {
+    // Pausa de intervenção: robôs respondem enquanto o humano
+    // decide; depois quem ainda falta responder.
+    const waiting = st.intervention.waitingIds
+      .map((id: string) => st.players.find((x: S) => x.id === id)).filter(Boolean);
+    return waiting.find((x: S) => x.bot) ?? waiting[0] ?? null;
+  }
   if (st.phase === "direcao") return playerById(st, st.starterId) ?? null;
   if (st.phase === "evento") return st.eventDrawn ? ackActor(st) : playerById(st, st.drawerId) ?? null;
   if (st.phase === "turnos") return playerById(st, st.rebate?.toId ?? st.currentId) ?? null;
@@ -975,6 +995,9 @@ function advanceTurn(st: S, first = false) {
     st.currentId = p.id;
     st.turnStep = "mover";
     st.moveRoll = null;
+    st.encounterWith = null; st.encounterChoices = null; st.encounterInfo = null; st.pendingEntry = false;
+    pruneEncounterPairs(st);
+    openIntervention(st, `antes da vez de ${p.name} continuar`);
     return;
   }
   st.currentId = null;
@@ -1503,7 +1526,14 @@ function playActionCard(st: S, p: S, def: string, targetId?: string, target2Id?:
       log(st, "Última Reviravolta: todos perderam uma prova, que voltou escondida à mansão.", "event");
       break;
   }
-  if (recorded) log(st, `${p.name} usou ${meta.name}.`);
+  // Dizer em quem foi usada (Yuri): biografia/narração sempre
+  // nomeiam o alvo da carta — ou dizem que não tem jogador alvo.
+  if (recorded) {
+    const alvo = meta.target && target
+      ? ` em ${target.name}${meta.target === "dois" && target2 ? ` e em ${target2.name}` : ""}`
+      : " (sem jogador alvo)";
+    log(st, `${p.name} usou ${meta.name}${alvo}.`);
+  }
 }
 function playDetectiveCard(st: S, det: S, def: string, target: S) {
   const meta = DETECTIVE_CARDS[def];
@@ -1565,37 +1595,175 @@ function playDetectiveCard(st: S, det: S, def: string, target: S) {
 }
 
 // ---------------------------------------------------------------- actions engine
-function maybeEncounter(st: S, p: S) {
-  const other = st.players.find((o: S) => o.id !== p.id && o.room === p.room && !o.jailed && o.id !== suspendedId(st));
-  if (other && !isTrueRoom(p.room)) {
+// Encontro (Yuri, regra fechada): só quando alguém ENTRA num cômodo
+// ocupado — 1 vez. Se na próxima rodada os dois ainda estiverem
+// juntos no mesmo cômodo, NÃO confronta de novo; só se alguém novo
+// aparece (entra) é que tem encontro de novo, e quem entra escolhe
+// UM dos que já estavam lá para confrontar. Antes de rolar, a tela
+// explica certo o que está valendo, sem revelar segredo: se um dos
+// dois carrega a prova do crime, pode ser pego — rolem os dados e
+// veremos o que acontece. Entrada e jardim continuam sem confronto.
+const encounterPairKey = (a: string, b: string) => [a, b].sort().join("|");
+function pruneEncounterPairs(st: S) {
+  if (!Array.isArray(st.encounterPairs)) { st.encounterPairs = []; return; }
+  // Dupla que já se encontrou e continua junta fica travada; quando
+  // se separam (um sai do cômodo), a trava cai — entrar de novo no
+  // cômodo ocupado é um encontro novo.
+  st.encounterPairs = st.encounterPairs.filter((key: string) => {
+    const [a, b] = String(key).split("|");
+    const pa = st.players.find((p: S) => p.id === a);
+    const pb = st.players.find((p: S) => p.id === b);
+    return !!pa && !!pb && pa.room === pb.room && isTrueRoom(pa.room);
+  });
+}
+function roomOccupants(st: S, p: S): S[] {
+  return st.players.filter((o: S) => o.id !== p.id && o.room === p.room && !o.jailed && o.id !== suspendedId(st));
+}
+function clearEncounter(st: S) {
+  st.encounterWith = null; st.encounterChoices = null; st.encounterInfo = null;
+}
+// Intervenção pode mover/prender gente no meio do encontro
+// pendente: se quem estava no cômodo saiu, o encontro se desfaz
+// (sem dado repetido); se sobrou um só para escolher, é ele.
+function refreshEncounterAfterCard(st: S) {
+  if (st.phase !== "turnos") return;
+  const entrant = st.players.find((x: S) => x.id === st.currentId);
+  if (!entrant) return;
+  if (st.turnStep === "escolherEncontro") {
+    const left = (st.encounterChoices ?? [])
+      .map((id: string) => st.players.find((x: S) => x.id === id))
+      .filter((o: S) => o && o.room === entrant.room && !o.jailed && o.id !== suspendedId(st));
+    if (!left.length) {
+      st.turnStep = "acao"; clearEncounter(st);
+      log(st, `A intervenção desfez o encontro em ${roomName(st, entrant.room)}: ninguém ficou no cômodo para confrontar.`);
+    } else if (left.length === 1) {
+      startEncounter(st, entrant, left[0], roomOccupants(st, entrant));
+    } else {
+      st.encounterChoices = left.map((o: S) => o.id);
+    }
+  } else if (st.turnStep === "encontro") {
+    const other = st.players.find((x: S) => x.id === st.encounterWith);
+    if (!other || other.room !== entrant.room || other.jailed || other.id === suspendedId(st)) {
+      st.turnStep = "acao"; clearEncounter(st);
+      log(st, `A intervenção desfez o encontro: ${other?.name ?? "o outro jogador"} não está mais no mesmo cômodo.`);
+    }
+  }
+}
+// Janela de intervenção com pausa (Yuri): o jogo para e pergunta
+// para todos se alguém vai querer usar alguma carta antes de
+// continuar — antes de cada vez e antes de rolar o encontro.
+// Menos na investigação (a janela nunca abre lá). Quem pode
+// intervir responde usando a carta de Ação (1 por pessoa por
+// rodada) ou passando; quando todos responderam, o jogo continua.
+function openIntervention(st: S, reason: string) {
+  if (st.intervention || st.phase === "interrogacao") return;
+  if (st.phase === "turnos" && st.turnStep === "investigar") return;
+  const waitingIds = st.players
+    .filter((x: S) => !x.usedAction && !x.jailed && x.id !== suspendedId(st)
+      && x.noActionRound !== st.round
+      && x.hand.some((c: S) => !canUseCard(st, x, c.def)))
+    .map((x: S) => x.id);
+  if (!waitingIds.length) return;
+  st.seq = (st.seq ?? 0) + 1;
+  st.intervention = { seq: st.seq, reason, waitingIds };
+  log(st, `⏸️ Pausa ${reason}: alguém vai querer usar alguma carta de Ação antes de continuar? Quem não for intervir, passa.`, "event");
+}
+function closeInterventionIfDone(st: S) {
+  if (st.intervention && !st.intervention.waitingIds.length && !st.rebate) {
+    st.intervention = null;
+    log(st, "▶️ Todos responderam a pausa — o jogo continua.");
+  }
+}
+function encounterStakes(p: S, other: S, room: string): string {
+  return `${p.name} entrou em ${room} e pegou ${other.name} lá dentro. `
+    + `Se um dos dois estiver carregando a prova do crime, pode ser pego agora: `
+    + `rolem os dados e veremos o que acontece. Maior dado fica com a prova se o outro carregar; `
+    + `empate, os dois veem se o outro carrega prova.`;
+}
+function startEncounter(st: S, p: S, other: S, occupants: S[]) {
+  // Um encontro só nesta entrada: a dupla escolhida e as outras
+  // duplas com quem já estava no cômodo ficam resolvidas enquanto
+  // continuarem juntos — nada de confronto repetido na rodada
+  // seguinte sem ninguém novo entrar.
+  st.encounterPairs = Array.isArray(st.encounterPairs) ? st.encounterPairs : [];
+  for (const o of occupants) {
+    const key = encounterPairKey(p.id, o.id);
+    if (!st.encounterPairs.includes(key)) st.encounterPairs.push(key);
+  }
+  const room = roomName(st, p.room);
+  const text = encounterStakes(p, other, room);
+  st.turnStep = "encontro";
+  st.encounterWith = other.id;
+  st.encounterChoices = null;
+  st.encounterInfo = { entrantId: p.id, withId: other.id, room: p.room, roomName: room, text };
+  log(st, `⚔️ Encontro em ${room}: ${text}`);
+  openIntervention(st, `antes de rolar os dados do encontro em ${room}`);
+}
+function maybeEncounter(st: S, p: S, entered: boolean) {
+  pruneEncounterPairs(st);
+  const occupants = roomOccupants(st, p);
+  if (!occupants.length) { st.turnStep = "acao"; clearEncounter(st); return; }
+  if (!isTrueRoom(p.room)) {
     // Só contam os cômodos (Yuri): entrada e jardim não têm
     // confronto — sem dado, sem revelar prova, sem rebate.
     st.turnStep = "acao";
-    st.encounterWith = null;
-    log(st, `${p.name} cruzou com ${other.name} em ${roomName(st, p.room)} — ${p.room === ENTRANCE_ROOM ? "entrada" : "jardim"} não conta: sem confronto.`);
-  } else if (other) {
-    st.turnStep = "encontro";
-    st.encounterWith = other.id;
-    log(st, `${p.name} cruzou com ${other.name} em ${roomName(st, p.room)}! ${p.name} clica para rolar os dados do encontro.`, "event");
-  } else {
-    st.turnStep = "acao";
-    st.encounterWith = null;
+    clearEncounter(st);
+    if (entered) log(st, `${p.name} cruzou com ${occupants.map((o: S) => o.name).join(", ")} em ${roomName(st, p.room)} — ${p.room === ENTRANCE_ROOM ? "entrada" : "jardim"} não conta: sem confronto.`);
+    return;
   }
+  if (!entered) {
+    // Continuam juntos no mesmo cômodo: sem confronto de novo.
+    // Encontro só quando alguém entra no cômodo ocupado.
+    st.turnStep = "acao";
+    clearEncounter(st);
+    log(st, `${p.name} continua em ${roomName(st, p.room)} com ${occupants.map((o: S) => o.name).join(", ")} — encontro só quando alguém entra no cômodo ocupado; sem confronto de novo.`);
+    return;
+  }
+  const eligible = occupants.filter((o: S) => !st.encounterPairs.includes(encounterPairKey(p.id, o.id)));
+  if (!eligible.length) {
+    st.turnStep = "acao";
+    clearEncounter(st);
+    log(st, `${p.name} entrou em ${roomName(st, p.room)}, mas já se encontrou com quem está lá e continuam juntos — sem confronto de novo até alguém novo aparecer.`);
+    return;
+  }
+  if (eligible.length > 1 && !p.bot) {
+    // Alguém novo apareceu num cômodo com vários: quem entrou
+    // escolhe UM para confrontar.
+    const room = roomName(st, p.room);
+    st.turnStep = "escolherEncontro";
+    st.encounterWith = null;
+    st.encounterChoices = eligible.map((o: S) => o.id);
+    st.encounterInfo = {
+      entrantId: p.id, withId: null, room: p.room, roomName: room,
+      text: `${p.name} entrou em ${room} e pegou ${eligible.map((o: S) => o.name).join(", ")} lá dentro. `
+        + `Escolha um para confrontar — só um encontro nesta entrada. `
+        + `Se um dos dois estiver carregando a prova do crime, pode ser pego: rolem os dados e veremos o que acontece.`,
+    };
+    log(st, `⚔️ ${st.encounterInfo.text}`);
+    return;
+  }
+  const other = eligible.length > 1 ? pick(eligible) : eligible[0];
+  if (eligible.length > 1)
+    log(st, `${p.name} entrou em ${roomName(st, p.room)} com ${eligible.map((o: S) => o.name).join(", ")} lá dentro e escolheu confrontar ${other.name} — só um encontro nesta entrada.`);
+  startEncounter(st, p, other, occupants);
 }
 function encounter(st: S, p: S) {
   if (!isTrueRoom(p.room)) return; // entrada/jardim: sem confronto
-  const others = st.players.filter((o: S) => o.id !== p.id && o.room === p.room && !o.jailed && o.id !== suspendedId(st));
-  const other = others[0];
+  // O confronto é com quem foi escolhido na entrada, nunca com o
+  // primeiro da lista.
+  const other = st.players.find((o: S) => o.id === st.encounterWith && o.room === p.room && !o.jailed && o.id !== suspendedId(st));
   if (!other) return;
   const mine = d6(), theirs = d6();
   setDice(st, "Confronto na mansão", [{ name: p.name, value: mine }, { name: other.name, value: theirs }],
-    mine === theirs ? "Empate: ninguém ganha influência." : `${mine > theirs ? p.name : other.name} tirou o maior dado e ganhou a influência.`,
+    mine === theirs
+      ? "Empate nos dados. Só os dois sabem o que viram um do outro."
+      : `${mine > theirs ? p.name : other.name} tirou o maior dado. Só os dois sabem o que aconteceu com a prova.`,
     { kind: "confronto", winnerName: mine === theirs ? null : mine > theirs ? p.name : other.name, room: roomName(st, p.room), actors: [actorOf(p), actorOf(other)] });
   // Com quem cada prova está é segredo (Yuri): só aparece no
   // confronto, para os dois que estão no mesmo cômodo — aviso
   // secreto para cada um, nunca anúncio para a mesa toda.
   if (mine === theirs) {
-    log(st, `Encontro em ${roomName(st, p.room)}: ${p.name} (${mine}) e ${other.name} (${theirs}) empataram nos dados — ninguém ganha influência.`);
+    log(st, `Encontro em ${roomName(st, p.room)}: ${p.name} (${mine}) e ${other.name} (${theirs}) empataram nos dados.`);
     if (other.proofs.length) { p.knownProofs = p.knownProofs ?? {}; p.knownProofs[other.id] = other.proofs[0]; }
     if (p.proofs.length) { other.knownProofs = other.knownProofs ?? {}; other.knownProofs[p.id] = p.proofs[0]; }
     notice(p, other.proofs.length
@@ -1608,7 +1776,7 @@ function encounter(st: S, p: S) {
   }
   const winner = mine > theirs ? p : other;
   const loser = mine > theirs ? other : p;
-  log(st, `Encontro em ${roomName(st, p.room)}: ${p.name} tirou ${mine}, ${other.name} tirou ${theirs}. ${winner.name} ganhou a influência.`);
+  log(st, `Encontro em ${roomName(st, p.room)}: ${p.name} tirou ${mine}, ${other.name} tirou ${theirs}. ${winner.name} tirou o maior dado.`);
   if (loser.proofs.length) {
     const proofId = loser.proofs.shift();
     winner.proofs.push(proofId);
@@ -1620,6 +1788,7 @@ function encounter(st: S, p: S) {
     notice(loser, `No confronto em ${roomName(st, p.room)}, ${winner.name} viu ${proofName} com você e ficou com ela.`);
   } else {
     notice(winner, `No confronto em ${roomName(st, p.room)}, você viu: ${loser.name} não carrega prova.`);
+    notice(loser, `No confronto em ${roomName(st, p.room)}, ${winner.name} viu que você não carrega prova.`);
   }
 }
 export function addRobot(st: S) {
@@ -1631,6 +1800,10 @@ export function addRobot(st: S) {
 }
 export function doAct(st: S, p: S, type: string, a: S): string | null {
   const actor = currentActor(st);
+  if (st.rebate && type !== "playCard" && type !== "passRebate")
+    return `Esperando ${st.players.find((x: S) => x.id === st.rebate.toId)?.name ?? "o outro jogador"} rebater ou passar primeiro.`;
+  if (st.intervention && !["playCard", "passIntervention", "passRebate"].includes(type))
+    return "Pausa de intervenção: o jogo pergunta se alguém vai usar alguma carta antes de continuar.";
   const needActor = (msg: string) => (actor && actor.id === p.id ? null : msg);
   switch (type) {
     case "addBot": case "fillAndStart": case "removeBot": case "setDetective": case "start": case "rematch": case "setHouses": {
@@ -1778,24 +1951,30 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         applyCred(st, p, -3, "entrou na cena do crime");
       }
       const proofHere = st.proofs.some((pr: S) => pr.status === "hidden" && pr.room === dest);
+      // Encontro só na entrada: andar dentro do mesmo cômodo (ou
+      // ficar nele na rodada seguinte) não confronta de novo. A
+      // entrada fica guardada durante a investigação da prova.
+      st.pendingEntry = from !== dest;
       if (proofHere) st.turnStep = "investigar";
-      else maybeEncounter(st, p);
+      else { const entered = st.pendingEntry; st.pendingEntry = false; maybeEncounter(st, p, entered); }
       return null;
     }
     case "investigate": {
       const err = needActor("Não é a sua vez.");
       if (err) return err;
       if (st.turnStep !== "investigar") return "Não há prova para investigar aqui agora.";
+      const enteredRoom = !!st.pendingEntry;
+      st.pendingEntry = false;
       const pr = st.proofs.find((x: S) => x.status === "hidden" && x.room === p.room);
-      if (!pr) { maybeEncounter(st, p); return null; }
+      if (!pr) { maybeEncounter(st, p, enteredRoom); return null; }
       if (a.skip) {
         log(st, `${p.name} viu algo suspeito em ${roomName(st, p.room)}, mas preferiu não investigar.`);
-        maybeEncounter(st, p); return null;
+        maybeEncounter(st, p, enteredRoom); return null;
       }
       if (st.darkRoomNext) {
         st.darkRoomNext = false;
         log(st, `Sala escura: ${p.name} não conseguiu pegar a prova nesta rodada.`, "bad");
-        maybeEncounter(st, p); return null;
+        maybeEncounter(st, p, enteredRoom); return null;
       }
       {
         const roll = d6();
@@ -1808,7 +1987,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
                       : { forId: p.id, name: null, req: def?.req, room: roomName(st, p.room), unlocked: false } });
         if (!ok) {
           log(st, `${p.name} investigou em ${roomName(st, p.room)}, tirou ${roll} (precisava ${def?.req}) e não conseguiu a prova.`, "bad");
-          maybeEncounter(st, p); return null;
+          maybeEncounter(st, p, enteredRoom); return null;
         }
       }
       pr.found = true;
@@ -1822,7 +2001,26 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         log(st, `${p.name} encontrou uma prova em ${roomName(st, p.room)} e está carregando escondida. Cruzar com alguém agora é perigoso!`, "good");
         notice(p, `Você achou a prova: ${PROOF_DEFS[pr.def]?.name}. Entregue ao Detetive na interrogação por +1, ou esconda.`);
       }
-      maybeEncounter(st, p);
+      maybeEncounter(st, p, enteredRoom);
+      return null;
+    }
+    case "chooseEncounter": {
+      const err = needActor("Não é a sua vez.");
+      if (err) return err;
+      if (st.turnStep !== "escolherEncontro") return "Nenhum encontro esperando escolha.";
+      const target = st.players.find((o: S) => o.id === a.targetId
+        && (st.encounterChoices ?? []).includes(o.id) && o.room === p.room && !o.jailed);
+      if (!target) return "Escolha um dos jogadores que já estavam no cômodo.";
+      log(st, `${p.name} escolheu confrontar ${target.name} em ${roomName(st, p.room)} — só um encontro nesta entrada.`);
+      startEncounter(st, p, target, roomOccupants(st, p));
+      return null;
+    }
+    case "passIntervention": {
+      if (!st.intervention) return "Nenhuma pausa de intervenção agora.";
+      if (!st.intervention.waitingIds.includes(p.id)) return "Você já respondeu a pausa.";
+      st.intervention.waitingIds = st.intervention.waitingIds.filter((id: string) => id !== p.id);
+      log(st, `${p.name} não vai intervir nesta pausa.`);
+      closeInterventionIfDone(st);
       return null;
     }
     case "rollEncounter": {
@@ -1831,7 +2029,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       if (st.turnStep !== "encontro") return "Nenhum encontro esperando os dados.";
       encounter(st, p);
       st.turnStep = "acao";
-      st.encounterWith = null;
+      clearEncounter(st);
       return null;
     }
     case "playCard": {
@@ -1856,10 +2054,18 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         if (p.usedResponse) return "Você já usou sua carta de Resposta nesta rodada.";
         p.usedResponse = true;
       } else if (mode === "acao") {
-        const inTurn = st.phase === "turnos" && st.currentId === p.id && st.turnStep === "acao";
-        const inVoting = st.phase === "votacao";
-        if (!inTurn && !inVoting) return "Carta de Ação só pode ser usada na sua vez (ou na discussão da votação final).";
-        if (p.usedAction) return "Você já usou sua carta de Ação nesta rodada.";
+        // Intervenção (Yuri): jogador pode intervir a qualquer
+        // momento com a carta de Ação — na vez dos outros, no
+        // Evento, na discussão — menos na hora da investigação
+        // (interrogação e investigar a prova). Continua 1 carta
+        // de Ação por pessoa por rodada: intervir gasta a dela.
+        const investigating = st.phase === "interrogacao"
+          || (st.phase === "turnos" && st.turnStep === "investigar");
+        if (investigating) return "Na hora da investigação ninguém intervém com carta de Ação.";
+        if (["lobby", "fim", "direcao"].includes(st.phase))
+          return "A partida ainda não está em jogo para intervir com carta de Ação.";
+        if (p.jailed || p.id === suspendedId(st)) return "Quem está preso ou suspenso não intervém nesta rodada.";
+        if (p.usedAction) return "Você já usou sua carta de Ação nesta rodada — é 1 por pessoa por rodada.";
         if (p.noActionRound === st.round) return "Apagão: você perdeu a carta de Ação nesta rodada.";
         p.usedAction = true;
       } else {
@@ -1874,35 +2080,57 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       // limpa na tela e ele pode rebater. Capturado antes do
       // efeito, que pode mover/prender gente.
       const targetP = a.targetId ? playerById(st, a.targetId) : null;
-      const confronto = mode === "acao" && st.phase === "turnos" && !!targetP
-        && targetP.id !== p.id && targetP.room === p.room && isTrueRoom(p.room)
-        && !targetP.jailed && targetP.id !== suspendedId(st)
-        && st.round > (targetP.silencedUntil ?? -1);
-      const played = { def: card.def, name: meta.name, text: meta.text, kind: meta.kind, byId: p.id, byName: p.name, mode };
+      const target2P = a.target2Id ? playerById(st, a.target2Id) : null;
+      // Em quem foi usada (Yuri): só conta alvo de verdade — carta
+      // sem alvo não ganha um nome errado de seleção antiga/robô.
+      const alvoP = meta.target ? targetP : null;
+      const alvo2P = meta.target === "dois" ? target2P : null;
+      const alvoTexto = alvoP
+        ? ` em ${alvoP.name}${alvo2P ? ` e em ${alvo2P.name}` : ""}`
+        : " (sem jogador alvo)";
+      const intervening = mode === "acao"
+        && !(st.phase === "turnos" && st.currentId === p.id && st.turnStep === "acao");
+      const confronto = mode === "acao"
+        && ["turnos", "evento", "discussao", "descarte"].includes(st.phase) && !!alvoP
+        && alvoP.id !== p.id && alvoP.room === p.room && isTrueRoom(p.room)
+        && !alvoP.jailed && alvoP.id !== suspendedId(st)
+        && st.round > (alvoP.silencedUntil ?? -1);
+      const played: S = { def: card.def, name: meta.name, text: meta.text, kind: meta.kind, byId: p.id, byName: p.name, mode,
+        targetId: alvoP?.id ?? null, targetName: alvoP?.name ?? null,
+        target2Id: alvo2P?.id ?? null, target2Name: alvo2P?.name ?? null };
       p.hand.splice(idx, 1);
       st.actionDiscard.push(card);
       if (mode === "rebate") {
         const first = st.rebate.card;
         const room = st.rebate.room;
         st.rebate = null;
-        // As duas lado a lado na tela (Yuri): a dele e a do rebate.
+        // Rebate sem alvo próprio é contra quem jogou a primeira.
+        if (!played.targetName) { played.targetId = first.byId; played.targetName = first.byName; }
+        // As duas lado a lado na tela (Yuri): a dele e a do rebate,
+        // cada uma dizendo quem usou e em quem foi usada.
         setScene(st, "rebate", "REBATE!", `${p.name} REBATEU`,
-          `${first.byName} jogou ${first.name}. ${p.name} rebateu com ${meta.name}.`,
+          `${first.byName} jogou ${first.name}${first.targetName ? ` em ${first.targetName}` : ""}. ${p.name} rebateu com ${meta.name} em ${played.targetName}.`,
           { cards: [first, played], room: roomName(st, room), actors: [actorOf(playerById(st, first.byId)), actorOf(p)] });
         log(st, `⚔️ Rebate em ${roomName(st, room)}: ${p.name} rebateu ${first.name} de ${first.byName} com ${meta.name} — as duas cartas lado a lado na mesa.`, "event");
       } else {
-        // Carta jogada mostrada limpa na tela, só ela (Yuri).
-        setScene(st, "carta", `${p.name} JOGOU UMA CARTA`, meta.name.toUpperCase(),
+        // Carta jogada mostrada limpa na tela, só ela (Yuri) — e
+        // dizendo em quem foi usada, confronto ou não.
+        setScene(st, "carta", intervening ? `${p.name} INTERVEIO` : `${p.name} JOGOU UMA CARTA`, meta.name.toUpperCase(),
           confronto
-            ? `${p.name} jogou ${meta.name} em ${targetP.name}, no mesmo cômodo. ${targetP.name} pode rebater.`
-            : `${p.name} jogou a carta ${meta.name}.`,
-          { cards: [played], room: roomName(st, p.room), confronto, actors: confronto ? [actorOf(p), actorOf(targetP)] : undefined });
+            ? `${p.name} ${intervening ? "interveio e jogou" : "jogou"} ${meta.name} em ${alvoP?.name}, no mesmo cômodo. ${alvoP?.name} pode rebater.`
+            : `${p.name} ${intervening ? "interveio com a carta" : "jogou a carta"} ${meta.name}${alvoTexto}.`,
+          { cards: [played], room: roomName(st, p.room), confronto,
+            actors: alvoP && alvoP.id !== p.id ? [actorOf(p), actorOf(alvoP)] : undefined });
       }
-      playActionCard(st, p, card.def, a.targetId, a.target2Id);
+      playActionCard(st, p, card.def, alvoP?.id, alvo2P?.id);
       if (confronto) {
-        st.rebate = { seq: st.seq, fromId: p.id, toId: targetP.id, room: p.room, card: played };
-        log(st, `⚔️ Confronto em ${roomName(st, p.room)}: ${targetP.name} pode rebater com uma carta de Resposta, ou passar.`, "event");
+        st.rebate = { seq: st.seq, fromId: p.id, toId: alvoP?.id ?? p.id, room: p.room, card: played };
+        log(st, `⚔️ Confronto em ${roomName(st, p.room)}: ${alvoP?.name} pode rebater com uma carta de Resposta, ou passar.`, "event");
       }
+      refreshEncounterAfterCard(st);
+      if (st.intervention && mode === "acao")
+        st.intervention.waitingIds = st.intervention.waitingIds.filter((id: string) => id !== p.id);
+      closeInterventionIfDone(st);
       if (mode === "resposta" && st.phase === "discussao") {
         st.discussionQueue.shift();
         if (!st.discussionQueue.length) beginInterrogation(st);
@@ -1918,6 +2146,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       setScene(st, "carta", "SEM REBATE", `${p.name} NÃO REBATEU`,
         `${p.name} não rebateu. Fica a carta ${first.name} de ${first.byName}.`,
         { cards: [first], room: roomName(st, room), actors: [actorOf(playerById(st, first.byId)), actorOf(p)] });
+      closeInterventionIfDone(st);
       return null;
     }
     case "endTurn": {
@@ -1927,6 +2156,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       if (err) return err;
       if (st.turnStep === "mover" || st.turnStep === "destino") return "Role o dado e se mova primeiro (pode ficar no mesmo cômodo).";
       if (st.turnStep === "investigar") return "Decida se investiga a prova primeiro.";
+      if (st.turnStep === "escolherEncontro") return "Escolha um para confrontar primeiro.";
       if (st.turnStep === "encontro") return "Clique para rolar os dados do encontro primeiro.";
       log(st, `${p.name} encerrou a vez.`);
       advanceTurn(st);
@@ -2115,6 +2345,35 @@ export function botStep(st: S): boolean {
   const p = actor;
   const others = st.players.filter((x: S) => x.id !== p.id);
   const suspOthers = others.filter((x: S) => x.cred !== null);
+  if (st.rebate?.toId === p.id) {
+    // Rebate do robô em qualquer fase (intervenção no mesmo
+    // cômodo): rebate na maioria das vezes, senão passa.
+    const playable = !p.usedResponse
+      ? p.hand.filter((c: S) => !canUseCard(st, p, c.def) && ACTION_CARDS[c.def]?.kind === "acao-resposta")
+      : [];
+    const card = playable.length && Math.random() < 0.65 ? pick(playable) : null;
+    if (card) {
+      const target2 = pick(others.filter((x: S) => x.id !== st.rebate.fromId));
+      const err = doAct(st, p, "playCard", { uid: card.uid, mode: "rebate", targetId: st.rebate.fromId, target2Id: target2?.id });
+      if (!err) return true;
+    }
+    doAct(st, p, "passRebate", {});
+    return true;
+  }
+  if (st.intervention?.waitingIds?.includes(p.id)) {
+    // Robô na pausa: às vezes intervém com a carta de Ação dele
+    // (1 por rodada), senão passa — nunca trava a mesa.
+    const playable = p.hand.filter((c: S) => !canUseCard(st, p, c.def));
+    const card = playable.length && Math.random() < 0.22 ? pick(playable) : null;
+    if (card) {
+      const target = pick(suspOthers.length ? suspOthers : others);
+      const target2 = pick(suspOthers.filter((x: S) => x.id !== target?.id));
+      const err = doAct(st, p, "playCard", { uid: card.uid, mode: "acao", targetId: target?.id, target2Id: target2?.id });
+      if (!err) return true;
+    }
+    doAct(st, p, "passIntervention", {});
+    return true;
+  }
   switch (st.phase) {
     case "direcao": doAct(st, p, "direction", { direction: 1 }); return true;
     case "evento":
@@ -2151,6 +2410,11 @@ export function botStep(st: S): boolean {
         return true;
       }
       if (st.turnStep === "investigar") { doAct(st, p, "investigate", {}); return true; }
+      if (st.turnStep === "escolherEncontro") {
+        const targetId = pick((st.encounterChoices ?? []).map((id: string) => ({ id })))?.id;
+        if (targetId) doAct(st, p, "chooseEncounter", { targetId });
+        return true;
+      }
       if (st.turnStep === "encontro") { doAct(st, p, "rollEncounter", {}); return true; }
       // acao: maybe play a card
       if (!p.usedAction && p.noActionRound !== st.round && Math.random() < 0.55) {
@@ -2264,6 +2528,7 @@ export function viewFor(st: S, me: S) {
     detectiveChoice: st.detectiveChoice, starterId: st.starterId,
     roundStarterId: st.roundStarterId ?? null, drawerId: st.drawerId,
     eventDrawn: !!st.eventDrawn, currentId: st.currentId, turnStep: st.turnStep, encounterWith: st.encounterWith ?? null,
+    encounterChoices: st.encounterChoices ?? null, encounterInfo: st.encounterInfo ?? null, intervention: st.intervention ?? null,
     moveRoll: st.moveRoll, rebate: st.rebate ?? null,
     reachable: st.phase === "turnos" && st.turnStep === "destino" && actor
       ? [...new Set(reachableTiles(st, actor.tile, st.moveRoll ?? 0).map((t) => tilesFor(st)[t]?.room))]

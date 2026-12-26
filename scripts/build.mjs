@@ -15,6 +15,7 @@ writeFileSync(
     mapa: img("mapa.jpg", "image/jpeg"),
     detetive: img("detetive.webp", "image/webp"),
     campo: img("campo-iso.webp", "image/webp"),
+    votacao: img("votacao-fundo.webp", "image/webp"),
     ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`comodo${i}`, img(`comodo-${i}.webp`, "image/webp")])),
     ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`personagem${i}`, img(`personagem-${i}.webp`, "image/webp")])),
   }) + ";\n",

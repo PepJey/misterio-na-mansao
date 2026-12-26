@@ -1,7 +1,6 @@
 import { mansaoImg, mapaImg, detetiveImg } from "./assets";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { api } from "./onlineApi";
 import { MansionBoardArt, MAP_ASPECT, roomDefsOrDefault } from "./boardArt";
 import {
@@ -21,7 +20,7 @@ import {
   type VoiceLike,
 } from "./narratorVoice";
 import { noirMusic, duckMusicForSpeech, resetSpeechDuck } from "./noirMusic";
-import { AnimatedTitle, SceneOverlay, CharacterCorner, CharacterFace, DetectivePhrases, ChatTabs, ConfrontoActors } from "./scenes";
+import { AnimatedTitle, SceneOverlay, CharacterCorner, CharacterFace, DetectivePhrases, ChatTabs, ConfrontoActors, VotingScene } from "./scenes";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type S = any;
@@ -70,6 +69,24 @@ const initialSeenEventSeq = (st: S) => {
   const pending = (st.phase === "evento" && st.eventDrawn) || (st.phase === "votacaoEvento" && st.voteEvent);
   return pending ? 0 : (st.lastEvent?.seq ?? 0);
 };
+
+// Cenas em ordem (Yuri: robô contra robô organizado, um passo de
+// cada vez): dado, título de rodada e carta de Evento aparecem na
+// ordem em que aconteceram — dados de quem começa, "RODADA 1 —
+// Rafael puxa a carta de Evento", e só então a carta que ele puxou.
+// Nada pula na frente do que ainda não foi visto.
+function nextOverlay(st: S, seenEventSeq: number, seenDiceSeq: number, seenSceneSeq: number): "event" | "dice" | "scene" | null {
+  if (st.phase === "lobby") return null;
+  const queue: { kind: "event" | "dice" | "scene"; seq: number }[] = [];
+  if (st.lastEvent && st.lastEvent.seq > seenEventSeq) queue.push({ kind: "event", seq: st.lastEvent.seq });
+  // Dado rolado resolvendo o Evento mora dentro da carta dele.
+  const eventDice = st.lastEvent && st.lastEvent.seq > seenEventSeq
+    && st.lastDice && st.lastEvent.diceSeq === st.lastDice.seq;
+  if (st.lastDice && st.lastDice.seq > seenDiceSeq && !eventDice) queue.push({ kind: "dice", seq: st.lastDice.seq });
+  if (st.lastScene && st.lastScene.seq > seenSceneSeq) queue.push({ kind: "scene", seq: st.lastScene.seq });
+  queue.sort((a, b) => a.seq - b.seq);
+  return queue[0]?.kind ?? null;
+}
 
 function loadSession(): { code: string; token: string; name: string } | null {
   try {
@@ -328,25 +345,26 @@ function BackExitRow({ onBack, onExit, backLabel = "← Voltar" }: S) {
 function ExitConfirm({ code, onCancel, onConfirm }: S) {
   return (
     <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/75 px-3 pt-3 pb-safe-offset-3 sm:items-center"
-      role="dialog" aria-modal="true" aria-label="Sair da mesa?" onClick={onCancel}>
+      role="dialog" aria-modal="true" aria-label="Sair da sala?" onClick={onCancel}>
       <div className="w-full max-w-md rounded-3xl border-2 border-[var(--blood)] bg-[var(--surface)] p-5 text-[var(--text)]"
         onClick={(e) => e.stopPropagation()}>
-        <h2 className="font-display text-2xl font-black">Sair da mesa?</h2>
+        <h2 className="font-display text-2xl font-black">Quer sair da sala?</h2>
         <p className="mt-2 text-[18px] leading-snug">
-          Você pode voltar para a mesa{" "}
-          <strong className="font-display tracking-[.2em] text-[var(--accent)]">{code}</strong>{" "}
-          neste aparelho, com o botão <strong>“↩️ Voltar para a mesa”</strong> da tela inicial —
+          Voltar para a tela inicial sai da sala{" "}
+          <strong className="font-display tracking-[.2em] text-[var(--accent)]">{code}</strong>.
+          Você pode voltar para a mesa neste aparelho, com o botão{" "}
+          <strong>“↩️ Voltar para a mesa”</strong> da tela inicial —
           seu personagem, suas cartas e sua credibilidade ficam guardados do jeito que estão,
           e a partida continua para os outros.
         </p>
         <div className="mt-4 space-y-2">
           <button type="button" onClick={onCancel}
             className="w-full rounded-xl bg-[var(--accent)] px-4 py-3.5 font-display text-lg font-black text-[var(--on-accent)]">
-            ← Voltar ao jogo
+            Não, continuar jogando
           </button>
           <button type="button" onClick={onConfirm}
             className="w-full rounded-xl border-2 border-[var(--blood)] bg-[#2c1714] px-4 py-3.5 font-display text-lg font-black text-[#f0b8b0]">
-            Sair da mesa
+            Sim, sair da sala
           </button>
         </div>
       </div>
@@ -646,16 +664,19 @@ function AppScreens({ horizontal, layout, savedLayout, onEditLayout }: S) {
   const [lastTable, setLastTable] = useState(loadLastTable);
   const [atHome, setAtHome] = useState(false);
   const [homeExitConfirm, setHomeExitConfirm] = useState(false);
-  const [session, setSession] = useState(() => {
-    const saved = loadSession();
-    // Link da TV (?tv=CÓDIGO): a TV é só a mesa pública, nunca um
-    // jogador — não retoma sessão de jogador neste aparelho.
-    if (invitedTvCode()) return null;
-    // Opened through a room link for a different table: land on that
-    // table's entry instead of resuming the old session.
-    return saved && invitedCode && saved.code !== invitedCode ? null : saved;
-  });
-  const [name, setName] = useState(session?.name ?? loadSession()?.name ?? loadLastTable()?.name ?? "");
+  // Fechar o jogo sai da sala (Yuri): reabrir cai na tela inicial,
+  // sem retomar a sessão sozinho. A última mesa fica guardada só
+  // para o botão "↩️ Voltar para a mesa" retomar o personagem.
+  const [session, setSession] = useState<S>(null);
+  useEffect(() => {
+    try { localStorage.removeItem("mansao-session-v2"); } catch { /* ignore */ }
+    const onClose = () => {
+      try { localStorage.removeItem("mansao-session-v2"); } catch { /* ignore */ }
+    };
+    window.addEventListener("pagehide", onClose);
+    return () => window.removeEventListener("pagehide", onClose);
+  }, []);
+  const [name, setName] = useState(loadLastTable()?.name ?? "");
   const [joinCode, setJoinCode] = useState(invitedCode || loadLastTable()?.code || "");
   const [homeError, setHomeError] = useState("");
   const [notice, setNotice] = useState("");
@@ -1066,8 +1087,11 @@ function AppScreens({ horizontal, layout, savedLayout, onEditLayout }: S) {
       <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[var(--bg)] px-6 text-center text-[var(--text)]">
         <p className="font-display text-lg">🕯️ Abrindo a mansão…</p>
         <div className="w-full max-w-sm">
-          <BackExitRow onBack={() => setAtHome(true)} onExit={leave} backLabel="← Voltar" />
+          <BackExitRow onBack={() => setHomeExitConfirm(true)} onExit={() => setHomeExitConfirm(true)} backLabel="← Voltar" />
         </div>
+        {homeExitConfirm && session && (
+          <ExitConfirm code={session.code} onCancel={() => setHomeExitConfirm(false)} onConfirm={leave} />
+        )}
       </div>
     );
   }
@@ -1089,13 +1113,18 @@ function AppScreens({ horizontal, layout, savedLayout, onEditLayout }: S) {
   }
 
   return (
+    <>
     <Game key={session.code} st={st} code={session.code} doAct={doAct} busy={act.isPending && !actStuck}
       layout={layout} savedLayout={savedLayout} onEditLayout={onEditLayout}
       notice={actStuck ? "Demorou mais que o normal — a mesa continua guardada e o jogo se recupera sozinho. Se nada mudar, toque de novo." : notice}
       horizontal={horizontal}
-      leave={leave} onBack={() => setAtHome(true)}
+      leave={leave} onBack={() => setHomeExitConfirm(true)}
       initialInviteOpen={false}
       onInviteClosed={() => {}} />
+    {homeExitConfirm && (
+      <ExitConfirm code={session.code} onCancel={() => setHomeExitConfirm(false)} onConfirm={leave} />
+    )}
+    </>
   );
 }
 
@@ -2148,6 +2177,9 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
 }
 
 // ------------------------------------------------------------------ game
+function SafeAreaTopScrim({ backgroundColor }: S) {
+  return <div aria-hidden style={{ background: backgroundColor, height: "env(safe-area-inset-top, 0px)" }} />;
+}
 function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen, onInviteClosed, horizontal, layout, savedLayout, onEditLayout }: S) {
   const [drawer, setDrawer] = useState<null | "menu" | "mesa" | "biografia" | "regras">(null);
   const [rotateHintOff, setRotateHintOff] = useState(false);
@@ -2166,8 +2198,11 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   const [targetId, setTargetId] = useState("");
   const [target2Id, setTarget2Id] = useState("");
   const [hideRoom, setHideRoom] = useState(4);
-  const [voteTarget, setVoteTarget] = useState("");
-  const [voteReason, setVoteReason] = useState("");
+  // Votação final na tela grande (Yuri): abre sozinha quando a
+  // votação começa; dá para fechar para ver mesa/cartas e reabrir.
+  const [voteSceneOpen, setVoteSceneOpen] = useState(false);
+  const votingPhase = st.phase === "votacaoEvento" || st.phase === "votacao";
+  useEffect(() => { if (votingPhase) setVoteSceneOpen(true); }, [votingPhase]);
   const [identityOpen, setIdentityOpen] = useState(false);
   const [transmitOpen, setTransmitOpen] = useState(false);
   // Arriving from the home "Convidar pessoas" button: the invite is
@@ -2186,12 +2221,12 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   const myTurn = st.actorId === me.id;
   const actor = st.players.find((p: S) => p.id === st.actorId);
   const detectiveP = st.players.find((p: S) => p.id === st.detectiveId);
-  const eventOpen = st.lastEvent && st.lastEvent.seq > seenEventSeq;
-  const diceOpen = !eventOpen && st.lastDice && st.lastDice.seq > seenDiceSeq && st.phase !== "lobby";
+  const overlay = nextOverlay(st, seenEventSeq, seenDiceSeq, seenSceneSeq);
+  const eventOpen = overlay === "event";
+  const diceOpen = overlay === "dice";
   // Título grande animado (rodada, acabou a brincadeira, votação,
-  // prisão, carta): aparece depois do Evento/dados, some sozinho.
-  const sceneOpen = !eventOpen && !diceOpen && st.lastScene
-    && st.lastScene.seq > seenSceneSeq && st.phase !== "lobby";
+  // prisão, carta): na ordem em que aconteceu, some sozinho.
+  const sceneOpen = overlay === "scene";
   const narratedSceneRef = useRef(0);
   useEffect(() => {
     if (!sceneOpen || !narration.on) return;
@@ -2209,14 +2244,16 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   }, [sceneOpen, st.lastScene?.seq, narration.on]);
 
 
-  // Vigia anti-travamento: vez de robô parada por mais de 4s
+  // Vigia anti-travamento: vez de robô parada por mais de 12s
+  // (a sequência organizada do robô pode esperar a explicação do
+  // encontro, a carta limpa e o dado antes do passo seguinte)
   // (mesa reaberta, rede caiu no meio, anfitrião dormiu) acorda a
   // mesa sozinha, sem perder nada e sem botão escondido. Em jogo
   // normal o robô age na hora e este vigia nunca dispara.
   const actorIsBot = !!actor?.bot && st.phase !== "lobby" && st.phase !== "fim";
   useEffect(() => {
     if (!actorIsBot || busy) return;
-    const t = setTimeout(() => doAct("despertar"), 7000);
+    const t = setTimeout(() => doAct("despertar"), 12000);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [actorIsBot, st.actorId, st.phase, st.turnStep, st.round, busy, st.lastDice?.seq, st.lastScene?.seq, st.biography?.length]);
@@ -2246,21 +2283,25 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
     if (st.phase === "fim") return st.winner === "detetive" ? "O Detetive venceu o caso!" : "O Assassino venceu — outro foi preso no lugar dele.";
     if (st.phase === "direcao") return myTurn ? "Você tirou o maior dado! Escolha o sentido da mesa." : `${actor?.name} tirou o maior dado e escolhe o sentido.`;
     if (st.phase === "evento") {
-      if (!st.eventDrawn) return myTurn ? "👉 Puxe a carta de Evento." : `${actor?.name} puxa o Evento.`;
-      return myTurn ? "👉 Leia o Evento e continue." : "Evento revelado!";
+      if (!st.eventDrawn) return myTurn ? `👉 Rodada ${st.round}: você, ${actor?.name}, puxa a carta de Evento.` : `🎴 Rodada ${st.round}: ${actor?.name} puxa a carta de Evento.`;
+      return myTurn ? `👉 ${st.lastEvent?.byName} puxou o Evento — leia e continue.` : `🎴 ${st.lastEvent?.byName} puxou a carta de Evento: ${st.lastEvent?.name}.`;
     }
     if (st.phase === "turnos") {
+      if (st.intervention) return `⏸️ Pausa ${st.intervention.reason}: alguém vai usar alguma carta?`;
       if (st.rebate) {
         const to = st.players.find((x: S) => x.id === st.rebate.toId);
         return st.rebate.toId === me.id
           ? "⚔️ Confronto no mesmo cômodo! Rebata com uma carta de Resposta ou passe."
           : `⚔️ Confronto: aguardando ${to?.name} rebater ou passar.`;
       }
+      if (st.turnStep === "escolherEncontro" && st.encounterInfo)
+        return myTurn ? `⚔️ Você entrou em ${st.encounterInfo.roomName} ocupado — escolha um para confrontar.` : `⚔️ ${actor?.name} entrou em ${st.encounterInfo.roomName} ocupado e escolhe um para confrontar.`;
+      if (st.turnStep === "encontro" && st.encounterInfo)
+        return `⚔️ Encontro em ${st.encounterInfo.roomName}: rolem os dados e veremos o que acontece.`;
       if (!myTurn) return `Vez de ${actor?.name}.`;
       if (st.turnStep === "mover") return "👉 Sua vez: role o dado.";
       if (st.turnStep === "destino") return `👉 Tirou ${st.moveRoll}. Toque numa casa com contorno — verde fica em outro cômodo.`;
       if (st.turnStep === "investigar") return "👉 Prova escondida aqui! Investigue.";
-      if (st.turnStep === "encontro") return "👉 Encontro! Role os dados.";
       return "👉 Use 1 carta da mão ou encerre a vez.";
     }
     if (st.phase === "discussao") return myTurn ? "👉 Use 1 carta de Resposta ou passe." : `Discussão — vez de ${actor?.name}.`;
@@ -2275,7 +2316,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
     }
     if (st.phase === "votacao") {
       if (st.arrestTie?.length) return me.id === st.detectiveId ? "Empate na menor credibilidade: Detetive, escolha quem prender." : "O Detetive escolhe quem prender entre os empatados.";
-      return st.votes[me.id] ? "Voto dado. Aguardando a mesa." : "👉 Vote em quem é o Assassino.";
+      return st.votes[me.id] ? "Voto dado. Aguardando a mesa." : "👉 Vote clicando num jogador na tela grande.";
     }
     return "";
   }, [st, me.id, myTurn, actor, detectiveP]);
@@ -2389,10 +2430,9 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                     <button type="button" onClick={toggleTvMode} className="shrink-0 font-display text-[13px] font-black text-[var(--accent)] underline">mostrar mapa</button>
                   </p>
                 )}
-                <ActionPanel st={st} doAct={doAct} busy={busy} myTurn={myTurn}
+                <ActionPanel st={st} doAct={doAct} busy={busy} myTurn={myTurn && !st.intervention}
                   hideRoom={hideRoom} setHideRoom={setHideRoom}
-                  voteTarget={voteTarget} setVoteTarget={setVoteTarget}
-                  voteReason={voteReason} setVoteReason={setVoteReason}
+                  onOpenVoting={() => setVoteSceneOpen(true)}
                   credGiveAll={credGiveAll} setCredGiveAll={setCredGiveAll} />
                 {!tvMode && <PlayersStrip st={st} layout={layout} />}
                 {st.phase === "fim" && <Finale st={st} doAct={doAct} busy={busy} onBack={onBack} onExit={requestExit} />}
@@ -2421,6 +2461,10 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
       )}
       {diceOpen && <DiceOverlay dice={st.lastDice} player={st.players.find((x: S) => x.id === me.id)} onClose={() => setSeenDiceSeq(st.lastDice.seq)} onExit={requestExit} />}
       {sceneOpen && <SceneOverlay scene={st.lastScene} onClose={() => setSeenSceneSeq(st.lastScene.seq)} />}
+      {votingPhase && voteSceneOpen && !sceneOpen && !eventOpen && !diceOpen && (
+        <VotingScene st={st} me={me} doAct={doAct} busy={busy}
+          onClose={() => setVoteSceneOpen(false)} />
+      )}
       {!sceneOpen && !eventOpen && !diceOpen && st.rebate?.toId === me.id && (
         <RebatePrompt key={st.rebate.seq} st={st} doAct={doAct} busy={busy} />
       )}
@@ -2992,13 +3036,106 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
 }
 
 
-function ActionPanel({ st, doAct, busy, myTurn, hideRoom: _hideRoom, setHideRoom: _setHideRoom, voteTarget, setVoteTarget, voteReason, setVoteReason, credGiveAll, setCredGiveAll }: S) {
+// Encontro explicado antes de rolar (Yuri): quem entrou, quem já
+// estava, o cômodo e o que está valendo — se um dos dois carrega a
+// prova do crime, pode ser pego; rolem os dados e veremos o que
+// acontece. Sem revelar quem carrega prova. Se entrou num cômodo
+// com vários, escolhe UM para confrontar. Vale para robô contra
+// robô também: o painel fica na tela enquanto o robô espera a vez
+// de rolar, um passo de cada vez.
+function EncounterPanel({ st, doAct, busy, myTurn, tv }: S) {
+  const info = st.encounterInfo;
+  if (!info || st.phase !== "turnos") return null;
+  const entrant = st.players.find((x: S) => x.id === info.entrantId);
+  const other = info.withId ? st.players.find((x: S) => x.id === info.withId) : null;
+  const choices = (st.encounterChoices ?? [])
+    .map((id: string) => st.players.find((x: S) => x.id === id)).filter(Boolean);
+  const actorOf = (x: S) => x ? { name: x.name, personality: x.personality, color: x.color } : null;
+  const btn = "rounded-xl bg-[var(--accent)] px-4 py-3 font-display font-bold text-[var(--on-accent)] disabled:opacity-40";
+  return (
+    <section aria-label={`Encontro em ${info.roomName}`} role="status"
+      className="encounter-panel space-y-2 rounded-2xl border-2 border-[#9e2b25] bg-[#2c1714] p-3">
+      <p className="text-center font-display text-[13px] font-black tracking-[.25em] text-[#f0b8b0]">
+        ⚔️ ENCONTRO EM {String(info.roomName).toUpperCase()}
+      </p>
+      {tv && other && <ConfrontoActors small actors={[actorOf(entrant), actorOf(other)]} />}
+      <p className={`${tv ? "text-xl" : "text-[15px]"} leading-snug`}>{info.text}</p>
+      {!tv && st.turnStep === "escolherEncontro" && myTurn && (
+        <div className="space-y-2">
+          {choices.map((x: S) => (
+            <button key={x.id} type="button" className={`${btn} w-full`} disabled={busy}
+              onClick={() => doAct("chooseEncounter", { targetId: x.id })}>
+              ⚔️ Confrontar {x.name}{x.personality ? ` (${x.personality})` : ""}
+            </button>
+          ))}
+        </div>
+      )}
+      {!tv && st.turnStep === "encontro" && myTurn && (
+        <button type="button" className={`${btn} w-full py-4 text-lg`} disabled={busy}
+          onClick={() => doAct("rollEncounter")}>
+          🎲 Rolar os dados do encontro
+        </button>
+      )}
+      {!tv && !myTurn && (
+        <p className="text-center text-sm italic text-[var(--dim)]">
+          {st.turnStep === "escolherEncontro"
+            ? `${entrant?.name} escolhe um para confrontar…`
+            : `${entrant?.name} rola os dados do encontro…`}
+        </p>
+      )}
+    </section>
+  );
+}
+
+// Pausa de intervenção (Yuri): o jogo para e pergunta para todos
+// se alguém vai querer usar alguma carta antes de continuar.
+// Quem pode intervir usa a carta de Ação no painel da carta
+// inteira (1 por pessoa por rodada) ou passa aqui; quando todos
+// responderam, o jogo continua sozinho.
+function InterventionPanel({ st, doAct, busy, tv }: S) {
+  const pause = st.intervention;
+  if (!pause) return null;
+  const waiting = (pause.waitingIds ?? [])
+    .map((id: string) => st.players.find((x: S) => x.id === id)).filter(Boolean);
+  const iWait = !tv && st.me && pause.waitingIds.includes(st.me.id);
+  return (
+    <section aria-label="Pausa de intervenção" role="status"
+      className="intervention-panel space-y-2 rounded-2xl border-2 border-[var(--accent)] bg-[#241a08] p-3">
+      <p className="text-center font-display text-[13px] font-black tracking-[.25em] text-[var(--accent)]">
+        ⏸️ PAUSA — INTERVENÇÃO
+      </p>
+      <p className={`${tv ? "text-xl" : "text-[15px]"} leading-snug`}>
+        Alguém vai usar carta de Ação {pause.reason}? 1 por pessoa por rodada.
+        Quem não for intervir, passa.
+      </p>
+      <p className="pause-waiting text-sm italic text-[var(--dim)]">
+        Esperando responder: {waiting.map((x: S) => x.name).join(", ") || "ninguém"}.
+      </p>
+      {iWait && (
+        <button type="button" disabled={busy}
+          onClick={() => doAct("passIntervention")}
+          className="w-full rounded-xl bg-[var(--accent)] px-4 py-3.5 font-display text-lg font-black text-[var(--on-accent)] disabled:opacity-40">
+          Não vou intervir — continuar
+        </button>
+      )}
+      {iWait && (
+        <p className="pause-hint text-center text-sm italic text-[var(--dim)]">
+          Para intervir, escolha a carta embaixo e toque em “⚔️ Intervir com Ação”.
+        </p>
+      )}
+    </section>
+  );
+}
+
+function ActionPanel({ st, doAct, busy, myTurn, hideRoom: _hideRoom, setHideRoom: _setHideRoom, onOpenVoting, credGiveAll, setCredGiveAll }: S) {
   const me = st.me;
   const btn = "rounded-xl bg-[var(--accent)] px-4 py-3 font-display font-bold text-[var(--on-accent)] disabled:opacity-40";
   const btnGhost = "rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 font-display font-bold disabled:opacity-40";
 
   return (
     <section aria-label="Suas ações" className="mt-2 space-y-2">
+      <InterventionPanel st={st} doAct={doAct} busy={busy} />
+      <EncounterPanel st={st} doAct={doAct} busy={busy} myTurn={myTurn && !st.intervention} />
       {st.phase === "direcao" && myTurn && (
         <div className="flex gap-2">
           <button type="button" className={`${btn} flex-1`} disabled={busy} onClick={() => doAct("direction", { direction: 1 })}>↻ Sentido horário</button>
@@ -3041,11 +3178,6 @@ function ActionPanel({ st, doAct, busy, myTurn, hideRoom: _hideRoom, setHideRoom
           <button type="button" className={btnGhost} disabled={busy} onClick={() => doAct("investigate", { skip: true })}>Não investigar</button>
         </div>
       )}
-      {st.phase === "turnos" && myTurn && st.turnStep === "encontro" && (
-        <button type="button" className={`${btn} w-full py-4 text-lg`} disabled={busy} onClick={() => doAct("rollEncounter")}>
-          🎲 Rolar — encontro
-        </button>
-      )}
       {st.phase === "turnos" && myTurn && st.turnStep === "acao" && !st.rebate && (
         <button type="button" className={`${btn} w-full py-3.5 text-lg`} disabled={busy} onClick={() => doAct("endTurn")}>
           Encerrar a vez
@@ -3070,39 +3202,26 @@ function ActionPanel({ st, doAct, busy, myTurn, hideRoom: _hideRoom, setHideRoom
         </div>
       )}
 
-      {st.phase === "votacao" && !st.votes[me.id] && !me.silenced && !st.arrestTie?.length && (
+      {(st.phase === "votacao" || st.phase === "votacaoEvento") && (
         <div className="space-y-2 rounded-2xl border border-[var(--accent)] bg-[var(--surface)] p-3">
-          <p className="font-display font-bold text-[var(--accent)]">🗳️ SEU VOTO — FALE O PORQUÊ</p>
-          <select aria-label="Votar em quem" value={voteTarget} onChange={(e) => setVoteTarget(e.target.value)}
-            className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[17px]">
-            <option value="">Quem é o Assassino?</option>
-            {st.players.filter((p: S) => p.cred !== null).map((p: S) => (
-              <option key={p.id} value={p.id}>{p.name} — {p.personality} (⭐ {p.cred})</option>
-            ))}
-          </select>
-          <input aria-label="Por que você vota nessa pessoa" value={voteReason} onChange={(e) => setVoteReason(e.target.value)} {...FIELDS.act.reason}
-            placeholder="Porque… (use provas e cartas como argumento)"
-            className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[17px]" />
-          <button type="button" className={`${btn} w-full`} disabled={busy || !voteTarget}
-            onClick={() => doAct("vote", { targetId: voteTarget, reason: voteReason })}>
-            Votar
+          <p className="font-display font-bold text-[var(--accent)]">🗳️ VOTAÇÃO FINAL NA TELA GRANDE</p>
+          <p className="text-[15px] leading-snug">
+            {st.phase === "votacaoEvento"
+              ? "Todos enfileirados diante do Detetive de costas: primeiro o Evento da votação."
+              : st.arrestTie?.length
+                ? me.id === st.detectiveId
+                  ? "Empate na menor credibilidade: clique num empatado na tela grande para prender."
+                  : "O Detetive escolhe quem prender entre os empatados de menor credibilidade."
+                : st.votes[me.id]
+                  ? "Voto dado na tela grande. Aguardando a mesa."
+                  : me.silenced
+                    ? "🤐 Silêncio Forçado: você não pode votar, porque não pode falar o porquê."
+                    : "Clique num jogador da fileira para votar nele — e fale o porquê."}
+          </p>
+          <button type="button" className={`${btn} w-full py-4 text-lg`} onClick={onOpenVoting}>
+            🗳️ Abrir a votação na tela grande
           </button>
           <p className="text-sm italic text-[var(--dim)]">A mesa vota livre, mas o Detetive prende quem tiver menos credibilidade.</p>
-        </div>
-      )}
-      {st.phase === "votacao" && me.silenced && !st.votes[me.id] && (
-        <p className="rounded-xl bg-[#2c1714] px-3 py-2.5">🤐 Silêncio Forçado: você não pode votar, porque não pode falar o porquê.</p>
-      )}
-      {st.phase === "votacao" && st.arrestTie?.length > 0 && me.id === st.detectiveId && (
-        <div className="space-y-2">
-          {st.arrestTie.map((id: string) => {
-            const p = st.players.find((x: S) => x.id === id);
-            return (
-              <button key={id} type="button" className={`${btn} w-full`} disabled={busy} onClick={() => doAct("arrest", { targetId: id })}>
-                ⛓ Prender {p?.name} (⭐ {p?.cred})
-              </button>
-            );
-          })}
         </div>
       )}
 
@@ -3214,7 +3333,15 @@ function CardFullPanel({ st, selIdx, onSelect, targetId, setTargetId, target2Id,
   const pool = card.target === "suspeito" ? suspects : others;
   const needTarget = card.target === "outro" || card.target === "suspeito";
   const needTwo = card.target === "dois";
-  const canAcao = !blocked && !st.rebate && ((st.phase === "turnos" && st.actorId === me.id && st.turnStep === "acao" && !st.players.find((p: S) => p.id === me.id)?.usedAction) || st.phase === "votacao");
+  const mePlayer = st.players.find((p: S) => p.id === me.id);
+  // Intervenção (Yuri): carta de Ação a qualquer momento, menos
+  // na hora da investigação — 1 por pessoa por rodada.
+  const investigating = st.phase === "interrogacao"
+    || (st.phase === "turnos" && st.turnStep === "investigar");
+  const canAcao = !blocked && !st.rebate && !investigating
+    && !["lobby", "fim", "direcao"].includes(st.phase)
+    && !mePlayer?.usedAction && !mePlayer?.noAction && !me.jailed;
+  const intervening = !(st.phase === "turnos" && st.actorId === me.id && st.turnStep === "acao");
   const canResposta = !blocked && card.kind === "acao-resposta" && ((st.phase === "discussao" && st.actorId === me.id) || st.phase === "votacao");
   const targetOk = (!needTarget || targetId) && (!needTwo || (targetId && target2Id && targetId !== target2Id));
   return (
@@ -3257,7 +3384,7 @@ function CardFullPanel({ st, selIdx, onSelect, targetId, setTargetId, target2Id,
               <button type="button" disabled={!canAcao || !targetOk}
                 onClick={() => doAct("playCard", { uid: card.uid, mode: "acao", targetId: targetId || undefined, target2Id: target2Id || undefined })}
                 className="card-full-use">
-                ⚔️ Usar como Ação
+                {intervening ? "⚔️ Intervir com Ação" : "⚔️ Usar como Ação"}
               </button>
               {card.kind === "acao-resposta" && (
                 <button type="button" disabled={!canResposta || !targetOk}
@@ -3272,7 +3399,11 @@ function CardFullPanel({ st, selIdx, onSelect, targetId, setTargetId, target2Id,
         {!discarding && !canAcao && !canResposta && !blocked && (
           <p className="card-full-hint">{st.rebate?.toId === me.id
             ? "⚔️ Rebata no painel do confronto."
-            : "Ação só na sua vez; Resposta na discussão."}</p>
+            : investigating
+              ? "Na hora da investigação ninguém intervém."
+              : mePlayer?.usedAction
+                ? "Você já usou sua carta de Ação nesta rodada — 1 por pessoa por rodada."
+                : "Intervenha a qualquer momento, menos na investigação — 1 carta de Ação por rodada."}</p>
         )}
       </div>
       <button type="button" aria-label="Próxima carta" onClick={() => step(1)}
@@ -3421,7 +3552,7 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, narration }: S) {
     if (spokenRef.current === ev.seq) return;
     spokenRef.current = ev.seq;
     // Narração curta: só o nome da carta e o que ela faz.
-    narration.speak(`${ev.name}. ${ev.text}`);
+    narration.speak(ev.forVoting ? `${ev.name}. ${ev.text}` : `${ev.byName} puxou a carta de Evento. ${ev.name}. ${ev.text}`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stage, ev.seq, narration?.on]);
   return (
@@ -3484,10 +3615,10 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
   const [seenEventSeq, setSeenEventSeq] = useState(() => initialSeenEventSeq(st));
   const [seenDiceSeq, setSeenDiceSeq] = useState(() => st.lastDice?.seq ?? 0);
   const [seenSceneSeq, setSeenSceneSeq] = useState(() => st.lastScene?.seq ?? 0);
-  const eventOpen = st.lastEvent && st.lastEvent.seq > seenEventSeq;
-  const diceOpen = !eventOpen && st.lastDice && st.lastDice.seq > seenDiceSeq && st.phase !== "lobby";
-  const sceneOpen = !eventOpen && !diceOpen && st.lastScene
-    && st.lastScene.seq > seenSceneSeq && st.phase !== "lobby";
+  const overlay = nextOverlay(st, seenEventSeq, seenDiceSeq, seenSceneSeq);
+  const eventOpen = overlay === "event";
+  const diceOpen = overlay === "dice";
+  const sceneOpen = overlay === "scene";
   const narratedSceneRef = useRef(0);
   useEffect(() => {
     if (!sceneOpen || !narration.on) return;
@@ -3521,6 +3652,8 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
                 <p className="px-4 text-2xl italic text-[#efe3c8]">Entrem pelo celular com esse código. As cartas ficam só no celular de cada um. Quem quiser só assistir, fica nesta tela e conversa na arquibancada.</p>
               </div>
             </div>
+          ) : st.phase === "votacao" || st.phase === "votacaoEvento" ? (
+            <VotingScene st={st} me={null} doAct={() => {}} busy={false} tv embedded />
           ) : interrogating ? (
             <InterrogationScene st={st} doAct={() => {}} busy={false} myTurn={false}
               hideRoom={0} setHideRoom={() => {}} tv narration={narration} />
@@ -3576,6 +3709,8 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
               </li>
             ))}
           </ul>
+          <InterventionPanel st={st} doAct={() => {}} busy={false} tv />
+          <EncounterPanel st={st} doAct={() => {}} busy={false} myTurn={false} tv />
           {st.lastEvent && (
             <section aria-label="Carta de Evento" className="layout-event-card tv-event-card p-4 text-center">
               <p className="font-display text-sm font-black tracking-[.3em] text-[var(--accent)]">
@@ -3668,16 +3803,16 @@ function RulesText() {
       <p><strong>Credibilidade</strong> inicial é o número do dado, na cartela junto da personalidade. Zerou: voz de prisão, uma rodada sem jogar; na saída, dado contra o Detetive e fica com a diferença (empatou/perdeu, volta com 1), protegido na rodada do retorno e na seguinte.</p>
       <p><strong>Rodadas e provas = jogadores menos o Detetive.</strong> Quem tira maior dado começa e escolhe o sentido; a cada rodada o começo anda, e quem começa puxa o Evento no início — cada suspeito puxa um Evento na partida.</p>
       <p><strong>Cartas de Credibilidade</strong> (+1/−1/+2/−2) moram no baralho de Evento: saiu uma, aplica em quem puxou e puxa outra até sair Evento de verdade. Se o Detetive puxar, ele escolhe dar para todos ou não.</p>
-      <p><strong>Mão de 3 cartas:</strong> por rodada, no máximo 1 como Ação (só na sua vez) + 1 como Resposta (na discussão — ou rebatendo um confronto, abaixo). Depois compra o que falta para 3; se não usou nenhuma, descarta 1 obrigatoriamente.</p>
+      <p><strong>Mão de 3 cartas e intervenção com pausa:</strong> antes de cada vez e antes de rolar o encontro, o jogo <strong>para e pergunta para todos</strong> se alguém vai querer usar alguma carta antes de continuar. Jogador pode <strong>intervir a qualquer momento</strong> com a carta de Ação — na vez dos outros, no Evento, na discussão — <strong>menos na hora da investigação</strong> (interrogação e investigar a prova), quando não tem pausa nem intervenção. Continua <strong>1 carta de Ação por pessoa por rodada</strong>: intervir gasta a sua; quem não for intervir passa na pausa, e quando todos responderam o jogo continua. A carta jogada aparece limpa na tela <strong>dizendo quem usou e em quem foi usada</strong> (carta sem jogador alvo diz isso também), na tela, na narração e na biografia; se foi em quem está no mesmo cômodo, abre o rebate e as duas aparecem lado a lado, cada uma com seu alvo. Além da Ação, por rodada cabe 1 carta como Resposta (na discussão ou rebatendo). Depois compra o que falta para 3; se não usou nenhuma, descarta 1 obrigatoriamente.</p>
       <p><strong>Movimento no campo:</strong> os quadrados marrons desenhados na mansão são as casas, e cada jogador é uma estatueta/peão de xadrez de base quadrada na sua cor. O botão <strong>🎯 Focar</strong> dá zoom no cômodo onde você está — tocar de novo (<strong>⌂ Mapa todo</strong>) mostra a mansão inteira — e <strong>Seguir na minha vez</strong> acompanha você automaticamente. As casas são poucas, mas o caminho é todo ligado: onde faltar ligação entre cômodos vizinhos, entram só as casas de passagem do caminho mais curto, sem casa ilhada. Role o dado e as casas alcançáveis acendem sozinhas em todas as direções dentro do número tirado, cada uma com o custo em passos. O destaque é só o contorno do quadrado, sem tampar o mapa: contorno dourado anda dentro do cômodo; contorno verde — ou tocar no nome verde do cômodo — fica dentro de outro cômodo. Não há porta para abrir: caminho livre pelos quadrados de dentro, é só parar numa casa do cômodo. Toque numa casa para ver o caminho e confirme em Andar/Entrar e andar — o peão anda casa a casa. O cômodo onde ele parar é onde ele está para prova, encontro e votação.</p>
       <p><strong>Provas:</strong> 1 por cômodo, virada para baixo, cada uma com seu valor de dado (+ tirar mais, − tirar menos). Achou: esconda num cômodo ou entregue ao Detetive na interrogação por +1.</p>
-      <p><strong>Encontro e confronto — só contam os cômodos:</strong> entrada (Hall da Escada) e jardim (Pátio da Fonte) não contam. Cruzou com outro jogador dentro de um cômodo de verdade: dado contra dado, maior ganha a influência; empate ninguém ganha; quem perde carregando prova entrega na hora, e só os dois veem com quem a prova está. Carta de Ação jogada em quem está no mesmo cômodo aparece limpa na tela e abre o <strong>rebate</strong>: o alvo pode rebater com 1 carta de Resposta (vale o efeito dela, gasta a Resposta da rodada) ou passar — rebatendo, as <strong>duas cartas aparecem lado a lado</strong> na tela de todos. No confronto aparecem <strong>quem está confrontando</strong>: os dois personagens frente a frente, com nome e personalidade — são <strong>10 personagens</strong>, um de cada personalidade, e o seu reage no canto com as expressões (alegre/confiante com credibilidade alta, nervoso roendo as unhas com credibilidade baixa, confronto, dado, evento, prisão e vitória).</p>
+      <p><strong>Encontro e confronto — só contam os cômodos:</strong> entrada (Hall da Escada) e jardim (Pátio da Fonte) não contam. O encontro acontece <strong>só quando alguém entra num cômodo ocupado — 1 vez</strong>: se na próxima rodada os dois ainda estiverem juntos no mesmo cômodo, <strong>não confronta de novo</strong>; só se alguém novo aparecer (entrar) é que tem encontro, e quem entrou <strong>escolhe um</strong> dos que já estavam lá para confrontar. Antes de rolar, a tela explica o que está valendo: se um dos dois estiver carregando a prova do crime, pode ser pego — rolem os dados e veremos o que acontece. Maior dado fica com a prova se o outro carregar; empate, os dois veem se o outro carrega; só os dois sabem o resultado sobre a prova. Robô contra robô segue a mesma ordem, um passo de cada vez: entra, explica, rola, e só então o próximo joga. Carta de Ação jogada em quem está no mesmo cômodo aparece limpa na tela e abre o <strong>rebate</strong>: o alvo pode rebater com 1 carta de Resposta (vale o efeito dela, gasta a Resposta da rodada) ou passar — rebatendo, as <strong>duas cartas aparecem lado a lado</strong> na tela de todos. No confronto aparecem <strong>quem está confrontando</strong>: os dois personagens como <strong>hologramas</strong>, as duas fotos projetadas frente a frente, com nome e personalidade — são <strong>10 personagens</strong>, um de cada personalidade, e o seu reage no canto com as expressões (alegre/confiante com credibilidade alta, nervoso roendo as unhas com credibilidade baixa, confronto, dado, evento, prisão e vitória).</p>
       <p><strong>Cena do crime:</strong> quem começa nela perde 3; ninguém acessa o local do assassinato mais de uma vez.</p>
       <p><strong>Interrogação</strong> após cada rodada: o Detetive, olhando para o suspeito sob a luminária, interroga <strong>um por um</strong> e faz a pergunta em voz alta. Para <strong>cada jogador interrogado</strong>, ele puxa <strong>1 carta nova do topo do baralho do Detetive embaralhado</strong> — sem escolher qual vem e sem reutilizar a mesma carta para todos; a carta vira na frente da mesa e o efeito vale naquele interrogado. Quando o baralho acaba, o descarte é reembaralhado. O interrogado responde na cena (a resposta entra na conversa e na biografia) e decide entregar uma prova por +1, esconder, ou só responder. Se quem interroga é o falso Detetive da Ordem do Coronel, é ele quem aparece na cena; o Detetive suspenso fica fora e não interroga ninguém.</p>
-      <p><strong>Votação final:</strong> depois da última rodada, ou antes se unânime, ou se todas as provas originais forem achadas. Todos no mesmo cômodo — senão, uma rodada extra com apenas 1 carta. O Detetive puxa um Evento; maior e menor credibilidade rolam dado e quem tirar maior decide se vale (empate, o Detetive decide). Cada um vota falando o porquê; Silêncio Forçado não vota. A mesa vota livre, mas o Detetive prende a menor credibilidade (empate, ele escolhe).</p>
+      <p><strong>Votação final na tela grande:</strong> depois da última rodada, ou antes se unânime, ou se todas as provas originais forem achadas. Todos no mesmo cômodo — senão, uma rodada extra com apenas 1 carta. A votação acontece na <strong>tela grande</strong>: arte com <strong>todos os jogadores enfileirados</strong> no palco e o <strong>Detetive de costas olhando</strong> para eles — no telefone de cada um e na TV. O Detetive puxa um Evento; maior e menor credibilidade rolam dado e quem tirar maior decide se vale (empate, o Detetive decide). <strong>Vota clicando no jogador</strong> da fileira, falando o porquê e escrevendo a justificativa; os votos e os porquês aparecem na tela de todos. Silêncio Forçado não vota. A mesa vota livre, mas o Detetive prende a menor credibilidade — marcada em vermelho na fileira (empate, ele escolhe clicando num dos empatados).</p>
       <p><strong>Ordem do Coronel:</strong> quem puxou assume o caso como falso Detetive, mas mantém a credibilidade normal na conta e pode ser preso no final. O Detetive suspenso fica fora do jogo por duas rodadas.</p>
       <p><strong>Vitória:</strong> preso era o Assassino, Detetive vence. Preso foi outro e o Assassino ficou escondido, Assassino vence. A biografia vira a história final — menos o que a Fuga Estratégica cobriu.</p>
-      <p><strong>Sair e voltar:</strong> toda aba tem <strong>← Voltar</strong> (retorna à tela anterior sem perder nada) e <strong>Sair</strong> (sai da mesa, com confirmação). Quem saiu volta neste aparelho pelo botão <strong>↩️ Voltar para a mesa</strong> e retoma personagem, cartas e credibilidade onde estavam — sair não apaga o jogador nem trava a partida, e ninguém entra no seu lugar só sabendo seu nome.</p>
+      <p><strong>Sair e voltar:</strong> <strong>fechar o jogo sai da sala</strong> — reabrir cai na tela inicial. <strong>Voltar para a tela inicial pergunta antes</strong> se quer sair da sala; confirmando, sai. Quem saiu volta neste aparelho pelo botão <strong>↩️ Voltar para a mesa</strong> e retoma personagem, cartas e credibilidade onde estavam — sair não apaga o jogador nem trava a partida, e ninguém entra no seu lugar só sabendo seu nome.</p>
     </div>
   );
 }
