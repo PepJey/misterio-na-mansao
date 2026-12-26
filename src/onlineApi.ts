@@ -22,7 +22,7 @@
 
 import {
   freshLobby, startMatch, addRobot, botStep, viewFor, spectatorView,
-  joinState, actState, addSpectatorChat, log, playerById,
+  joinState, actState, addSpectatorChat, log, playerById, tilesFor,
 } from "./engine";
 import { MqttPool, type MqttMsg } from "./mqtt";
 
@@ -245,17 +245,45 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
   // piscar atrás da cena dos dados. Mesma trava anti-loop do
   // runBots: assinatura parada 8 vezes ou 300 passos, para.
   let botTimer: ReturnType<typeof setTimeout> | null = null;
+  let nextBotDelay = 1300;
   let botSteps = 0;
   let botLastSig = "";
   let botSame = 0;
   function scheduleBots() {
     if (botTimer || !session || session.role !== "host" || !hostSt) return;
+    const delay = hostSt.rebate ? 4600 : nextBotDelay;
+    nextBotDelay = 1300;
     botTimer = setTimeout(() => {
       botTimer = null;
       if (!session || session.role !== "host" || !hostSt) return;
+      // Ordem certa (Yuri): dado mostrado primeiro, depois a
+      // peça andando casa a casa visível, depois o próximo.
+      // O robô espera cada cena antes do passo seguinte: nada
+      // anda atrás da cena do dado escondendo o caminho.
+      const prevDiceSeq = hostSt.lastDice?.seq ?? 0;
+      const prevSceneSeq = hostSt.lastScene?.seq ?? 0;
+      const prevTiles = new Map(hostSt.players.map((p: S) => [p.id, p.tile]));
       let did = false;
       try { did = botStep(hostSt); } catch { did = false; }
       if (!did) { botSteps = 0; botSame = 0; botLastSig = ""; return; }
+      if (hostSt.rebate) {
+        nextBotDelay = 4600;
+      } else if ((hostSt.lastDice?.seq ?? 0) !== prevDiceSeq) {
+        const kind = hostSt.lastDice?.kind;
+        nextBotDelay = kind === "pista" ? 5400 : kind === "movimento" ? 3700 : 4600;
+      } else if ((hostSt.lastScene?.seq ?? 0) !== prevSceneSeq) {
+        nextBotDelay = 3900;
+      } else {
+        const tiles = tilesFor(hostSt);
+        let moved = 0;
+        for (const p of hostSt.players) {
+          const from = tiles[prevTiles.get(p.id) ?? p.tile];
+          const to = tiles[p.tile];
+          if (from && to && from.id !== to.id)
+            moved = Math.max(moved, Math.abs(from.c - to.c) + Math.abs(from.r - to.r));
+        }
+        if (moved) nextBotDelay = Math.min(4600, 800 + moved * 430);
+      }
       botSteps += 1;
       const sig = [hostSt.phase, hostSt.turnStep, hostSt.currentId,
         hostSt.round, hostSt.seq, hostSt.discussionQueue?.length,
@@ -265,7 +293,10 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
       void publishAll();
       if (botSteps < 300 && botSame < 8) scheduleBots();
       else { botSteps = 0; botSame = 0; botLastSig = ""; }
-    }, 1300);
+    }, delay);
+    // Rebate de robô espera a carta do confronto ser vista limpa
+    // na tela (ritmo pausado) antes de as duas aparecerem lado
+    // a lado.
   }
 
   function startHeartbeat() {

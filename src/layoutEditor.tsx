@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  MansionBoardArt, boardTileCells, normalizeRoomDefs, roomDefsOrDefault,
+  MansionBoardArt, boardTileCells, connectHouses, normalizeRoomDefs, roomDefsOrDefault,
   roomOfCellInDefs, ROOM_NAMES, MAP_ASPECT, type RoomDef,
 } from "./boardArt";
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
@@ -604,26 +604,16 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
   };
   const housesOn = houses.filter((h: S) => !h.off && roomOfCell(h.c, h.r, roomDefs) >= 0);
   const housesOff = houses.length - housesOn.length;
-  const houseComponents = (() => {
-    const on = new Set(housesOn.map((h: S) => `${h.c},${h.r}`));
-    const seen = new Set<string>();
-    let parts = 0;
-    for (const key of on) {
-      if (seen.has(key)) continue;
-      parts += 1;
-      const queue = [key];
-      seen.add(key);
-      while (queue.length) {
-        const [c = 0, r = 0] = (queue.pop() ?? "0,0").split(",").map(Number);
-        for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          const n = `${c + (dc ?? 0)},${r + (dr ?? 0)}`;
-          if (on.has(n) && !seen.has(n)) { seen.add(n); queue.push(n); }
-        }
-      }
-    }
-    return parts;
-  })();
-  const houseTiles = houses.map((h: S) => {
+  // Soleiras automáticas (Yuri: poucos quadrados, mas caminho
+  // ligado): a prévia mostra as casas de passagem que o jogo
+  // põe onde falta ligação entre cômodos vizinhos — o que ele
+  // vê aqui é o campo que vale na partida.
+  const connectedHouses: S[] = cfg.houses ? connectHouses(houses, roomDefs) : houses;
+  const ownHouseKeys = new Set(houses.filter((h: S) => !h.off).map((h: S) => `${h.c},${h.r}`));
+  const soleiraKeys = new Set(connectedHouses
+    .filter((h: S) => !h.off && !ownHouseKeys.has(`${h.c},${h.r}`))
+    .map((h: S) => `${h.c},${h.r}`));
+  const houseTiles = connectedHouses.map((h: S) => {
     const room = roomOfCell(h.c, h.r, roomDefs);
     return { c: h.c, r: h.r, room: Math.max(0, room), off: !!h.off || room < 0 };
   });
@@ -656,16 +646,19 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
         {Array.from({ length: 15 }, (_, r) => Array.from({ length: 24 }, (_, c) => {
           const house = houseAt(c, r);
           const key = `${c},${r}`;
+          const soleira = soleiraKeys.has(key);
           const roomLabel = roomNameAt(c, r);
           return (
             <button key={key} type="button"
               aria-label={house
                 ? `Casa em ${roomLabel}, coluna ${c + 1}, linha ${r + 1}${house.off ? ", caminho desligado" : ""}${selHouse === key ? ", selecionada" : ""}`
-                : `Quadrado vazio em ${roomLabel}, coluna ${c + 1}, linha ${r + 1}`}
+                : soleira
+                  ? `Casa de passagem em ${roomLabel}, coluna ${c + 1}, linha ${r + 1}: o jogo liga o caminho aqui para nenhuma casa ficar ilhada`
+                  : `Quadrado vazio em ${roomLabel}, coluna ${c + 1}, linha ${r + 1}`}
               aria-pressed={selHouse === key}
               onClick={() => { if (Date.now() - houseDragDoneRef.current > 350) houseTap(c, r); }}
-              className={`house-editor-cell ${house ? (house.off ? "is-off" : "is-on") : "is-empty"} ${selHouse === key ? "is-selected" : ""}`}>
-              {house?.off ? "✕" : houseTool === "adicionar" && !house ? "+" : ""}
+              className={`house-editor-cell ${house ? (house.off ? "is-off" : "is-on") : soleira ? "is-soleira" : "is-empty"} ${selHouse === key ? "is-selected" : ""}`}>
+              {house?.off ? "✕" : soleira && !house ? "↔" : houseTool === "adicionar" && !house ? "+" : ""}
             </button>
           );
         }))}
@@ -1365,10 +1358,10 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
                 {houseTool === "caminho" && "Toque numa casa para desligar o caminho (X vermelho: o peão não pisa nem atravessa). Toque de novo para ligar."}
               </p>
               <p className="layout-editor-note" role="status">
-                {houses.length} casas no campo · {housesOn.length} ligadas
+                {houses.length} casas suas no campo · {housesOn.length} ligadas
                 {housesOff ? ` · ${housesOff} desligada(s)` : ""}
-                {houseComponents > 1
-                  ? ` · ⚠️ caminho dividido em ${houseComponents} pedaços: tem casa que o peão não alcança andando.`
+                {soleiraKeys.size
+                  ? ` · ✅ caminho ligado com ${soleiraKeys.size} casa(s) de passagem (↔) entre os cômodos: nenhuma casa ilhada, dá para andar pela mansão inteira.`
                   : " · ✅ caminho todo ligado, dá para andar pela mansão inteira."}
               </p>
               {houseMsg && <p role="status" className="layout-editor-msg">{houseMsg}</p>}
@@ -1390,6 +1383,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
               </div>
               <p className="layout-editor-note">
                 Cada cômodo guarda pelo menos 1 casa ligada, para prova e peão sempre terem onde pisar.
+                Pode deixar poucos quadrados: onde faltar ligação entre cômodos vizinhos, o jogo põe só as casas de passagem (↔) do caminho mais curto — nenhuma casa fica ilhada.
                 Depois de mexer, toque em <strong>💾 Salvar layout</strong> lá em cima.
               </p>
             </div>
@@ -1459,8 +1453,8 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
                 {roomsWithoutHouse.length
                   ? ` · ⚠️ sem casa para pisar: ${roomsWithoutHouse.join(", ")} — prova e peão não entram lá até ter casa (editor de casas).`
                   : " · ✅ todo cômodo de pé tem casa para pisar."}
-                {houseComponents > 1
-                  ? ` · ⚠️ caminho dividido em ${houseComponents} pedaços.`
+                {soleiraKeys.size
+                  ? ` · ✅ caminho ligado com ${soleiraKeys.size} casa(s) de passagem entre os cômodos.`
                   : " · ✅ caminho todo ligado."}
               </p>
               {roomMsg && <p role="status" className="layout-editor-msg">{roomMsg}</p>}

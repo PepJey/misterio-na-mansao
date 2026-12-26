@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { api } from "./onlineApi";
-import { mansaoImg, mapaImg, detetiveImg } from "./assets";
 import { MansionBoardArt, MAP_ASPECT, roomDefsOrDefault } from "./boardArt";
+import { mansaoImg, mapaImg, detetiveImg } from "./assets";
 import {
   LayoutEditor, loadLayout, saveLayout, normalizeLayout,
   layoutStyle, layoutClasses, DEFAULT_LAYOUT,
@@ -1428,9 +1428,18 @@ function DiceOverlay({ dice, onClose, onExit, player }: { dice: S; onClose: () =
     setStage("jogando");
     const spin = setInterval(() =>
       setFaces(dice.rolls.map(() => 1 + Math.floor(Math.random() * 6))), 95);
-    const t1 = setTimeout(() => { clearInterval(spin); setStage("dois"); }, 1100);
-    const t2 = setTimeout(() => setStage("vencedor"), 2550);
-    const t3 = setTimeout(() => closeRef.current(), dice.kind === "pista" ? 9000 : 7600);
+    // Ordem certa (Yuri): primeiro o dado é jogado e mostrado,
+    // depois a peça se move casa a casa visível — nada de dado
+    // e movimento ao mesmo tempo escondendo o caminho. Dado de
+    // movimento é curto: mostra, fecha e o peão anda na tela.
+    const spinMs = dice.kind === "movimento" ? 900 : 1100;
+    const winnerMs = dice.kind === "movimento" ? 1750 : dice.kind === "confronto" ? 2200 : 2550;
+    const closeMs = dice.kind === "pista" ? 9000
+      : dice.kind === "movimento" ? 3500
+      : dice.kind === "confronto" ? 4400 : 6200;
+    const t1 = setTimeout(() => { clearInterval(spin); setStage("dois"); }, spinMs);
+    const t2 = setTimeout(() => setStage("vencedor"), winnerMs);
+    const t3 = setTimeout(() => closeRef.current(), closeMs);
     return () => { clearInterval(spin); clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dice.seq]);
@@ -1525,12 +1534,13 @@ function DiceOverlay({ dice, onClose, onExit, player }: { dice: S; onClose: () =
 // your own pawn lights every reachable house in all directions within
 // the die; each shows its step cost, tapping one previews the path and
 // confirming walks the pawn house by house.
-function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?: boolean }) {
+function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number) => void; tv?: boolean; holdPawnAnim?: boolean }) {
   const [scale, setScale] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [showMoves, setShowMoves] = useState(false);
   const [selected, setSelected] = useState<S>(null);
   const [animTile, setAnimTile] = useState<number | null>(null);
+  const [otherAnim, setOtherAnim] = useState<Record<string, number>>({});
   const [follow, setFollow] = useState(() => {
     // Padrão igual ao desenho: campo inteiro visível. A câmera só
     // aproxima no Focar, no Seguindo ligado ou na vez de outro.
@@ -1635,6 +1645,7 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
   };
   // +/− e pinça mantêm o ponto que já está no centro da tela.
   const zoomStep = (factor: number) => {
+    setFocusedRoom(null);
     const ns = Math.max(containScale, Math.min(3.2, scale * factor));
     setScale(ns);
     setPan((p) => clampPan(p.x * (ns / scale), p.y * (ns / scale), ns));
@@ -1643,15 +1654,38 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
   const focusPlayer = st.me
     ? st.players.find((x: S) => x.id === st.me.id)
     : st.players.find((x: S) => x.id === st.actorId);
+  // Focar = zoom no cômodo onde a pessoa está (Yuri: "focar
+  // deixaria zoom no cômodo do jogo que ela está"): a câmera
+  // enquadra o cômodo inteiro, com uma beirinha para ver as
+  // passagens; tocar de novo volta e mostra o mapa todo.
+  const [focusedRoom, setFocusedRoom] = useState<number | null>(null);
+  const focusRoomNow = focusPlayer
+    ? (st.me && focusPlayer.id === st.me.id && animTile !== null
+      ? (tiles[animTile]?.room ?? focusPlayer.room) : focusPlayer.room)
+    : null;
+  const zoomToRoom = () => {
+    if (!focusPlayer || focusRoomNow === null) return;
+    const def = roomDefsOrDefault(st.roomDefs)[focusRoomNow];
+    if (!def) return;
+    const roomW = (planeW * (def.w + 1.4)) / 24;
+    const roomH = (planeH * (def.h + 1.4)) / 15;
+    const sc = Math.min(frameSize.w / roomW, frameSize.h / roomH);
+    zoomTo(sc, ((def.x + def.w / 2) / 24) * 100, ((def.y + def.h / 2) / 15) * 100);
+    setFocusedRoom(focusRoomNow);
+  };
   const focusOnCharacter = () => {
-    const t = focusPlayer ? tiles[st.me && focusPlayer.id === st.me.id && animTile !== null ? animTile : focusPlayer.tile] : null;
-    if (t) zoomTo(focusScale, t.x, t.y);
+    if (focusedRoom !== null && focusedRoom === focusRoomNow) {
+      setFocusedRoom(null);
+      zoomTo(containScale);
+      return;
+    }
+    zoomToRoom();
   };
   const toggleFollow = () => {
     const next = !follow;
     setFollow(next);
     try { localStorage.setItem("mansao-seguir-personagem", next ? "1" : "0"); } catch { /* ignore */ }
-    if (next) focusOnCharacter();
+    if (next) zoomToRoom();
   };
   // Follow mode: when my turn arrives (and while my pawn walks), the
   // camera glides to my character. Manual zoom/drag still works and
@@ -1676,7 +1710,7 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
   // ele andar de novo.
   const actor = st.players.find((x: S) => x.id === st.actorId);
   const otherTurn = (st.phase === "turnos" || st.phase === "discussao" || st.phase === "descarte") && !!actor && (!st.me || actor.id !== st.me.id);
-  const actorTile = actor?.tile;
+  const actorTile = actor ? (otherAnim[actor.id] ?? actor.tile) : undefined;
   const scaleRef = useRef(scale); scaleRef.current = scale;
   const panRef = useRef(pan); panRef.current = pan;
   const savedCamRef = useRef<{ scale: number; pan: { x: number; y: number } } | null>(null);
@@ -1770,7 +1804,70 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
     }, path.length * 330 + 4000));
   };
 
-  const pawnTile = (p: S) => (st.me && p.id === st.me.id && animTile !== null ? animTile : p.tile);
+  // Peão dos outros andando casa a casa (Yuri): primeiro o dado
+  // é mostrado (holdPawnAnim segura o peão onde estava enquanto
+  // a cena do dado/Evento/carta está na tela), depois a peça se
+  // move visível pelo caminho, com a câmera acompanhando, e só
+  // então vem o próximo jogador. Nada de teleportar atrás do dado.
+  const shownTilesRef = useRef<Record<string, number>>({});
+  const otherAnimTimers = useRef<Record<string, ReturnType<typeof setTimeout>[]>>({});
+  const tilesKey = tiles.map((t: S) => `${t.c},${t.r},${t.off ? 1 : 0}`).join(";");
+  const playersTileKey = st.players.map((p: S) => `${p.id}:${p.tile}`).join(";");
+  useEffect(() => {
+    const shown = shownTilesRef.current;
+    for (const p of st.players) {
+      if (shown[p.id] === undefined) shown[p.id] = p.tile;
+    }
+    if (holdPawnAnim) return;
+    const byCell = new Map(tiles.filter((t: S) => !t.off).map((t: S) => [`${t.c},${t.r}`, t.id]));
+    const pathBetween = (from: number, to: number): number[] | null => {
+      if (from === to) return [from];
+      const prev = new Map<number, number | null>([[from, null]]);
+      const queue = [from];
+      while (queue.length) {
+        const cur = queue.shift() as number;
+        if (cur === to) break;
+        const cell = tiles[cur];
+        if (!cell) continue;
+        for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const n = byCell.get(`${cell.c + (dc ?? 0)},${cell.r + (dr ?? 0)}`);
+          if (n !== undefined && !prev.has(n)) { prev.set(n, cur); queue.push(n); }
+        }
+      }
+      if (!prev.has(to)) return null;
+      const path: number[] = [];
+      let cur: number | null = to;
+      while (cur !== null) { path.unshift(cur); cur = prev.get(cur) ?? null; }
+      return path;
+    };
+    for (const p of st.players) {
+      const mine = !!st.me && p.id === st.me.id;
+      if (mine && animTile !== null) { shown[p.id] = p.tile; continue; }
+      const from = shown[p.id] ?? p.tile;
+      if (from === p.tile) continue;
+      (otherAnimTimers.current[p.id] ?? []).forEach(clearTimeout);
+      const path = pathBetween(from, p.tile);
+      if (!path || path.length < 2) {
+        shown[p.id] = p.tile;
+        setOtherAnim((prev) => ({ ...prev, [p.id]: p.tile }));
+        continue;
+      }
+      // Casa a casa, uma de cada vez, para todo mundo ver para
+      // onde ele foi.
+      otherAnimTimers.current[p.id] = path.slice(1).map((tileId, i) =>
+        setTimeout(() => {
+          shownTilesRef.current[p.id] = tileId;
+          setOtherAnim((prev) => ({ ...prev, [p.id]: tileId }));
+        }, 420 * (i + 1)));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playersTileKey, holdPawnAnim, tilesKey]);
+  useEffect(() => () => {
+    Object.values(otherAnimTimers.current).flat().forEach(clearTimeout);
+  }, []);
+  const pawnTile = (p: S) => (st.me && p.id === st.me.id && animTile !== null
+    ? animTile
+    : (otherAnim[p.id] ?? p.tile));
   // The pawn whose brown house blinks: mine on the phone, the current
   // player's on the TV (same public markings on both).
   const markerPlayer = st.me
@@ -1954,7 +2051,7 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
             className="h-10 w-10 rounded-full border border-[#c9a227] bg-black/70 font-display text-xl font-bold text-[#efe3c8]">+</button>
           <button type="button" aria-label="Afastar o mapa" onClick={() => zoomStep(1 / 1.4)}
             className="h-10 w-10 rounded-full border border-[#c9a227] bg-black/70 font-display text-xl font-bold text-[#efe3c8]">−</button>
-          <button type="button" aria-label="Ver a mansão toda" onClick={() => zoomTo(containScale)}
+          <button type="button" aria-label="Ver a mansão toda" onClick={() => { setFocusedRoom(null); zoomTo(containScale); }}
             className="h-10 w-10 rounded-full border border-[#c9a227] bg-black/70 text-base text-[#efe3c8]">⌂</button>
         </div>
         {/* minimap: whole mansion, pawns + reachable area, click to jump */}
@@ -1991,6 +2088,7 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
                 const py = rotated
                   ? ((rect.right - e.clientX) / rect.width) * 100
                   : ((e.clientY - rect.top) / rect.height) * 100;
+                setFocusedRoom(null);
                 zoomTo(Math.max(1.4, focusScale), px, py);
               }} />
           </div>
@@ -1998,9 +2096,14 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
       </div>
       <div className="board-controls mt-2 flex gap-2">
         <button type="button" onClick={focusOnCharacter} disabled={!focusPlayer}
-          aria-label={st.me ? "Focar no meu personagem" : "Focar em quem está jogando"}
+          aria-pressed={focusedRoom !== null && focusedRoom === focusRoomNow}
+          aria-label={focusedRoom !== null && focusedRoom === focusRoomNow
+            ? "Voltar: mostrar o mapa todo"
+            : `Focar: zoom no cômodo onde ${st.me ? "você está" : "quem joga está"}${focusRoomNow !== null ? ` (${st.rooms[focusRoomNow]})` : ""}`}
           className="flex-1 rounded-xl bg-[var(--accent)] px-3 py-2.5 font-display text-[15px] font-black text-[var(--on-accent)] disabled:opacity-40">
-          🎯 {st.me ? "Focar" : "Focar nele"}
+          {focusedRoom !== null && focusedRoom === focusRoomNow
+            ? "⌂ Mapa todo"
+            : `🎯 Focar${focusRoomNow !== null ? `: ${st.rooms[focusRoomNow]}` : ""}`}
         </button>
         {st.me && (
           <button type="button" onClick={toggleFollow} aria-pressed={follow}
@@ -2093,7 +2196,14 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
     if (!sceneOpen || !narration.on) return;
     if (narratedSceneRef.current === st.lastScene.seq) return;
     narratedSceneRef.current = st.lastScene.seq;
-    narration.speak(st.lastScene.text || `${st.lastScene.title}. ${st.lastScene.subtitle}.`);
+    const fala = st.lastScene.text || `${st.lastScene.title}. ${st.lastScene.subtitle}.`;
+    // Carta na tela (Yuri): primeiro só a carta limpa, depois o
+    // narrador explica curto — uma informação de cada vez.
+    if (st.lastScene.cards?.length) {
+      const t = setTimeout(() => narration.speak(fala), 1250);
+      return () => clearTimeout(t);
+    }
+    narration.speak(fala);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sceneOpen, st.lastScene?.seq, narration.on]);
 
@@ -2139,6 +2249,12 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
       return myTurn ? "👉 Leia o Evento e continue." : "Evento revelado!";
     }
     if (st.phase === "turnos") {
+      if (st.rebate) {
+        const to = st.players.find((x: S) => x.id === st.rebate.toId);
+        return st.rebate.toId === me.id
+          ? "⚔️ Confronto no mesmo cômodo! Rebata com uma carta de Resposta ou passe."
+          : `⚔️ Confronto: aguardando ${to?.name} rebater ou passar.`;
+      }
       if (!myTurn) return `Vez de ${actor?.name}.`;
       if (st.turnStep === "mover") return "👉 Sua vez: role o dado.";
       if (st.turnStep === "destino") return `👉 Tirou ${st.moveRoll}. Toque numa casa com contorno — verde fica em outro cômodo.`;
@@ -2235,7 +2351,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                     narration={narration} />
                 )}
                 {(!tvMode || (st.phase === "turnos" && st.turnStep === "destino" && myTurn)) && (
-                  <Board st={st} onMove={onMove} />
+                  <Board st={st} onMove={onMove} holdPawnAnim={!!(eventOpen || diceOpen || sceneOpen)} />
                 )}
               </div>
               <div className="area-right">
@@ -2304,6 +2420,9 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
       )}
       {diceOpen && <DiceOverlay dice={st.lastDice} player={st.players.find((x: S) => x.id === me.id)} onClose={() => setSeenDiceSeq(st.lastDice.seq)} onExit={requestExit} />}
       {sceneOpen && <SceneOverlay scene={st.lastScene} onClose={() => setSeenSceneSeq(st.lastScene.seq)} />}
+      {!sceneOpen && !eventOpen && !diceOpen && st.rebate?.toId === me.id && (
+        <RebatePrompt key={st.rebate.seq} st={st} doAct={doAct} busy={busy} />
+      )}
       {drawer && (
         <div className="fixed inset-0 z-50 flex items-end bg-black/60" role="dialog" aria-label={drawer === "menu" ? "Menu da mesa" : drawer === "mesa" ? "Conversa da mesa" : drawer === "biografia" ? "Biografia da partida" : "Regras"}
           onClick={() => setDrawer(null)}>
@@ -2926,7 +3045,7 @@ function ActionPanel({ st, doAct, busy, myTurn, hideRoom: _hideRoom, setHideRoom
           🎲 Rolar — encontro
         </button>
       )}
-      {st.phase === "turnos" && myTurn && st.turnStep === "acao" && (
+      {st.phase === "turnos" && myTurn && st.turnStep === "acao" && !st.rebate && (
         <button type="button" className={`${btn} w-full py-3.5 text-lg`} disabled={busy} onClick={() => doAct("endTurn")}>
           Encerrar a vez
         </button>
@@ -3094,7 +3213,7 @@ function CardFullPanel({ st, selIdx, onSelect, targetId, setTargetId, target2Id,
   const pool = card.target === "suspeito" ? suspects : others;
   const needTarget = card.target === "outro" || card.target === "suspeito";
   const needTwo = card.target === "dois";
-  const canAcao = !blocked && ((st.phase === "turnos" && st.actorId === me.id && st.turnStep === "acao" && !st.players.find((p: S) => p.id === me.id)?.usedAction) || st.phase === "votacao");
+  const canAcao = !blocked && !st.rebate && ((st.phase === "turnos" && st.actorId === me.id && st.turnStep === "acao" && !st.players.find((p: S) => p.id === me.id)?.usedAction) || st.phase === "votacao");
   const canResposta = !blocked && card.kind === "acao-resposta" && ((st.phase === "discussao" && st.actorId === me.id) || st.phase === "votacao");
   const targetOk = (!needTarget || targetId) && (!needTwo || (targetId && target2Id && targetId !== target2Id));
   return (
@@ -3150,12 +3269,120 @@ function CardFullPanel({ st, selIdx, onSelect, targetId, setTargetId, target2Id,
           )}
         </div>
         {!discarding && !canAcao && !canResposta && !blocked && (
-          <p className="card-full-hint">Ação só na sua vez; Resposta na discussão.</p>
+          <p className="card-full-hint">{st.rebate?.toId === me.id
+            ? "⚔️ Rebata no painel do confronto."
+            : "Ação só na sua vez; Resposta na discussão."}</p>
         )}
       </div>
       <button type="button" aria-label="Próxima carta" onClick={() => step(1)}
         className="card-full-arrow" disabled={hand.length < 2}>›</button>
     </section>
+  );
+}
+
+// Painel do rebate (Yuri): carta jogada em você no mesmo cômodo
+// abre o confronto — você rebate com 1 carta de Resposta ou
+// passa. A prévia já mostra as duas lado a lado; confirmando, a
+// cena mostra as duas lado a lado para a mesa toda.
+function RebatePrompt({ st, doAct, busy }: S) {
+  const me = st.me;
+  const rebate = st.rebate;
+  const from = st.players.find((p: S) => p.id === rebate.fromId);
+  const myPlayer = st.players.find((p: S) => p.id === me.id);
+  const playable = (me.hand ?? []).filter((c: S) =>
+    c.kind === "acao-resposta" && !me.canPlay[c.uid]);
+  const [selUid, setSelUid] = useState<string>(playable[0]?.uid ?? "");
+  const [targetId, setTargetId] = useState<string>(rebate.fromId);
+  const [target2Id, setTarget2Id] = useState("");
+  const card = playable.find((c: S) => c.uid === selUid) ?? null;
+  const others = st.players.filter((p: S) => p.id !== me.id);
+  const suspects = others.filter((p: S) => p.cred !== null);
+  const pool = card?.target === "suspeito" ? suspects : others;
+  const needTarget = card?.target === "outro" || card?.target === "suspeito";
+  const needTwo = card?.target === "dois";
+  const targetOk = (!needTarget || targetId) && (!needTwo || (targetId && target2Id && targetId !== target2Id));
+  const canRebate = !!card && !myPlayer?.usedResponse && targetOk && !busy;
+  const mini = (name: string, text: string, who: string) => (
+    <div className="layout-event-card min-w-0 flex-1 rounded-2xl p-3 text-center">
+      <p className="card-scene-kind">{who}</p>
+      <h3 className="font-display text-xl font-black leading-tight">{name}</h3>
+      <p className="mt-1 text-[14px] italic leading-snug">{text}</p>
+    </div>
+  );
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 px-3 py-4"
+      role="dialog" aria-modal="true"
+      aria-label={`Confronto em ${st.rooms[rebate.room]}: ${from?.name} jogou ${rebate.card.name} em você. Rebata ou passe.`}>
+      <div className="max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-3xl border-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-safe-offset-4">
+        <p className="text-center font-display text-sm font-black tracking-[.25em] text-[var(--accent)]">
+          ⚔️ CONFRONTO EM {String(st.rooms[rebate.room] ?? "cômodo").toUpperCase()}
+        </p>
+        <div className="mt-3 flex items-stretch gap-2">
+          {mini(rebate.card.name, rebate.card.text, `${from?.name} jogou em você`)}
+          <span className="scene-vs" aria-hidden>⚔️</span>
+          {card
+            ? mini(card.name, card.text, "seu rebate")
+            : (
+              <div className="flex min-w-0 flex-1 items-center justify-center rounded-2xl border-2 border-dashed border-[var(--border)] p-3 text-center text-[15px] italic text-[var(--dim)]">
+                sua carta de rebate aqui
+              </div>
+            )}
+        </div>
+        <p className="mt-3 text-center text-[16px] leading-snug">
+          Rebata com <strong>1 carta de Resposta</strong> — vale o efeito dela
+          (não apaga a primeira carta) e gasta sua Resposta da rodada — ou passe.
+        </p>
+        {myPlayer?.usedResponse ? (
+          <p className="mt-3 rounded-xl bg-[var(--bg)] px-3 py-2.5 text-center text-[15px]" role="status">
+            Você já usou sua carta de Resposta nesta rodada — só resta passar.
+          </p>
+        ) : playable.length === 0 ? (
+          <p className="mt-3 rounded-xl bg-[var(--bg)] px-3 py-2.5 text-center text-[15px]" role="status">
+            Nenhuma carta de Resposta utilizável na sua mão — só resta passar.
+          </p>
+        ) : (
+          <div className="mt-3 flex flex-wrap justify-center gap-2" role="listbox" aria-label="Cartas de Resposta para rebater">
+            {playable.map((c: S) => (
+              <button key={c.uid} type="button" role="option" aria-selected={c.uid === selUid}
+                aria-label={`Carta de rebate: ${c.name}`}
+                onClick={() => setSelUid(c.uid)}
+                className={`layout-card rounded-xl px-3 py-2.5 font-display text-[15px] font-black ${c.uid === selUid ? "my-card-selected" : ""}`}>
+                🛡️ {c.name}
+              </button>
+            ))}
+          </div>
+        )}
+        {card && (needTarget || needTwo) && !myPlayer?.usedResponse && (
+          <div className="mt-3 flex flex-col gap-2">
+            <select aria-label="Jogador alvo do rebate" value={targetId}
+              onChange={(e) => setTargetId(e.target.value)}
+              className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[16px]">
+              <option value="">{needTwo ? "Primeiro jogador…" : "Em quem usar?"}</option>
+              {pool.map((p: S) => <option key={p.id} value={p.id}>{p.name} — {p.personality ?? ""}{p.cred !== null ? ` (⭐ ${p.cred})` : ""}</option>)}
+            </select>
+            {needTwo && (
+              <select aria-label="Segundo jogador alvo do rebate" value={target2Id}
+                onChange={(e) => setTarget2Id(e.target.value)}
+                className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[16px]">
+                <option value="">Segundo jogador…</option>
+                {suspects.map((p: S) => <option key={p.id} value={p.id}>{p.name} (⭐ {p.cred})</option>)}
+              </select>
+            )}
+          </div>
+        )}
+        <div className="mt-4 flex gap-2">
+          <button type="button" disabled={!canRebate}
+            onClick={() => doAct("playCard", { uid: card.uid, mode: "rebate", targetId: targetId || undefined, target2Id: target2Id || undefined })}
+            className="flex-[1.4] rounded-xl bg-[var(--accent)] px-4 py-3.5 font-display text-base font-black text-[var(--on-accent)] disabled:opacity-40">
+            🛡️ Rebater com esta carta
+          </button>
+          <button type="button" disabled={busy} onClick={() => doAct("passRebate")}
+            className="flex-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-4 py-3.5 font-display text-base font-black disabled:opacity-40">
+            Não rebater
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -3259,7 +3486,14 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
     if (!sceneOpen || !narration.on) return;
     if (narratedSceneRef.current === st.lastScene.seq) return;
     narratedSceneRef.current = st.lastScene.seq;
-    narration.speak(st.lastScene.text || `${st.lastScene.title}. ${st.lastScene.subtitle}.`);
+    const fala = st.lastScene.text || `${st.lastScene.title}. ${st.lastScene.subtitle}.`;
+    // Carta na tela (Yuri): primeiro só a carta limpa, depois o
+    // narrador explica curto — uma informação de cada vez.
+    if (st.lastScene.cards?.length) {
+      const t = setTimeout(() => narration.speak(fala), 1250);
+      return () => clearTimeout(t);
+    }
+    narration.speak(fala);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sceneOpen, st.lastScene?.seq, narration.on]);
   const interrogating = st.phase === "interrogacao";
@@ -3284,12 +3518,12 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
             <InterrogationScene st={st} doAct={() => {}} busy={false} myTurn={false}
               hideRoom={0} setHideRoom={() => {}} tv narration={narration} />
           ) : (
-            <Board st={st} onMove={() => {}} tv />
+            <Board st={st} onMove={() => {}} tv holdPawnAnim={!!(eventOpen || diceOpen || sceneOpen)} />
           )}
         </div>
         {interrogating && (
           <div className="tv-map-strip" aria-label="Faixa do mapa durante a interrogação">
-            <Board st={st} onMove={() => {}} tv />
+            <Board st={st} onMove={() => {}} tv holdPawnAnim={!!(eventOpen || diceOpen || sceneOpen)} />
           </div>
         )}
         <aside className="tv-aside space-y-3">
@@ -3427,10 +3661,10 @@ function RulesText() {
       <p><strong>Credibilidade</strong> inicial é o número do dado, na cartela junto da personalidade. Zerou: voz de prisão, uma rodada sem jogar; na saída, dado contra o Detetive e fica com a diferença (empatou/perdeu, volta com 1), protegido na rodada do retorno e na seguinte.</p>
       <p><strong>Rodadas e provas = jogadores menos o Detetive.</strong> Quem tira maior dado começa e escolhe o sentido; a cada rodada o começo anda, e quem começa puxa o Evento no início — cada suspeito puxa um Evento na partida.</p>
       <p><strong>Cartas de Credibilidade</strong> (+1/−1/+2/−2) moram no baralho de Evento: saiu uma, aplica em quem puxou e puxa outra até sair Evento de verdade. Se o Detetive puxar, ele escolhe dar para todos ou não.</p>
-      <p><strong>Mão de 3 cartas:</strong> por rodada, no máximo 1 como Ação (só na sua vez) + 1 como Resposta (na discussão). Depois compra o que falta para 3; se não usou nenhuma, descarta 1 obrigatoriamente.</p>
-      <p><strong>Movimento no campo:</strong> os quadrados marrons desenhados na mansão são as casas, e cada jogador é uma estatueta/peão de xadrez de base quadrada na sua cor. O botão <strong>🎯 Focar no meu personagem</strong> leva a câmera direto ao seu peão, e <strong>Seguir na minha vez</strong> acompanha você automaticamente. Role o dado e as casas alcançáveis acendem sozinhas em todas as direções dentro do número tirado, cada uma com o custo em passos. O destaque é só o contorno do quadrado, sem tampar o mapa: contorno dourado anda dentro do cômodo; contorno verde — ou tocar no nome verde do cômodo — fica dentro de outro cômodo. Não há porta para abrir: caminho livre pelos quadrados de dentro, é só parar numa casa do cômodo. Toque numa casa para ver o caminho e confirme em Andar/Entrar e andar — o peão anda casa a casa. O cômodo onde ele parar é onde ele está para prova, encontro e votação.</p>
+      <p><strong>Mão de 3 cartas:</strong> por rodada, no máximo 1 como Ação (só na sua vez) + 1 como Resposta (na discussão — ou rebatendo um confronto, abaixo). Depois compra o que falta para 3; se não usou nenhuma, descarta 1 obrigatoriamente.</p>
+      <p><strong>Movimento no campo:</strong> os quadrados marrons desenhados na mansão são as casas, e cada jogador é uma estatueta/peão de xadrez de base quadrada na sua cor. O botão <strong>🎯 Focar</strong> dá zoom no cômodo onde você está — tocar de novo (<strong>⌂ Mapa todo</strong>) mostra a mansão inteira — e <strong>Seguir na minha vez</strong> acompanha você automaticamente. As casas são poucas, mas o caminho é todo ligado: onde faltar ligação entre cômodos vizinhos, entram só as casas de passagem do caminho mais curto, sem casa ilhada. Role o dado e as casas alcançáveis acendem sozinhas em todas as direções dentro do número tirado, cada uma com o custo em passos. O destaque é só o contorno do quadrado, sem tampar o mapa: contorno dourado anda dentro do cômodo; contorno verde — ou tocar no nome verde do cômodo — fica dentro de outro cômodo. Não há porta para abrir: caminho livre pelos quadrados de dentro, é só parar numa casa do cômodo. Toque numa casa para ver o caminho e confirme em Andar/Entrar e andar — o peão anda casa a casa. O cômodo onde ele parar é onde ele está para prova, encontro e votação.</p>
       <p><strong>Provas:</strong> 1 por cômodo, virada para baixo, cada uma com seu valor de dado (+ tirar mais, − tirar menos). Achou: esconda num cômodo ou entregue ao Detetive na interrogação por +1.</p>
-      <p><strong>Encontro</strong> no mesmo cômodo: dado contra dado, maior ganha a influência; empate ninguém ganha; quem perde carregando prova entrega na hora.</p>
+      <p><strong>Encontro e confronto — só contam os cômodos:</strong> entrada (Hall da Escada) e jardim (Pátio da Fonte) não contam. Cruzou com outro jogador dentro de um cômodo de verdade: dado contra dado, maior ganha a influência; empate ninguém ganha; quem perde carregando prova entrega na hora, e só os dois veem com quem a prova está. Carta de Ação jogada em quem está no mesmo cômodo aparece limpa na tela e abre o <strong>rebate</strong>: o alvo pode rebater com 1 carta de Resposta (vale o efeito dela, gasta a Resposta da rodada) ou passar — rebatendo, as <strong>duas cartas aparecem lado a lado</strong> na tela de todos.</p>
       <p><strong>Cena do crime:</strong> quem começa nela perde 3; ninguém acessa o local do assassinato mais de uma vez.</p>
       <p><strong>Interrogação</strong> após cada rodada: o Detetive, olhando para o suspeito sob a luminária, interroga <strong>um por um</strong> e faz a pergunta em voz alta. Para <strong>cada jogador interrogado</strong>, ele puxa <strong>1 carta nova do topo do baralho do Detetive embaralhado</strong> — sem escolher qual vem e sem reutilizar a mesma carta para todos; a carta vira na frente da mesa e o efeito vale naquele interrogado. Quando o baralho acaba, o descarte é reembaralhado. O interrogado responde na cena (a resposta entra na conversa e na biografia) e decide entregar uma prova por +1, esconder, ou só responder. Se quem interroga é o falso Detetive da Ordem do Coronel, é ele quem aparece na cena; o Detetive suspenso fica fora e não interroga ninguém.</p>
       <p><strong>Votação final:</strong> depois da última rodada, ou antes se unânime, ou se todas as provas originais forem achadas. Todos no mesmo cômodo — senão, uma rodada extra com apenas 1 carta. O Detetive puxa um Evento; maior e menor credibilidade rolam dado e quem tirar maior decide se vale (empate, o Detetive decide). Cada um vota falando o porquê; Silêncio Forçado não vota. A mesa vota livre, mas o Detetive prende a menor credibilidade (empate, ele escolhe).</p>

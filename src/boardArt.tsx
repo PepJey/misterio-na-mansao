@@ -96,6 +96,228 @@ export function roomOfCellInDefs(defs: RoomDef[], c: number, r: number): number 
   return best;
 }
 
+// Caminho ligado com poucos quadrados (Yuri: diminuiu os
+// quadrados porque tinha muitos, mas aí o peão não conseguia
+// pular para o cômodo vizinho — não tinha quadrado ligando).
+// Regra: toda casa ligada, passagem entre cômodos vizinhos
+// sempre alcançável e nenhuma casa ilhada. Onde falta ligação,
+// entram só as casas de passagem (soleiras) do caminho mais
+// curto entre os pedaços — as casas dele ficam, poucas como ele
+// deixou.
+type PathCell = { c: number; r: number; room: number };
+const pathKey = (c: number, r: number) => `${c},${r}`;
+function neighborRoomPairs(defs: RoomDef[]): [number, number][] {
+  const pairs: [number, number][] = [];
+  defs.forEach((a, i) => {
+    if (a.removed) return;
+    defs.forEach((b, j) => {
+      if (j <= i || b.removed) return;
+      const vTouch = Math.abs(a.x + a.w - b.x) < 0.25 || Math.abs(b.x + b.w - a.x) < 0.25;
+      const vOverlap = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+      const hTouch = Math.abs(a.y + a.h - b.y) < 0.25 || Math.abs(b.y + b.h - a.y) < 0.25;
+      const hOverlap = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+      if ((vTouch && vOverlap > 0.8) || (hTouch && hOverlap > 0.8)) pairs.push([i, j]);
+    });
+  });
+  return pairs;
+}
+function pathNeighbors(cells: Map<string, PathCell>, cell: PathCell): PathCell[] {
+  const out: PathCell[] = [];
+  for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const n = cells.get(pathKey(cell.c + (dc ?? 0), cell.r + (dr ?? 0)));
+    if (n) out.push(n);
+  }
+  return out;
+}
+function roomAdjacency(cells: Map<string, PathCell>): Set<string> {
+  const pairs = new Set<string>();
+  for (const cell of cells.values()) {
+    for (const n of pathNeighbors(cells, cell)) {
+      if (n.room !== cell.room)
+        pairs.add(`${Math.min(cell.room, n.room)}-${Math.max(cell.room, n.room)}`);
+    }
+  }
+  return pairs;
+}
+// Caminho mais curto (casa a casa) de um pedaço até outro,
+// só por quadrados que o peão pode pisar.
+function bfsPassage(
+  cells: Map<string, PathCell>,
+  starts: PathCell[],
+  passable: (c: number, r: number) => boolean,
+  isTarget: (cell: PathCell) => boolean,
+): [number, number][] | null {
+  const startKeys = new Set(starts.map((s) => pathKey(s.c, s.r)));
+  const prev = new Map<string, string | null>();
+  const queue: [number, number][] = [];
+  for (const s of starts) { prev.set(pathKey(s.c, s.r), null); queue.push([s.c, s.r]); }
+  let target: string | null = null;
+  while (queue.length) {
+    const [c, r] = queue.shift() as [number, number];
+    const cell = cells.get(pathKey(c, r));
+    if (cell && !startKeys.has(pathKey(c, r)) && isTarget(cell)) { target = pathKey(c, r); break; }
+    for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nc = c + (dc ?? 0), nr = r + (dr ?? 0);
+      if (nc < 0 || nc >= BOARD_COLS || nr < 0 || nr >= BOARD_ROWS) continue;
+      if (prev.has(pathKey(nc, nr)) || !passable(nc, nr)) continue;
+      prev.set(pathKey(nc, nr), pathKey(c, r));
+      queue.push([nc, nr]);
+    }
+  }
+  if (!target) return null;
+  const pts: [number, number][] = [];
+  let cur: string | null = target;
+  while (cur && prev.get(cur)) {
+    cur = prev.get(cur) as string;
+    if (prev.get(cur)) {
+      const [c = 0, r = 0] = cur.split(",").map(Number);
+      pts.push([c, r]);
+    }
+  }
+  return pts;
+}
+function addPassageCells(
+  cells: Map<string, PathCell>, defs: RoomDef[],
+  pts: [number, number][], mandatory?: Set<string>,
+) {
+  for (const [c, r] of pts) {
+    if (cells.has(pathKey(c, r))) continue;
+    const room = roomOfCellInDefs(defs, c, r);
+    if (room < 0) continue;
+    cells.set(pathKey(c, r), { c, r, room });
+    mandatory?.add(pathKey(c, r));
+  }
+}
+// Soleira direta entre dois cômodos vizinhos: casas de passagem
+// só dentro dos dois cômodos, pelo caminho mais curto.
+function addRoomSoleira(
+  cells: Map<string, PathCell>, defs: RoomDef[], a: number, b: number,
+  blocked: Set<string>, mandatory?: Set<string>, maxAdded = Infinity,
+) {
+  if (roomAdjacency(cells).has(`${Math.min(a, b)}-${Math.max(a, b)}`)) return;
+  const starts = [...cells.values()].filter((c) => c.room === a);
+  if (!starts.length || ![...cells.values()].some((c) => c.room === b)) return;
+  const pts = bfsPassage(cells, starts,
+    (c, r) => !blocked.has(pathKey(c, r)) && [a, b].includes(roomOfCellInDefs(defs, c, r)),
+    (cell) => cell.room === b);
+  // Nas casas editadas (poucas), soleira direta só quando é
+  // curta; fronteira longe liga pelo caminho principal, sem
+  // encher o campo de quadrados de novo.
+  if (pts && pts.length <= maxAdded) addPassageCells(cells, defs, pts, mandatory);
+}
+// Nenhuma casa ilhada: liga cada pedaço separado ao caminho
+// principal com as soleiras do caminho mais curto.
+function connectAllComponents(
+  cells: Map<string, PathCell>, defs: RoomDef[],
+  blocked: Set<string>, mandatory?: Set<string>,
+) {
+  for (let guard = 0; guard < 60; guard++) {
+    const comp = new Map<string, number>();
+    let parts = 0;
+    for (const cell of cells.values()) {
+      if (comp.has(pathKey(cell.c, cell.r))) continue;
+      parts += 1;
+      const queue = [cell];
+      comp.set(pathKey(cell.c, cell.r), parts);
+      while (queue.length) {
+        const cur = queue.pop() as PathCell;
+        for (const n of pathNeighbors(cells, cur)) {
+          if (!comp.has(pathKey(n.c, n.r))) { comp.set(pathKey(n.c, n.r), parts); queue.push(n); }
+        }
+      }
+    }
+    if (parts <= 1) return;
+    const sizes = new Map<number, number>();
+    for (const v of comp.values()) sizes.set(v, (sizes.get(v) ?? 0) + 1);
+    const main = [...sizes.entries()].sort((x, y) => y[1] - x[1])[0]?.[0];
+    const starts = [...cells.values()].filter((c) => comp.get(pathKey(c.c, c.r)) === main);
+    const pts = bfsPassage(cells, starts,
+      (c, r) => !blocked.has(pathKey(c, r)) && roomOfCellInDefs(defs, c, r) >= 0,
+      (cell) => comp.get(pathKey(cell.c, cell.r)) !== main);
+    if (!pts) return;
+    addPassageCells(cells, defs, pts, mandatory);
+  }
+}
+// Casas editadas por ele: mantém as dele (poucas) e só acrescenta
+// as soleiras que faltam para o caminho ficar todo ligado, com
+// passagem entre cômodos vizinhos. Cômodo de pé sem nenhuma casa
+// ganha uma no centro, ligada ao caminho.
+export function connectHouses(
+  houses: { c: number; r: number; off?: boolean }[], defs: RoomDef[],
+): { c: number; r: number; off?: boolean }[] {
+  const cells = new Map<string, PathCell>();
+  const blocked = new Set<string>();
+  for (const h of houses) {
+    const room = roomOfCellInDefs(defs, h.c, h.r);
+    if (h.off || room < 0) { if (h.off) blocked.add(pathKey(h.c, h.r)); continue; }
+    cells.set(pathKey(h.c, h.r), { c: h.c, r: h.r, room });
+  }
+  defs.forEach((d, i) => {
+    if (d.removed || [...cells.values()].some((c) => c.room === i)) return;
+    const c = Math.min(BOARD_COLS - 1, Math.max(0, Math.floor(d.x + d.w / 2)));
+    const r = Math.min(BOARD_ROWS - 1, Math.max(0, Math.floor(d.y + d.h / 2)));
+    if (roomOfCellInDefs(defs, c, r) === i && !blocked.has(pathKey(c, r)))
+      cells.set(pathKey(c, r), { c, r, room: i });
+  });
+  for (const [a, b] of neighborRoomPairs(defs)) addRoomSoleira(cells, defs, a, b, blocked, undefined, 4);
+  connectAllComponents(cells, defs, blocked);
+  const own = new Set(houses.filter((h) => !h.off).map((h) => pathKey(h.c, h.r)));
+  const added = [...cells.values()]
+    .filter((c) => !own.has(pathKey(c.c, c.r)))
+    .map((c) => ({ c: c.c, r: c.r }));
+  return [...houses, ...added];
+}
+// Desenho padrão com poucos quadrados: tira as casas redundantes
+// do anel sem desligar o caminho, sem perder passagem entre
+// vizinhos e sem esvaziar cômodo (cantos e soleiras ficam).
+function prunePathCells(cells: Map<string, PathCell>, mandatory: Set<string>) {
+  const targetAdj = roomAdjacency(cells);
+  const isConnected = (map: Map<string, PathCell>) => {
+    const first = map.values().next().value as PathCell | undefined;
+    if (!first) return true;
+    const seen = new Set<string>([pathKey(first.c, first.r)]);
+    const queue = [first];
+    while (queue.length) {
+      const cur = queue.pop() as PathCell;
+      for (const n of pathNeighbors(map, cur)) {
+        if (!seen.has(pathKey(n.c, n.r))) { seen.add(pathKey(n.c, n.r)); queue.push(n); }
+      }
+    }
+    return seen.size === map.size;
+  };
+  for (let guard = 0; guard < 400; guard++) {
+    const counts = new Map<number, number>();
+    for (const c of cells.values()) counts.set(c.room, (counts.get(c.room) ?? 0) + 1);
+    const score = (cell: PathCell) => {
+      const ns = new Set(pathNeighbors(cells, cell).map((n) => pathKey(n.c, n.r)));
+      const straight = (ns.has(pathKey(cell.c - 1, cell.r)) && ns.has(pathKey(cell.c + 1, cell.r)))
+        || (ns.has(pathKey(cell.c, cell.r - 1)) && ns.has(pathKey(cell.c, cell.r + 1))) ? 1 : 0;
+      return [-straight, -ns.size, -(counts.get(cell.room) ?? 0), cell.c, cell.r];
+    };
+    const candidates = [...cells.values()].sort((x, y) => {
+      const sx = score(x), sy = score(y);
+      for (let i = 0; i < sx.length; i++) {
+        const d = (sx[i] ?? 0) - (sy[i] ?? 0);
+        if (d) return d;
+      }
+      return 0;
+    });
+    let removed = false;
+    for (const cell of candidates) {
+      if (mandatory.has(pathKey(cell.c, cell.r))) continue;
+      if ((counts.get(cell.room) ?? 0) <= 4) continue;
+      const trial = new Map(cells);
+      trial.delete(pathKey(cell.c, cell.r));
+      if (!isConnected(trial)) continue;
+      const adj = roomAdjacency(trial);
+      if ([...targetAdj].some((p) => !adj.has(p))) continue;
+      cells.delete(pathKey(cell.c, cell.r));
+      removed = true;
+      break;
+    }
+    if (!removed) return;
+  }
+}
 // Casas do desenho padrão para um conjunto de cômodos: um anel de
 // casas por dentro de cada cômodo, contornando os móveis, e
 // soleiras ligando cômodo a cômodo até o caminho ficar todo
@@ -125,55 +347,25 @@ export function boardTileCells(defs: RoomDef[] = DEFAULT_ROOM_DEFS):
     for (let c = c0; c <= c1; c++) { add(c, r0, room); add(c, r1, room); }
     for (let r = r0; r <= r1; r++) { add(c0, r, room); add(c1, r, room); }
   });
-  const inRemoved = (c: number, r: number) => defs.some((d) => d.removed
-    && c + 0.5 >= d.x && c + 0.5 < d.x + d.w && r + 0.5 >= d.y && r + 0.5 < d.y + d.h);
-  // Liga os pedaços do caminho: soleiras casa a casa entre os
-  // pedaços mais próximos, até dar para andar pela casa toda.
-  for (let guard = 0; guard < 40; guard++) {
-    const list = [...cells.values()];
-    const comp = new Map<string, number>();
-    let parts = 0;
-    for (const cell of list) {
-      const key = `${cell.c},${cell.r}`;
-      if (comp.has(key)) continue;
-      parts += 1;
-      const queue = [cell];
-      comp.set(key, parts);
-      while (queue.length) {
-        const cur = queue.pop() as { c: number; r: number };
-        for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          const n = cells.get(`${cur.c + (dc ?? 0)},${cur.r + (dr ?? 0)}`);
-          if (n && !comp.has(`${n.c},${n.r}`)) { comp.set(`${n.c},${n.r}`, parts); queue.push(n); }
-        }
-      }
+  // Soleiras entre cômodos vizinhos (Cozinha -> Sala de Jantar
+  // e todas as outras fronteiras), caminho todo ligado e poda
+  // dos quadrados redundantes: poucos quadrados, sem ilha.
+  // Mesmo algoritmo do motor (engine.ts).
+  const mandatory = new Set<string>();
+  defs.forEach((d, room) => {
+    if (d.removed) return;
+    const pts = [...cells.values()].filter((c) => c.room === room);
+    if (!pts.length) return;
+    const cs = pts.map((c) => c.c), rs = pts.map((c) => c.r);
+    for (const pt of pts) {
+      if ((pt.c === Math.min(...cs) || pt.c === Math.max(...cs))
+        && (pt.r === Math.min(...rs) || pt.r === Math.max(...rs)))
+        mandatory.add(pathKey(pt.c, pt.r));
     }
-    if (parts <= 1) break;
-    let bestPair: [S, S] | null = null, bestDist = Infinity;
-    for (const a of list) for (const b of list) {
-      if (comp.get(`${a.c},${a.r}`) === comp.get(`${b.c},${b.r}`)) continue;
-      const dist = Math.abs(a.c - b.c) + Math.abs(a.r - b.r);
-      if (dist < bestDist) { bestDist = dist; bestPair = [a, b]; }
-    }
-    if (!bestPair) break;
-    const [a, b] = bestPair;
-    // Caminho em L de a até b; se atravessa cômodo removido,
-    // tenta o outro L; se os dois atravessam, para (o editor avisa).
-    const path = (horizontalFirst: boolean) => {
-      const pts: [number, number][] = [];
-      let c = a.c, r = a.r;
-      const stepC = () => { while (c !== b.c) { c += Math.sign(b.c - c); pts.push([c, r]); } };
-      const stepR = () => { while (r !== b.r) { r += Math.sign(b.r - r); pts.push([c, r]); } };
-      if (horizontalFirst) { stepC(); stepR(); } else { stepR(); stepC(); }
-      return pts;
-    };
-    const chosen = [path(true), path(false)]
-      .find((pts) => pts.every(([c, r]) => !inRemoved(c, r) || cells.has(`${c},${r}`)));
-    if (!chosen) break;
-    for (const [c, r] of chosen) {
-      const room = roomOfCellInDefs(defs, c, r);
-      add(c, r, room >= 0 ? room : a.room);
-    }
-  }
+  });
+  for (const [a, b] of neighborRoomPairs(defs)) addRoomSoleira(cells, defs, a, b, new Set(), mandatory);
+  connectAllComponents(cells, defs, new Set(), mandatory);
+  prunePathCells(cells, mandatory);
   return [...cells.values()];
 }
 

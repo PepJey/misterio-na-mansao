@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type S = any;
@@ -29,17 +29,80 @@ export function AnimatedTitle({ text, className }: S) {
 }
 
 // Cena de título: RODADA 1 — ROLEM OS DADOS / ACABOU A
-// BRINCADEIRA / VOTAÇÃO FINAL / prisão / carta jogada. Escurece
-// o campo, mostra o título animado, narra (quem chama fala) e
-// some sozinha — nunca trava a partida.
+// BRINCADEIRA / VOTAÇÃO FINAL / prisão. Escurece o campo,
+// mostra o título animado, narra (quem chama fala) e some
+// sozinha — nunca trava a partida.
+//
+// Carta jogada (Yuri): a carta aparece limpa na tela, só ela,
+// sem nada por cima; ritmo pausado — primeiro só a carta,
+// depois a explicação (o narrador fala curto), só então o OK
+// pequeno. No rebate do confronto, as DUAS cartas lado a lado:
+// a que foi jogada e a que rebateu.
 export function SceneOverlay({ scene, onClose }: S) {
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const cards: S[] = scene.cards ?? [];
+  const [stage, setStage] = useState<"carta" | "explica" | "ok">("carta");
   useEffect(() => {
-    const t = setTimeout(() => closeRef.current(),
-      scene.kind === "carta" ? 2100 : 3200);
-    return () => clearTimeout(t);
+    setStage("carta");
+    if (!cards.length) {
+      const t = setTimeout(() => closeRef.current(), 3200);
+      return () => clearTimeout(t);
+    }
+    const readMs = Math.min(5200, 2400
+      + cards.reduce((n: number, c: S) => n + String(c.text ?? "").length, 0) * 34);
+    const t1 = setTimeout(() => setStage("explica"), 1250);
+    const t2 = setTimeout(() => setStage("ok"), 1250 + readMs);
+    const t3 = setTimeout(() => closeRef.current(), 1250 + readMs + 3800);
+    return () => { clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scene.seq, scene.kind]);
+  if (cards.length) {
+    const dupla = cards.length > 1;
+    return (
+      <div className="card-scene fixed inset-0 z-40" role="dialog" aria-modal="true"
+        aria-label={`${scene.title}. ${scene.subtitle}. ${cards.map((c: S) => `${c.byName}: ${c.name}. ${c.text}`).join(" ")}`}>
+        <div className="card-scene-center">
+          <p className="scene-cards-kicker font-display text-sm font-black tracking-[.3em] text-[var(--accent)]">
+            {scene.kind === "rebate" ? "⚔️ REBATE — AS DUAS LADO A LADO"
+              : scene.confronto ? "⚔️ CONFRONTO NO MESMO CÔMODO"
+              : "🎴 CARTA NA MESA"}
+            {scene.room ? ` · ${String(scene.room).toUpperCase()}` : ""}
+          </p>
+          <div className={`scene-cards ${dupla ? "scene-cards-dupla" : ""}`}>
+            {cards.map((c: S, i: number) => (
+              <Fragment key={`${c.byId}-${c.def}-${i}`}>
+                {i > 0 && <span className="scene-vs" aria-hidden>⚔️</span>}
+                <div
+                  className="layout-event-card card-scene-card scene-played-card card-flip-in"
+                  style={{ animationDelay: `${i * 0.4}s` }}>
+                  <p className="card-scene-kind">
+                    {c.mode === "rebate" ? `${c.byName} rebateu`
+                      : c.mode === "resposta" ? `${c.byName} respondeu`
+                      : `${c.byName} jogou`}
+                    {c.kind === "acao-resposta" ? " · ⚔️🛡️" : " · ⚔️"}
+                  </p>
+                  <h2 className="card-scene-name">{c.name}</h2>
+                  <div className={`card-scene-explain ${stage === "carta" ? "is-waiting" : "is-shown"}`}
+                    aria-hidden={stage === "carta"}>
+                    <p className="card-scene-text">{c.text}</p>
+                  </div>
+                </div>
+              </Fragment>
+            ))}
+          </div>
+          <div className="card-scene-actions" aria-hidden={stage !== "ok"}>
+            {stage === "ok" && (
+              <button type="button" onClick={onClose} aria-label="OK, voltar à mesa"
+                className="card-scene-ok">
+                OK
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="scene-overlay fixed inset-0 z-40 flex flex-col items-center justify-center px-5 text-center"
       role="dialog" aria-label={`${scene.title}. ${scene.subtitle}`}>
