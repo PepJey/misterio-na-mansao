@@ -14,7 +14,6 @@ const FIELDS = {
   joinRoom: { code: { maxLength: 8, required: true } },
   act: { text: { maxLength: 400 }, reason: { maxLength: 280 } },
 };
-function SafeAreaTopScrim(_: { backgroundColor?: string }) { return null; }
 import {
   classifyVoice, selectNarratorVoice, voiceKey, NARRATOR_TEST_PHRASE,
   splitNarration, deliveryFor,
@@ -22,6 +21,8 @@ import {
 } from "./narratorVoice";
 import { noirMusic, duckMusicForSpeech, resetSpeechDuck } from "./noirMusic";
 import { AnimatedTitle, SceneOverlay, CharacterCorner, CharacterFace, DetectivePhrases, ChatTabs } from "./scenes";
+
+function SafeAreaTopScrim(_: { backgroundColor?: string }) { return null; }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type S = any;
@@ -622,7 +623,7 @@ export function App() {
   ].filter(Boolean).join(" ");
   return (
     <div className={shellClass || undefined} style={layoutStyle(layout)}>
-      <AppScreens horizontal={horizontal} layout={layout}
+      <AppScreens horizontal={horizontal} layout={layout} savedLayout={savedLayout}
         onEditLayout={() => setDraftLayout(normalizeLayout(savedLayout))} />
       {draftLayout && (
         <LayoutEditor cfg={draftLayout}
@@ -640,7 +641,7 @@ export function App() {
   );
 }
 
-function AppScreens({ horizontal, layout, onEditLayout }: S) {
+function AppScreens({ horizontal, layout, savedLayout, onEditLayout }: S) {
   const queryClient = useQueryClient();
   const [invitedCode, setInvitedCode] = useState(invitedRoomCode);
   const [lastTable, setLastTable] = useState(loadLastTable);
@@ -1090,7 +1091,7 @@ function AppScreens({ horizontal, layout, onEditLayout }: S) {
 
   return (
     <Game key={session.code} st={st} code={session.code} doAct={doAct} busy={act.isPending && !actStuck}
-      layout={layout} onEditLayout={onEditLayout}
+      layout={layout} savedLayout={savedLayout} onEditLayout={onEditLayout}
       notice={actStuck ? "Demorou mais que o normal — a mesa continua guardada e o jogo se recupera sozinho. Se nada mudar, toque de novo." : notice}
       horizontal={horizontal}
       leave={leave} onBack={() => setAtHome(true)}
@@ -1532,7 +1533,9 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
   const [selected, setSelected] = useState<S>(null);
   const [animTile, setAnimTile] = useState<number | null>(null);
   const [follow, setFollow] = useState(() => {
-    try { return localStorage.getItem("mansao-seguir-personagem") !== "0"; } catch { return true; }
+    // Padrão igual ao desenho: campo inteiro visível. A câmera só
+    // aproxima no Focar, no Seguindo ligado ou na vez de outro.
+    try { return localStorage.getItem("mansao-seguir-personagem") === "1"; } catch { return false; }
   });
   const pendingMove = useRef<{ tile: number; sent: boolean } | null>(null);
   const drag = useRef<{ x: number; y: number; panX: number; panY: number; moved: boolean } | null>(null);
@@ -1979,13 +1982,13 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
         <button type="button" onClick={focusOnCharacter} disabled={!focusPlayer}
           aria-label={st.me ? "Focar no meu personagem" : "Focar em quem está jogando"}
           className="flex-1 rounded-xl bg-[var(--accent)] px-3 py-2.5 font-display text-[15px] font-black text-[var(--on-accent)] disabled:opacity-40">
-          🎯 {st.me ? "Focar no meu personagem" : "Focar em quem está jogando"}
+          🎯 {st.me ? "Focar" : "Focar nele"}
         </button>
         {st.me && (
           <button type="button" onClick={toggleFollow} aria-pressed={follow}
             aria-label={follow ? "Desligar seguir meu personagem na minha vez" : "Ligar seguir meu personagem na minha vez"}
             className={`rounded-xl px-3 py-2.5 font-display text-[15px] font-bold ${follow ? "bg-[var(--emerald)] text-white" : "border border-[var(--border)] bg-[var(--surface)]"}`}>
-            {follow ? "👁️ Seguindo" : "Seguir na minha vez"}
+            {follow ? "👁️ Seguindo" : "👁️ Seguir"}
           </button>
         )}
       </div>
@@ -2023,7 +2026,7 @@ function Board({ st, onMove, tv }: { st: S; onMove: (tile: number) => void; tv?:
 }
 
 // ------------------------------------------------------------------ game
-function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen, onInviteClosed, horizontal, layout, onEditLayout }: S) {
+function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen, onInviteClosed, horizontal, layout, savedLayout, onEditLayout }: S) {
   const [drawer, setDrawer] = useState<null | "menu" | "mesa" | "biografia" | "regras">(null);
   const [rotateHintOff, setRotateHintOff] = useState(false);
   // Mesa na TV (Yuri): o tabuleiro público já está na TV, então no
@@ -2088,6 +2091,20 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [actorIsBot, st.actorId, st.phase, st.turnStep, st.round, busy, st.lastDice?.seq, st.lastScene?.seq, st.biography?.length]);
+
+  // Editor de casas: salvou no Modo Desenvolvedor Visual e ainda
+  // está na sala de espera como anfitrião? As casas novas entram
+  // nesta mesa na hora, para todos os jogadores e para a TV.
+  const savedHousesSig = JSON.stringify(savedLayout?.houses ?? null);
+  const boardHousesSig = JSON.stringify((st.tiles ?? []).map((t: S) => t.off ? { c: t.c, r: t.r, off: true } : { c: t.c, r: t.r }));
+  useEffect(() => {
+    if (!me.host || st.phase !== "lobby") return;
+    const saved = savedLayout?.houses ?? null;
+    if (!saved && !st.housesEdited) return;
+    if (saved && JSON.stringify(saved) === boardHousesSig) return;
+    doAct("setHouses", { houses: saved });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedHousesSig, st.phase, me.host, st.housesEdited, boardHousesSig]);
 
   const onMove = (tile: number) => doAct("move", { tile });
   const instruction = useMemo(() => {
@@ -2997,7 +3014,7 @@ function BottomStrip({ st, selIdx, onSelect, showCharacter }: S) {
               className={`layout-card my-card ${i === selIdx ? "my-card-selected" : ""} ${card.def === "cumplice" ? "layout-card-dark" : ""}`}>
               <span className="my-card-name">{card.name}</span>
               <span className="my-card-kind">
-                {card.kind === "acao-resposta" ? "⚔️🛡️ ação/resposta" : "⚔️ só ação"}
+                minhas cartas {card.kind === "acao-resposta" ? "⚔️🛡️" : "⚔️"}
                 {card.role ? ` · só ${card.role}` : ""}
               </span>
             </button>

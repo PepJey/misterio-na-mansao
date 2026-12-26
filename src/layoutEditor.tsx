@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { MansionBoardArt } from "./boardArt";
+import { MansionBoardArt, boardTileCells, ROOM_GRID } from "./boardArt";
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -55,6 +55,10 @@ export const DEFAULT_LAYOUT: S = {
   pawn: { outline: "#efe3c8", outlineWidth: 1.6 },
   board: { border: "#8a6d1f", radius: 16, borderWidth: 2 },
   titleScale: 1,
+  // Editor de casas: null = casas do desenho padrão; lista =
+  // casas editadas pelo Yuri (mover/adicionar/remover/ligar e
+  // desligar o caminho), salvas e valendo nas mesas que ele criar.
+  houses: null,
   texts: {
     title: "Mistério na Mansão",
     subtitle: "Um de vocês é o Assassino. Descubra quem.",
@@ -113,6 +117,34 @@ function normalizeCard(raw: S, d: S): S {
 // Qualquer configuração (guardada, importada ou editada) passa por
 // aqui: valores fora do limite são aparados e o que faltar volta
 // ao padrão — o jogo nunca quebra por causa do visual.
+const ROOM_NAMES = [
+  "Biblioteca", "Salão do Piano", "Escritório", "Sala Vermelha",
+  "Hall da Escada", "Quarto Principal", "Cozinha", "Pátio da Fonte",
+  "Banheiro", "Sala de Estar", "Sala de Jantar", "Estufa",
+];
+export const roomOfCell = (c: number, r: number): number => {
+  const gc = Math.min(3, Math.max(0, Math.floor(c / 6)));
+  const gr = Math.min(2, Math.max(0, Math.floor(r / 5)));
+  const room = ROOM_GRID.findIndex(([x, y]) => x === gc && y === gr);
+  return room >= 0 ? room : 4;
+};
+export const defaultHouses = (): S[] =>
+  boardTileCells().map((t) => ({ c: t.c, r: t.r }));
+function normalizeHousesLayout(raw: S): S[] | null {
+  if (!Array.isArray(raw) || raw.length < 12 || raw.length > 360) return null;
+  const seen = new Set<string>();
+  const houses: S[] = [];
+  for (const h of raw) {
+    const c = Math.floor(Number(h?.c)), r = Math.floor(Number(h?.r));
+    if (!Number.isFinite(c) || !Number.isFinite(r) || c < 0 || c > 23 || r < 0 || r > 14) continue;
+    const key = `${c},${r}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    houses.push(h?.off ? { c, r, off: true } : { c, r });
+  }
+  return houses.length >= 12 ? houses : null;
+}
+
 export function normalizeLayout(raw: S): S {
   const d = DEFAULT_LAYOUT;
   const r = raw && typeof raw === "object" ? raw : {};
@@ -181,6 +213,7 @@ export function normalizeLayout(raw: S): S {
       borderWidth: clamp(Number(r.board?.borderWidth ?? d.board.borderWidth), 0, 8),
     },
     titleScale: clamp(Number(r.titleScale ?? 1), 0.7, 1.7),
+    houses: normalizeHousesLayout(r.houses),
     texts: {
       title: textOr(t.title, d.texts.title, 40),
       subtitle: textOr(t.subtitle, d.texts.subtitle, 80),
@@ -281,6 +314,7 @@ export function blockOffsetStyle(cfg: S, block: string): CSSProperties | undefin
 
 const SCREENS = [
   { id: "partida", label: "🗺️ Partida" },
+  { id: "casas", label: "🏠 Editor de casas" },
   { id: "inicial", label: "🏰 Inicial" },
   { id: "sala", label: "🪑 Sala de espera" },
   { id: "evento", label: "🎴 Evento" },
@@ -467,6 +501,170 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
 
 
   const set = (patch: S) => onChange(normalizeLayout({ ...cfg, ...patch }));
+
+  // ---- Editor de casas (Yuri): mover, adicionar, remover e
+  // ligar/desligar o caminho dos quadrados do campo. Salvar vale
+  // nas mesas que ele criar (e nesta, se ainda estiver na sala de
+  // espera) — para todos os jogadores e para a TV.
+  const [houseTool, setHouseTool] = useState<string>("mover");
+  const [selHouse, setSelHouse] = useState<string>("");
+  const [houseMsg, setHouseMsg] = useState("");
+  const [houseHistory, setHouseHistory] = useState<S[]>([]);
+  const houses: S[] = cfg.houses ?? defaultHouses();
+  const houseAt = (c: number, r: number) => houses.find((h: S) => h.c === c && h.r === r);
+  const onInRoom = (list: S[], room: number) =>
+    list.filter((h: S) => !h.off && roomOfCell(h.c, h.r) === room).length;
+  const applyHouses = (list: S[], msg: string) => {
+    setHouseHistory((prev) => [...prev.slice(-29), houses]);
+    setHouseMsg(msg);
+    set({ houses: list });
+  };
+  const houseTap = (c: number, r: number) => {
+    const key = `${c},${r}`;
+    const house = houseAt(c, r);
+    const room = roomOfCell(c, r);
+    if (houseTool === "adicionar") {
+      if (house) { setHouseMsg(`Já tem uma casa aí, em ${ROOM_NAMES[room]}.`); return; }
+      applyHouses([...houses, { c, r }], `Casa adicionada em ${ROOM_NAMES[room]}. Toque em Salvar layout para valer no jogo.`);
+      setSelHouse(key);
+      return;
+    }
+    if (houseTool === "remover") {
+      if (!house) { setHouseMsg("Aí não tem casa para remover."); return; }
+      if (!house.off && onInRoom(houses, room) <= 1) {
+        setHouseMsg(`Não dá para remover: é a última casa ligada de ${ROOM_NAMES[room]}. Adicione outra casa no cômodo antes.`);
+        return;
+      }
+      applyHouses(houses.filter((h: S) => h !== house), `Casa removida de ${ROOM_NAMES[room]}. Toque em Salvar layout para valer no jogo.`);
+      if (selHouse === key) setSelHouse("");
+      return;
+    }
+    if (houseTool === "caminho") {
+      if (!house) { setHouseMsg("Aí não tem casa. Use Adicionar casa primeiro."); return; }
+      if (!house.off && onInRoom(houses, room) <= 1) {
+        setHouseMsg(`Não dá para desligar: é a última casa ligada de ${ROOM_NAMES[room]}.`);
+        return;
+      }
+      const next = houses.map((h: S) => h === house ? (h.off ? { c, r } : { c, r, off: true }) : h);
+      applyHouses(next, house.off
+        ? `Caminho ligado em ${ROOM_NAMES[room]}: o peão volta a passar por essa casa.`
+        : `Caminho desligado em ${ROOM_NAMES[room]}: o peão não pisa nem atravessa por essa casa (X vermelho).`);
+      setSelHouse(key);
+      return;
+    }
+    // Mover: toque numa casa para pegar, toque no destino para soltar.
+    if (house) {
+      setSelHouse(selHouse === key ? "" : key);
+      setHouseMsg(selHouse === key
+        ? "Casa solta. Toque numa casa para pegar e mover."
+        : `Casa de ${ROOM_NAMES[room]} pegada. Agora toque no quadrado vazio para onde ela vai — ou arraste.`);
+      return;
+    }
+    if (!selHouse) { setHouseMsg("Toque primeiro numa casa marrom para pegar e mover."); return; }
+    const [sc = 0, sr = 0] = selHouse.split(",").map(Number);
+    moveHouseTo(sc, sr, c, r);
+  };
+  const moveHouseTo = (sc: number, sr: number, c: number, r: number) => {
+    const moving = houseAt(sc, sr);
+    if (!moving) { setSelHouse(""); return; }
+    const room = roomOfCell(c, r);
+    const fromRoom = roomOfCell(sc, sr);
+    if (!moving.off && fromRoom !== room && onInRoom(houses, fromRoom) <= 1) {
+      setHouseMsg(`Não dá para tirar daí: é a última casa ligada de ${ROOM_NAMES[fromRoom]}.`);
+      return;
+    }
+    const next = houses.map((h: S) => h === moving ? { c, r, ...(h.off ? { off: true } : {}) } : h);
+    applyHouses(next, `Casa movida para ${ROOM_NAMES[room]}. Toque em Salvar layout para valer no jogo.`);
+    setSelHouse(`${c},${r}`);
+  };
+  const moveSelectedHouse = (dc: number, dr: number) => {
+    if (!selHouse) { setHouseMsg("Toque numa casa para selecionar e mover com as setas."); return; }
+    const [sc = 0, sr = 0] = selHouse.split(",").map(Number);
+    const c = sc + dc, r = sr + dr;
+    if (c < 0 || c > 23 || r < 0 || r > 14) { setHouseMsg("A casa já está na borda do campo."); return; }
+    if (houseAt(c, r)) { setHouseMsg("Já tem uma casa nesse quadrado."); return; }
+    houseTap(c, r);
+  };
+  const houseDragRef = useRef<S>(null);
+  const houseDragDoneRef = useRef(0);
+  const houseCellFromEvent = (e: ReactPointerEvent, el: HTMLElement) => {
+    const rect = el.getBoundingClientRect();
+    const rotated = !!el.closest(".forced-landscape-shell");
+    const lx = rotated ? e.clientY - rect.top : e.clientX - rect.left;
+    const ly = rotated ? rect.right - e.clientX : e.clientY - rect.top;
+    const w = rotated ? rect.height : rect.width;
+    const h = rotated ? rect.width : rect.height;
+    const c = Math.floor((lx / Math.max(w, 1)) * 24);
+    const r = Math.floor((ly / Math.max(h, 1)) * 15);
+    return c >= 0 && c < 24 && r >= 0 && r < 15 ? { c, r } : null;
+  };
+  const housesOn = houses.filter((h: S) => !h.off);
+  const housesOff = houses.length - housesOn.length;
+  const houseComponents = (() => {
+    const on = new Set(housesOn.map((h: S) => `${h.c},${h.r}`));
+    const seen = new Set<string>();
+    let parts = 0;
+    for (const key of on) {
+      if (seen.has(key)) continue;
+      parts += 1;
+      const queue = [key];
+      seen.add(key);
+      while (queue.length) {
+        const [c = 0, r = 0] = (queue.pop() ?? "0,0").split(",").map(Number);
+        for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const n = `${c + (dc ?? 0)},${r + (dr ?? 0)}`;
+          if (on.has(n) && !seen.has(n)) { seen.add(n); queue.push(n); }
+        }
+      }
+    }
+    return parts;
+  })();
+  const previewCasas = (
+    <div className="house-editor-board"
+      onPointerDown={(e) => {
+        if (houseTool !== "mover") return;
+        const cell = houseCellFromEvent(e, e.currentTarget as HTMLElement);
+        if (cell && houseAt(cell.c, cell.r)) houseDragRef.current = cell;
+      }}
+      onPointerUp={(e) => {
+        const from = houseDragRef.current;
+        houseDragRef.current = null;
+        if (houseTool !== "mover" || !from) return;
+        const cell = houseCellFromEvent(e, e.currentTarget as HTMLElement);
+        if (!cell || (cell.c === from.c && cell.r === from.r)) return;
+        if (houseAt(cell.c, cell.r)) { setHouseMsg("Já tem uma casa nesse quadrado — solte num quadrado vazio."); return; }
+        houseDragDoneRef.current = Date.now();
+        moveHouseTo(from.c, from.r, cell.c, cell.r);
+      }}>
+      <MansionBoardArt
+        tiles={houses.map((h: S) => ({ c: h.c, r: h.r, room: roomOfCell(h.c, h.r), off: !!h.off }))}
+        style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />
+      {ROOM_GRID.map(([gc, gr], room) => (
+        <span key={room} aria-hidden className="house-editor-room"
+          style={{ left: `${((gc * 6 + 3) / 24) * 100}%`, top: `${((gr * 5 + 0.32) / 15) * 100}%` }}>
+          {ROOM_NAMES[room]}
+        </span>
+      ))}
+      <div className="house-editor-grid">
+        {Array.from({ length: 15 }, (_, r) => Array.from({ length: 24 }, (_, c) => {
+          const house = houseAt(c, r);
+          const key = `${c},${r}`;
+          const room = roomOfCell(c, r);
+          return (
+            <button key={key} type="button"
+              aria-label={house
+                ? `Casa em ${ROOM_NAMES[room]}, coluna ${c + 1}, linha ${r + 1}${house.off ? ", caminho desligado" : ""}${selHouse === key ? ", selecionada" : ""}`
+                : `Quadrado vazio em ${ROOM_NAMES[room]}, coluna ${c + 1}, linha ${r + 1}`}
+              aria-pressed={selHouse === key}
+              onClick={() => { if (Date.now() - houseDragDoneRef.current > 350) houseTap(c, r); }}
+              className={`house-editor-cell ${house ? (house.off ? "is-off" : "is-on") : "is-empty"} ${selHouse === key ? "is-selected" : ""}`}>
+              {house?.off ? "✕" : houseTool === "adicionar" && !house ? "+" : ""}
+            </button>
+          );
+        }))}
+      </div>
+    </div>
+  );
   const setNested = (key: string, patch: S) => set({ [key]: { ...cfg[key], ...patch } });
   const setOffset = (block: string, x: number, y: number) =>
     set({ offsets: { ...cfg.offsets, [block]: { x: clamp(x, -80, 80), y: clamp(y, -80, 80) } } });
@@ -667,7 +865,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
       ))}
       {blockBox("board", "board", (
         <div style={{ position: "relative", height: "100%", minHeight: 100 }}>
-          <MansionBoardArt slice style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: `${Math.max(1, cfg.board.radius / 8)}px solid var(--board-border)`, borderRadius: "var(--board-radius)" }} />
+          <MansionBoardArt tiles={houses.map((h: S) => ({ c: h.c, r: h.r, room: roomOfCell(h.c, h.r), off: !!h.off }))} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: `${Math.max(1, cfg.board.radius / 8)}px solid var(--board-border)`, borderRadius: "var(--board-radius)" }} />
           <span aria-hidden style={{ position: "absolute", left: "42%", top: "36%", fontSize: Math.round(26 * cfg.pawnScale), textShadow: `0 0 3px var(--pawn-outline), 0 2px 2px rgba(0,0,0,.6)` }}>♟️</span>
           <span style={{ position: "absolute", left: 6, bottom: 6, background: "var(--accent)", color: "var(--on-accent)", borderRadius: 8, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(11) }}>🎯 Focar no meu personagem</span>
         </div>
@@ -928,7 +1126,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
   const previews: Record<string, S> = {
     partida: previewPartida, inicial: previewInicial, sala: previewSala,
     evento: previewEvento, dado: previewDado, interrogacao: previewInterrogacao,
-    votacao: previewVotacao, conversa: previewConversa, tv: previewTv,
+    votacao: previewVotacao, conversa: previewConversa, tv: previewTv, casas: previewCasas,
   };
 
   const slider = (label: string, value: number, min: number, max: number, step: number,
@@ -984,7 +1182,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
       <div className="layout-editor-screens" role="tablist" aria-label="Tela da prévia">
         {SCREENS.map((s) => (
           <button key={s.id} type="button" role="tab" aria-selected={screen === s.id}
-            onClick={() => setScreen(s.id)}
+            onClick={() => { setScreen(s.id); if (s.id === "casas") setTab("casas"); }}
             className={`layout-editor-screen-btn ${screen === s.id ? "is-on" : ""}`}>{s.label}</button>
         ))}
       </div>
@@ -1023,28 +1221,14 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
       )}
 
       <div className="layout-editor-body">
-        <div ref={previewRef} className="layout-editor-preview" aria-label={`Prévia ao vivo: ${SCREENS.find((s) => s.id === screen)?.label}`}>
-          {previews[screen]}
-          <canvas ref={canvasRef} role="img" aria-label="Anotações desenhadas sobre a prévia"
-            onPointerDown={brushOn ? brushDown : undefined}
-            onPointerMove={brushOn ? brushMove : undefined}
-            onPointerUp={brushOn ? brushUp : undefined}
-            onPointerCancel={brushOn ? brushUp : undefined}
-            style={{
-              position: "absolute", inset: 0, width: "100%", height: "100%", zIndex: 30,
-              pointerEvents: brushOn ? "auto" : "none", touchAction: "none",
-              cursor: brushOn ? "crosshair" : undefined,
-            }} />
-        </div>
-
         <aside className="layout-editor-controls">
           <div className="layout-editor-tabs" role="tablist" aria-label="Parte para editar">
             {[
               ["blocos", "🧩 Blocos"], ["cores", "🎨 Cores"], ["cartas", "🎴 Cartas"], ["dado", "🎲 Cena do dado"],
-              ["pecas", "♟️ Peões e casas"], ["textos", "🔤 Fontes e textos"],
+              ["pecas", "♟️ Peões e casas"], ["casas", "🏠 Casas do campo"], ["textos", "🔤 Fontes e textos"],
             ].map(([id, label]) => (
               <button key={id} type="button" role="tab" aria-selected={tab === id}
-                onClick={() => setTab(id ?? "blocos")}
+                onClick={() => { setTab(id ?? "blocos"); if (id === "casas") setScreen("casas"); }}
                 className={`layout-editor-screen-btn ${tab === id ? "is-on" : ""}`}>{label}</button>
             ))}
           </div>
@@ -1176,6 +1360,65 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
             </div>
           )}
 
+          {tab === "casas" && (
+            <div>
+              <p className="layout-editor-note">
+                <strong>Editor de casas:</strong> mexa nos quadrados do campo na prévia.
+                {cfg.houses ? " Campo editado." : " Campo do desenho padrão."}
+              </p>
+              <div className="layout-editor-toggle-row house-tools" role="group" aria-label="Ferramenta do editor de casas">
+                {[
+                  ["mover", "✋ Mover casa"], ["adicionar", "➕ Adicionar casa"],
+                  ["remover", "🗑️ Remover casa"], ["caminho", "🔀 Ligar/desligar caminho"],
+                ].map(([id, label]) => (
+                  <button key={id} type="button" aria-pressed={houseTool === id}
+                    onClick={() => { setHouseTool(id ?? "mover"); setScreen("casas"); }}
+                    className={`layout-editor-screen-btn ${houseTool === id ? "is-on" : ""}`}>{label}</button>
+                ))}
+              </div>
+              <p className="layout-editor-note">
+                {houseTool === "mover" && "Arraste uma casa marrom para um quadrado vazio, ou toque nela e depois no destino. As setas movem a casa selecionada."}
+                {houseTool === "adicionar" && "Toque num quadrado vazio (com +) para criar uma casa nova ali."}
+                {houseTool === "remover" && "Toque numa casa para apagar ela do campo."}
+                {houseTool === "caminho" && "Toque numa casa para desligar o caminho (X vermelho: o peão não pisa nem atravessa). Toque de novo para ligar."}
+              </p>
+              <div className="layout-editor-nudge" aria-label="Mover casa selecionada">
+                <button type="button" aria-label="Mover casa selecionada para cima" onClick={() => moveSelectedHouse(0, -1)}>↑</button>
+                <button type="button" aria-label="Mover casa selecionada para a esquerda" onClick={() => moveSelectedHouse(-1, 0)}>←</button>
+                <button type="button" aria-label="Mover casa selecionada para a direita" onClick={() => moveSelectedHouse(1, 0)}>→</button>
+                <button type="button" aria-label="Mover casa selecionada para baixo" onClick={() => moveSelectedHouse(0, 1)}>↓</button>
+              </div>
+              <p className="layout-editor-note" role="status">
+                {houses.length} casas no campo · {housesOn.length} ligadas
+                {housesOff ? ` · ${housesOff} desligada(s)` : ""}
+                {houseComponents > 1
+                  ? ` · ⚠️ caminho dividido em ${houseComponents} pedaços: tem casa que o peão não alcança andando.`
+                  : " · ✅ caminho todo ligado, dá para andar pela mansão inteira."}
+              </p>
+              {houseMsg && <p role="status" className="layout-editor-msg">{houseMsg}</p>}
+              <div className="layout-editor-toggle-row">
+                <button type="button" disabled={!houseHistory.length}
+                  onClick={() => {
+                    const prev = houseHistory[houseHistory.length - 1];
+                    setHouseHistory(houseHistory.slice(0, -1));
+                    if (prev) { set({ houses: prev }); setHouseMsg("Última mudança nas casas desfeita."); }
+                  }}
+                  className="layout-editor-btn layout-editor-btn-ghost">↩️ Desfazer casa</button>
+                <button type="button" disabled={!cfg.houses}
+                  onClick={() => {
+                    setHouseHistory((prev) => [...prev.slice(-29), houses]);
+                    setHouseMsg("Casas de volta ao desenho padrão. Toque em Salvar layout para valer no jogo.");
+                    set({ houses: null });
+                  }}
+                  className="layout-editor-btn layout-editor-btn-ghost">🏠 Casas do desenho padrão</button>
+              </div>
+              <p className="layout-editor-note">
+                Cada cômodo guarda pelo menos 1 casa ligada, para prova e peão sempre terem onde pisar.
+                Depois de mexer, toque em <strong>💾 Salvar layout</strong> lá em cima.
+              </p>
+            </div>
+          )}
+
           {tab === "textos" && (
             <div>
               <label className="layout-editor-row">
@@ -1236,6 +1479,20 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
           </fieldset>
           {msg && <p role="status" className="layout-editor-msg">{msg}</p>}
         </aside>
+        <div ref={previewRef} className="layout-editor-preview" aria-label={`Prévia ao vivo: ${SCREENS.find((s) => s.id === screen)?.label}`}>
+          {previews[screen]}
+          <canvas ref={canvasRef} role="img" aria-label="Anotações desenhadas sobre a prévia"
+            onPointerDown={brushOn ? brushDown : undefined}
+            onPointerMove={brushOn ? brushMove : undefined}
+            onPointerUp={brushOn ? brushUp : undefined}
+            onPointerCancel={brushOn ? brushUp : undefined}
+            style={{
+              position: "absolute", inset: 0, width: "100%", height: "100%", zIndex: 30,
+              pointerEvents: brushOn ? "auto" : "none", touchAction: "none",
+              cursor: brushOn ? "crosshair" : undefined,
+            }} />
+        </div>
+
       </div>
     </div>
   );

@@ -38,7 +38,7 @@ export const ROOM_GRID: [number, number][] = [
   [0, 2], [2, 1], [3, 1], // Cozinha, Pátio da Fonte, Banheiro
   [2, 2], [1, 2], [3, 2], // Sala de Estar, Sala de Jantar, Estufa
 ];
-type Tile = { id: number; x: number; y: number; room: number; c: number; r: number };
+type Tile = { id: number; x: number; y: number; room: number; c: number; r: number; off?: boolean };
 function buildTiles(): Tile[] {
   const tiles: Tile[] = [];
   const seen = new Set<string>();
@@ -73,6 +73,51 @@ function buildTiles(): Tile[] {
   return tiles;
 }
 export const TILES: Tile[] = buildTiles();
+
+// Editor de casas (Yuri, no Modo Desenvolvedor Visual): ele move,
+// adiciona, remove e liga/desliga o caminho dos quadrados. As
+// casas editadas ficam guardadas na mesa (st.houses) e valem para
+// todo mundo — jogadores e TV veem o mesmo campo, e o peão anda
+// só pelas casas ligadas, casa encostada em casa. O cômodo de uma
+// casa é o bloco do desenho onde ela está (grade 4 x 3).
+export type HouseCell = { c: number; r: number; off?: boolean };
+export function roomOfCell(c: number, r: number): number {
+  const gc = Math.min(3, Math.max(0, Math.floor(c / 6)));
+  const gr = Math.min(2, Math.max(0, Math.floor(r / 5)));
+  const room = ROOM_GRID.findIndex(([x, y]) => x === gc && y === gr);
+  return room >= 0 ? room : 4;
+}
+export function normalizeHouses(raw: S): HouseCell[] | null {
+  if (!Array.isArray(raw) || raw.length < 12 || raw.length > BOARD_COLS * BOARD_ROWS) return null;
+  const seen = new Set<string>();
+  const houses: HouseCell[] = [];
+  for (const h of raw) {
+    const c = Math.floor(Number(h?.c)), r = Math.floor(Number(h?.r));
+    if (!Number.isFinite(c) || !Number.isFinite(r)) continue;
+    if (c < 0 || c >= BOARD_COLS || r < 0 || r >= BOARD_ROWS) continue;
+    const key = `${c},${r}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    houses.push(h?.off ? { c, r, off: true } : { c, r });
+  }
+  // Todo cômodo precisa de pelo menos uma casa ligada, senão a
+  // prova/peão daquele cômodo fica sem onde pisar: volta ao padrão.
+  const onRooms = new Set(houses.filter((h) => !h.off).map((h) => roomOfCell(h.c, h.r)));
+  if (houses.length < 12 || onRooms.size < ROOMS.length) return null;
+  return houses;
+}
+export function tilesFromHouses(houses: HouseCell[]): Tile[] {
+  return houses.map((h, id) => ({
+    id, c: h.c, r: h.r, room: roomOfCell(h.c, h.r),
+    x: ((h.c + 0.5) / BOARD_COLS) * 100,
+    y: ((h.r + 0.5) / BOARD_ROWS) * 100,
+    ...(h.off ? { off: true } : {}),
+  }));
+}
+export function tilesFor(st: S): Tile[] {
+  const houses = normalizeHouses(st?.houses);
+  return houses ? tilesFromHouses(houses) : TILES;
+}
 export const DOORS = [
   { id: "d1", a: 0, b: 11, combo: [3, 6] },
   { id: "d2", a: 2, b: 10, combo: [2, 5] },
@@ -80,38 +125,43 @@ export const DOORS = [
 ];
 // Vizinhança: só casas encostadas (cima/baixo/esquerda/direita) na
 // grade — o caminho desenhado é exatamente o caminho jogável.
-const TILE_ADJ: Record<number, number[]> = {};
-{
-  const byCell = new Map(TILES.map((t) => [`${t.c},${t.r}`, t.id]));
-  for (const t of TILES) {
-    TILE_ADJ[t.id] = [[1, 0], [-1, 0], [0, 1], [0, -1]]
-      .map(([dc, dr]) => byCell.get(`${t.c + (dc ?? 0)},${t.r + (dr ?? 0)}`))
-      .filter((id): id is number => id !== undefined);
-  }
-}
+// Casa desligada no editor de casas não entra no caminho: o peão
+// não pisa nem atravessa por ela.
 const tileAt = (x: number, y: number) =>
   TILES.reduce((best, t) =>
     Math.hypot(t.x - x, (t.y - y) * (BOARD_COLS / BOARD_ROWS)) <
     Math.hypot(best.x - x, (best.y - y) * (BOARD_COLS / BOARD_ROWS)) ? t : best).id;
-function reachableTiles(fromTile: number, steps: number): number[] {
-  return [...tilePaths(fromTile, steps).keys()];
+function reachableTiles(st: S, fromTile: number, steps: number): number[] {
+  return [...tilePaths(st, fromTile, steps).keys()];
 }
-function tilePaths(fromTile: number, steps: number): Map<number, number[]> {
-  const paths = new Map<number, number[]>([[fromTile, [fromTile]]]);
+function tilePaths(st: S, fromTile: number, steps: number): Map<number, number[]> {
+  const tiles = tilesFor(st);
+  const byCell = new Map(tiles.filter((t) => !t.off).map((t) => [`${t.c},${t.r}`, t.id]));
+  const start = tiles[fromTile];
+  const paths = new Map<number, number[]>();
+  if (!start || start.off) return paths;
+  paths.set(fromTile, [fromTile]);
   let frontier = [fromTile];
   for (let i = 0; i < steps; i++) {
     const next: number[] = [];
-    for (const t of frontier) for (const n of TILE_ADJ[t] ?? []) {
-      if (!paths.has(n)) { paths.set(n, [...(paths.get(t) ?? [t]), n]); next.push(n); }
+    for (const t of frontier) {
+      const cell = tiles[t];
+      if (!cell) continue;
+      for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const n = byCell.get(`${cell.c + (dc ?? 0)},${cell.r + (dr ?? 0)}`);
+        if (n !== undefined && !paths.has(n)) { paths.set(n, [...(paths.get(t) ?? [t]), n]); next.push(n); }
+      }
     }
     frontier = next;
   }
   return paths;
 }
-function tilesInRoom(room: number): Tile[] { return TILES.filter((t) => t.room === room); }
-function setRoom(p: S, room: number) {
+function tilesInRoom(st: S, room: number): Tile[] {
+  return tilesFor(st).filter((t) => t.room === room && !t.off);
+}
+function setRoom(st: S, p: S, room: number) {
   p.room = room;
-  const tiles = tilesInRoom(room);
+  const tiles = tilesInRoom(st, room);
   if (tiles.length) p.tile = tiles[Math.floor(Math.random() * tiles.length)]?.id;
 }
 const randomRoom = () => Math.floor(Math.random() * ROOMS.length);
@@ -371,7 +421,7 @@ function newProof(st: S, def: string, room: number, original: boolean, behindDoo
 }
 
 // ---------------------------------------------------------------- setup
-export function freshLobby(hostName: string): S {
+export function freshLobby(hostName: string, houses?: S): S {
   const host = makePlayer(hostName, false, true);
   return {
     phase: "lobby", round: 0, totalRounds: 0, seq: 0,
@@ -387,6 +437,7 @@ export function freshLobby(hostName: string): S {
     votes: {}, voteEvent: null, extraRoundUsed: false, extraRound: false,
     endRoundEffects: [], darkRoomNext: false, winner: null, arrestedId: null,
     finalStory: null, wantsVote: {}, falseTestimonyNext: false,
+    houses: normalizeHouses(houses),
   };
 }
 export function makePlayer(name: string, bot: boolean, host = false) {
@@ -419,7 +470,10 @@ export function startMatch(st: S) {
     p.silencedUntil = -1; p.blockedRound = -1; p.lockedRound = -1; p.noActionRound = -1;
     p.frozenRound = -1; p.visitedCrime = false; p.usedAction = false; p.usedResponse = false;
     p.interrogateNext = false;
-    p.tile = shuffle(TILES.filter((t) => t.room === 7 || t.room === 4))[i % 12]?.id ?? tileAt(50, 81.3); p.room = TILES[p.tile]?.room ?? 7;
+    const startTiles = tilesFor(st).filter((t) => !t.off && (t.room === 7 || t.room === 4));
+    const anyTiles = tilesFor(st).filter((t) => !t.off);
+    p.tile = shuffle(startTiles.length ? startTiles : anyTiles)[i % Math.max(1, (startTiles.length ? startTiles : anyTiles).length)]?.id ?? tileAt(50, 81.3);
+    p.room = tilesFor(st)[p.tile]?.room ?? 7;
     if (p.id === detId) { p.role = "detetive"; p.cred = null; p.personality = "O Detetive"; p.initialRoll = null; }
     else {
       p.role = p.id === assassin?.id ? "assassino" : "inocente";
@@ -779,7 +833,7 @@ function resolveEvent(st: S, def: string, drawer: S) {
       log(st, "Apagão! Na próxima rodada ninguém usa carta de Ação (Resposta ainda vale).", "bad");
       break;
     case "barulho":
-      for (const p of st.players) if (!p.jailed) setRoom(p, randomRoom());
+      for (const p of st.players) if (!p.jailed) setRoom(st, p, randomRoom());
       log(st, "Todos se espalharam pela mansão com o barulho estranho.");
       break;
     case "pista_perdida": {
@@ -1234,7 +1288,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
   const actor = currentActor(st);
   const needActor = (msg: string) => (actor && actor.id === p.id ? null : msg);
   switch (type) {
-    case "addBot": case "fillAndStart": case "removeBot": case "setDetective": case "start": case "rematch": {
+    case "addBot": case "fillAndStart": case "removeBot": case "setDetective": case "start": case "rematch": case "setHouses": {
       if (p.id !== st.hostId) return "Só quem criou a sala pode fazer isso.";
       if (type === "addBot") {
         if (st.phase !== "lobby") return "A partida já começou.";
@@ -1250,6 +1304,14 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         if (st.phase !== "lobby") return "A partida já começou.";
         const idx = st.players.findIndex((x: S) => x.id === a.targetId && x.bot);
         if (idx >= 0) st.players.splice(idx, 1);
+      }
+      if (type === "setHouses") {
+        // Editor de casas: quem criou a mesa aplica o campo
+        // editado enquanto está na sala de espera; valendo para
+        // todos os jogadores e para a TV.
+        if (st.phase !== "lobby") return "As casas novas valem na próxima mesa — nesta, a partida já começou.";
+        st.houses = normalizeHouses(a.houses);
+        log(st, st.houses ? "O campo foi editado no editor de casas: as casas novas já valem nesta mesa." : "O campo voltou às casas do desenho padrão.");
       }
       if (type === "setDetective") {
         if (st.phase !== "lobby") return "A partida já começou.";
@@ -1349,11 +1411,12 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       const err = needActor("Não é a sua vez.");
       if (err) return err;
       if (st.turnStep !== "destino") return "Role o dado primeiro.";
+      const boardTiles = tilesFor(st);
       const destTile = typeof a.tile === "number" ? a.tile
-        : typeof a.room === "number" ? tileAt(0, 0) && (tilesInRoom(a.room)[0]?.id ?? p.tile) : p.tile;
-      const dest = TILES[destTile]?.room ?? p.room;
+        : typeof a.room === "number" ? (tilesInRoom(st, a.room)[0]?.id ?? p.tile) : p.tile;
+      const dest = boardTiles[destTile]?.room ?? p.room;
       if (p.lockedRound === st.round && destTile !== p.tile) return "Você está preso neste cômodo nesta rodada (Porta Trancada).";
-      const reach = reachableTiles(p.tile, st.moveRoll ?? 0);
+      const reach = reachableTiles(st, p.tile, st.moveRoll ?? 0);
       if (!reach.includes(destTile)) return "Essa casa marrom está longe demais para o dado que você tirou.";
       if (dest === st.crimeRoom && p.visitedCrime && dest !== p.room) return "Ninguém acessa o local do assassinato mais de uma vez.";
       const from = p.room;
@@ -1665,9 +1728,10 @@ export function botStep(st: S): boolean {
         // Sem isso o robô tentava casas proibidas centenas de
         // vezes seguidas e a partida parecia travada na vez dele.
         if (p.lockedRound === st.round) { doAct(st, p, "move", { tile: p.tile }); return true; }
-        const reach = reachableTiles(p.tile, st.moveRoll ?? 0)
-          .filter((t) => !(TILES[t]?.room === st.crimeRoom && p.visitedCrime && TILES[t]?.room !== p.room));
-        const proofTiles = reach.filter((t) => st.proofs.some((pr: S) => pr.status === "hidden" && pr.room === TILES[t]?.room));
+        const botTiles = tilesFor(st);
+        const reach = reachableTiles(st, p.tile, st.moveRoll ?? 0)
+          .filter((t) => !(botTiles[t]?.room === st.crimeRoom && p.visitedCrime && botTiles[t]?.room !== p.room));
+        const proofTiles = reach.filter((t) => st.proofs.some((pr: S) => pr.status === "hidden" && pr.room === botTiles[t]?.room));
         const dest = (proofTiles.length && Math.random() < 0.8 ? pick(proofTiles) : pick(reach)) ?? p.tile;
         if (doAct(st, p, "move", { tile: dest })) doAct(st, p, "move", { tile: p.tile });
         return true;
@@ -1780,18 +1844,18 @@ export function viewFor(st: S, me: S) {
   return {
     phase: st.phase, round: st.round, totalRounds: st.totalRounds,
     direction: st.direction, crimeRoom: st.crimeRoom, rooms: ROOMS,
-    doors: [], tiles: TILES, hostId: st.hostId, detectiveId: st.detectiveId,
+    doors: [], tiles: tilesFor(st), housesEdited: !!normalizeHouses(st.houses), hostId: st.hostId, detectiveId: st.detectiveId,
     originalDetectiveId: st.originalDetectiveId, suspendedId: suspendedId(st),
     detectiveChoice: st.detectiveChoice, starterId: st.starterId,
     roundStarterId: st.roundStarterId ?? null, drawerId: st.drawerId,
     eventDrawn: !!st.eventDrawn, currentId: st.currentId, turnStep: st.turnStep, encounterWith: st.encounterWith ?? null,
     moveRoll: st.moveRoll,
     reachable: st.phase === "turnos" && st.turnStep === "destino" && actor
-      ? [...new Set(reachableTiles(actor.tile, st.moveRoll ?? 0).map((t) => TILES[t]?.room))]
+      ? [...new Set(reachableTiles(st, actor.tile, st.moveRoll ?? 0).map((t) => tilesFor(st)[t]?.room))]
       : [],
     reachableTiles: st.phase === "turnos" && st.turnStep === "destino" && actor
-      ? [...tilePaths(actor.tile, actor.lockedRound === st.round ? 0 : (st.moveRoll ?? 0)).entries()]
-          .filter(([t]) => !(TILES[t]?.room === st.crimeRoom && actor.visitedCrime && TILES[t]?.room !== actor.room))
+      ? [...tilePaths(st, actor.tile, actor.lockedRound === st.round ? 0 : (st.moveRoll ?? 0)).entries()]
+          .filter(([t]) => !(tilesFor(st)[t]?.room === st.crimeRoom && actor.visitedCrime && tilesFor(st)[t]?.room !== actor.room))
           .map(([tile, path]) => ({ tile, dist: path.length - 1, path }))
       : [],
     actorId: actor?.id ?? null,

@@ -94,8 +94,8 @@ export function MansionBoardArt({
   slice?: boolean;
 }) {
   const cells = tiles && tiles.length && typeof tiles[0]?.c === "number"
-    ? tiles.map((t: S) => ({ c: t.c as number, r: t.r as number, room: t.room as number }))
-    : boardTileCells();
+    ? tiles.map((t: S) => ({ c: t.c as number, r: t.r as number, room: t.room as number, off: !!t.off }))
+    : boardTileCells().map((t) => ({ ...t, off: false }));
   return (
     <div className={className} style={{ position: "relative", overflow: "hidden", ...style }} aria-hidden>
       <img src={campoImg} alt="" draggable={false}
@@ -108,9 +108,21 @@ export function MansionBoardArt({
         style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}>
         {/* Quadrados marrons embutidos no piso: exatamente as casas
             jogáveis, translúcidos para o cômodo continuar visível. */}
-        {cells.map(({ c, r }) => {
+        {cells.map(({ c, r, off }) => {
           const door = c % 6 === 5 || c % 6 === 0 || r % 5 === 4 || r % 5 === 0;
           const x = c * 100, y = r * 100;
+          // Casa desligada no editor de casas: quadrado escuro com
+          // X vermelho — o peão não pisa nem atravessa por ela.
+          if (off) {
+            return (
+              <g key={`${c}-${r}`}>
+                <rect x={x + 8} y={y + 8} width="84" height="84" rx="10"
+                  fill="rgba(10,6,4,.78)" stroke="rgba(224,82,74,.85)" strokeWidth="3.5" />
+                <path d={`M${x + 26} ${y + 26} L${x + 74} ${y + 74} M${x + 74} ${y + 26} L${x + 26} ${y + 74}`}
+                  stroke="rgba(224,82,74,.95)" strokeWidth="7" strokeLinecap="round" />
+              </g>
+            );
+          }
           return (
             <g key={`${c}-${r}`}>
               <rect x={x + 8} y={y + 11} width="84" height="84" rx="10" fill="rgba(0,0,0,.38)" />

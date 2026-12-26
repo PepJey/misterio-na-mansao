@@ -1926,3 +1926,322 @@ html, body { overflow-x: clip; }
 .landscape-compact .area-right .cred-list > li { border-width: 1px; }
 .landscape-compact .area-right .cred-list svg { height: .95rem; }
 .landscape-compact .area-right .cred-list .text-\[14px\] { font-size: 12.5px; }
+
+/* ================================================================
+   Editor de casas (Modo Desenvolvedor Visual): grade 24 x 15 por
+   cima do campo — tocar/arrastar move, adiciona, remove e
+   liga/desliga o caminho dos quadrados.
+   ================================================================ */
+.house-editor-board {
+  position: relative; width: 100%; height: 100%; min-height: 240px;
+  overflow: hidden; touch-action: none; user-select: none;
+  background: #23401c;
+}
+.house-editor-grid {
+  position: absolute; inset: 0; z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  grid-template-rows: repeat(15, minmax(0, 1fr));
+}
+.house-editor-cell {
+  min-width: 0; min-height: 0; padding: 0; margin: 0;
+  border: 1px solid rgba(255, 232, 190, .16);
+  background: transparent; color: #ffd94d;
+  font-size: clamp(9px, 1.6vw, 15px); font-weight: 900; line-height: 1;
+  display: grid; place-items: center; cursor: pointer;
+}
+.house-editor-cell.is-on {
+  background: rgba(201, 162, 39, .16);
+  box-shadow: inset 0 0 0 1px rgba(255, 217, 77, .35);
+}
+.house-editor-cell.is-off {
+  background: rgba(60, 8, 6, .55); color: #ff8a80;
+  box-shadow: inset 0 0 0 1px rgba(224, 82, 74, .7);
+}
+.house-editor-cell.is-empty { color: rgba(255, 232, 190, .55); }
+.house-editor-cell.is-selected {
+  outline: 3px solid #22c55e; outline-offset: -3px; z-index: 3;
+  background: rgba(34, 197, 94, .28);
+}
+.house-editor-room {
+  position: absolute; z-index: 4; pointer-events: none;
+  transform: translate(-50%, -50%); white-space: nowrap;
+  font-family: var(--font-display); font-weight: 900;
+  font-size: clamp(8px, 1.35vw, 13px); letter-spacing: .08em;
+  text-transform: uppercase; color: #f3e5c3;
+  background: rgba(18, 11, 5, .82); border: 1px solid rgba(201, 162, 39, .65);
+  border-radius: 6px; padding: 1px 6px;
+}
+
+/* ================================================================
+   Partida IGUAL ao desenho anotado do Yuri, preenchendo a tela
+   toda no telefone (print dele: cartas grandes à esquerda, mapa
+   cortado, credibilidade espremida e metade preta no meio).
+   Mapa em cima à esquerda; discussão/credibilidade em cima à
+   direita; embaixo do mapa personagem redondo + faixa vermelha
+   das provas + minhas cartas curtas; direita embaixo painel
+   verde com a carta inteira e setas < >.
+   ================================================================ */
+.landscape-layout .game-main {
+  height: var(--land-h); max-width: none;
+  display: flex; flex-direction: column;
+  padding: .3rem .45rem .4rem;
+}
+.forced-landscape-shell .game-main {
+  height: var(--forced-h);
+  padding-left: calc(.45rem + var(--header-height, 0px));
+  padding-right: calc(.45rem + var(--bottom-padding, 0px));
+}
+.landscape-layout .game-header {
+  flex: 0 0 auto; flex-wrap: nowrap; gap: .35rem; padding-block: .2rem;
+}
+.landscape-layout .game-header button { min-height: 34px; }
+.landscape-compact .game-header button {
+  min-height: 32px; padding: .22rem .5rem; font-size: 12.5px;
+}
+.landscape-layout .game-grid,
+.landscape-layout.layout-map-right .game-grid,
+.landscape-layout.layout-action-bottom .game-grid,
+.landscape-layout.layout-map-right.layout-action-bottom .game-grid,
+.forced-landscape-shell .game-grid,
+.landscape-compact .game-grid,
+.landscape-compact.layout-map-right .game-grid,
+.landscape-compact.layout-action-bottom .game-grid,
+.landscape-compact:not(.layout-action-bottom) .game-grid {
+  flex: 1; min-height: 0; width: 100%;
+  grid-template-columns: minmax(0, 1.95fr) minmax(258px, 1fr);
+  grid-template-rows: minmax(0, 52fr) minmax(0, 13fr) minmax(0, 35fr);
+  grid-template-areas:
+    "board right"
+    "board cardfull"
+    "bottom cardfull";
+  column-gap: .45rem; row-gap: .4rem;
+}
+@media (min-width: 1024px) {
+  .landscape-layout .game-grid { grid-template-columns: minmax(0, 1.95fr) minmax(320px, 1fr); }
+}
+.landscape-layout .area-board,
+.landscape-layout .area-right,
+.landscape-layout .area-bottom,
+.landscape-layout .area-cardfull { min-width: 0; min-height: 0; }
+.landscape-layout .area-board { overflow: hidden; display: flex; flex-direction: column; }
+.landscape-layout .board-section { flex: 1; min-height: 0; height: 100%; }
+.landscape-layout .board-frame {
+  flex: 1 1 auto; min-height: 0; width: 100% !important;
+  aspect-ratio: auto !important; margin: 0;
+}
+/* Focar/Seguindo por cima do mapa, fininhos: o mapa enche a área
+   dele como no desenho, sem faixa roubando altura embaixo. */
+.landscape-layout .board-controls {
+  position: absolute; left: .4rem; right: .4rem; bottom: .4rem; z-index: 45;
+  margin: 0; gap: .4rem;
+}
+.landscape-layout .board-controls button {
+  min-height: 36px; padding-block: .35rem; font-size: 13.5px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .55);
+}
+.landscape-layout .board-section > p[role="status"],
+.landscape-layout .board-section > div.mt-2 {
+  position: absolute; left: .4rem; right: .4rem; bottom: 3.1rem; z-index: 46;
+  margin: 0;
+}
+.landscape-layout .board-legend,
+.landscape-layout .board-minimap { display: none; }
+
+/* Direita em cima: discussão + ação + credibilidade, sem espremer
+   e sem rolagem escondida empurrando o resto para fora. */
+.landscape-layout .area-right {
+  overflow: hidden; display: flex; flex-direction: column; gap: .3rem;
+  padding: 0;
+}
+.landscape-layout .area-right > * { margin-top: 0 !important; flex-shrink: 0; min-height: 0; }
+.landscape-layout .area-right > section[aria-label^="Painel de credibilidade"] {
+  flex: 1 1 auto; min-height: 0; overflow: hidden;
+  display: flex; flex-direction: column;
+}
+.landscape-layout .area-right .cred-list {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; gap: .22rem;
+}
+.landscape-layout .area-right .cred-list > li {
+  flex: 1 1 0; min-height: 0; padding-block: .12rem; padding-inline: .45rem;
+}
+.landscape-compact .area-right > div:first-of-type { padding: .35rem .55rem; }
+.landscape-compact .area-right p[role="status"] { font-size: 14.5px; line-height: 1.18; }
+.landscape-compact .area-right section[aria-label="Suas ações"] button {
+  min-height: 38px; padding-block: .35rem; font-size: 14px;
+}
+.landscape-compact .area-right .cred-list svg { height: 1.3rem; }
+.landscape-compact .area-right .cred-list .text-\[14px\] { font-size: 13.5px; line-height: 1.12; }
+.landscape-compact .area-right .cred-list .text-\[12px\] { display: block; font-size: 11px; line-height: 1.12; }
+.landscape-compact .area-right .cred-list .text-\[26px\] { font-size: 20px; }
+.landscape-compact .identity-strip { padding-block: .25rem; }
+.landscape-compact .identity-strip > span:first-child { display: block; font-size: 9px; }
+
+/* Embaixo do mapa: personagem redondo no canto, faixa vermelha
+   das provas ao lado e minhas cartas CURTAS em fileira. */
+.landscape-layout .bottom-strip { height: 100%; gap: .5rem; align-items: stretch; }
+.landscape-layout .bottom-character { flex: 0 0 96px; justify-content: center; gap: .1rem; }
+.landscape-layout .character-corner-inline .character-face { width: 82px; height: 82px; }
+.landscape-compact .character-corner-inline .character-face { width: 76px; height: 76px; }
+.landscape-layout .bottom-character-name { max-width: 96px; }
+.landscape-layout .bottom-character-name strong { font-size: .88rem; }
+.landscape-compact .bottom-character-name span { display: none; }
+.landscape-layout .bottom-main { justify-content: center; gap: .4rem; }
+.landscape-layout .proofs-strip { flex: 0 0 auto; min-height: 40px; }
+.landscape-compact .proofs-strip { min-height: 36px; padding: .28rem .6rem; }
+.landscape-layout .my-cards { flex: 0 1 auto; height: 78px; max-height: 78px; min-height: 54px; }
+.landscape-compact .my-cards { height: 70px; max-height: 70px; }
+.landscape-layout .my-card { min-height: 0; padding: .4rem .55rem; justify-content: center; }
+.landscape-layout .my-card-name { font-size: .98rem; }
+.landscape-compact .my-card-name { font-size: .92rem; }
+.landscape-layout .my-card-kind { font-size: .8rem; }
+
+/* Direita embaixo: painel verde, carta inteira e setas < >. */
+.landscape-layout .card-full-panel { height: 100%; padding: .45rem .3rem; }
+.landscape-layout .card-full-arrow { width: 1.9rem; }
+.landscape-compact .card-full-arrow { width: 1.65rem; font-size: 1.8rem; }
+.landscape-layout .card-full-body { overflow: hidden; gap: .35rem; }
+.landscape-layout .card-full-card { padding: .55rem .7rem; overflow: hidden; }
+.landscape-compact .card-full-name { font-size: 1.22rem; }
+.landscape-compact .card-full-text { font-size: .95rem; line-height: 1.28; }
+.landscape-compact .card-full-kind,
+.landscape-compact .card-full-tag { display: block; }
+.landscape-compact .card-full-use { min-height: 40px; }
+
+/* Ajuste fino comparando a captura do telefone com o desenho:
+   credibilidade legível (não espremida), controles do mapa
+   pequenos no canto e por baixo das cenas, carta inteira legível. */
+.landscape-layout .game-grid,
+.landscape-compact .game-grid {
+  grid-template-rows: minmax(0, 56fr) minmax(0, 9fr) minmax(0, 35fr);
+}
+.landscape-layout .board-controls {
+  left: .4rem; right: auto; bottom: .4rem; z-index: 15; max-width: 78%;
+}
+.landscape-layout .board-controls button {
+  flex: 0 1 auto; min-height: 32px; padding: .28rem .7rem; font-size: 12.5px;
+  opacity: .94;
+}
+.landscape-layout .board-section > p[role="status"],
+.landscape-layout .board-section > div.mt-2 { z-index: 16; bottom: 2.7rem; }
+.landscape-compact .area-right > div:first-of-type { padding: .28rem .55rem; }
+.landscape-compact .area-right section[aria-label="Suas ações"] button { min-height: 36px; }
+.landscape-layout .area-right section[aria-label^="Painel de credibilidade"] > p {
+  display: flex; margin-bottom: .15rem; font-size: 10px; letter-spacing: .14em;
+  white-space: nowrap; overflow: hidden;
+}
+.landscape-layout .area-right section[aria-label^="Painel de credibilidade"] > p > span { display: none; }
+.landscape-layout .area-right .cred-list > li { min-height: 27px; }
+.landscape-compact .area-right .cred-list svg { height: 1.15rem; }
+.landscape-compact .area-right .cred-list .text-\[14px\] { font-size: 13px; }
+.landscape-compact .area-right .cred-list .text-\[12px\] { font-size: 10.5px; }
+.landscape-compact .identity-strip { padding-block: .2rem; }
+.landscape-compact .identity-strip > span:first-child { display: none; }
+.landscape-compact .identity-strip .text-\[15px\] { font-size: 13.5px; }
+.landscape-layout .card-full-body { overflow-y: auto; scrollbar-width: none; }
+.landscape-layout .card-full-body::-webkit-scrollbar { display: none; }
+.landscape-compact .card-full-name { font-size: 1.15rem; }
+.landscape-compact .card-full-text { font-size: .92rem; line-height: 1.25; }
+.landscape-compact .card-full-use { min-height: 38px; }
+.character-corner-inline .character-bubble { left: 55%; }
+
+/* Computador e celular: a MESMA versão e o mesmo desenho, só
+   adaptando ao tamanho da tela (Yuri: "tem versões diferentes").
+   A faixa de baixo cresce com a altura da tela nos dois. */
+.landscape-layout .bottom-character { flex-basis: clamp(96px, calc(var(--land-h) * .26), 190px); }
+.landscape-layout .character-corner-inline .character-face {
+  width: clamp(76px, calc(var(--land-h) * .21), 150px);
+  height: clamp(76px, calc(var(--land-h) * .21), 150px);
+}
+.landscape-layout .proofs-strip { min-height: clamp(36px, calc(var(--land-h) * .105), 84px); }
+.landscape-layout .my-cards {
+  height: clamp(66px, calc(var(--land-h) * .19), 170px);
+  max-height: clamp(66px, calc(var(--land-h) * .19), 170px);
+}
+.landscape-layout .my-card-name { font-size: clamp(.92rem, calc(var(--land-h) * .032), 1.35rem); }
+.landscape-layout .my-card-kind { font-size: clamp(.78rem, calc(var(--land-h) * .026), 1.05rem); }
+.landscape-layout .card-full-name { font-size: clamp(1.15rem, calc(var(--land-h) * .042), 2rem); }
+.landscape-layout .card-full-text { font-size: clamp(.92rem, calc(var(--land-h) * .03), 1.3rem); }
+.landscape-layout .bottom-character-name strong { font-size: clamp(.88rem, calc(var(--land-h) * .03), 1.25rem); }
+.layout-editor-toggle-row.house-tools { flex-wrap: wrap; }
+.layout-editor-toggle-row.house-tools > * { flex: 1 1 44%; }
+/* Controles antes da prévia no DOM (teclado/leitor de tela), mas
+   visualmente prévia à esquerda e controles à direita, igual nos
+   dois aparelhos. */
+.layout-editor-preview { grid-column: 1; grid-row: 1; }
+.layout-editor-controls { grid-column: 2; grid-row: 1; }
+@media (max-width: 760px) {
+  .layout-editor-preview { grid-column: 1; grid-row: 1; }
+  .layout-editor-controls { grid-column: 1; grid-row: 2; }
+}
+
+/* Coluna direita cabendo inteira no telefone igual ao desenho:
+   discussão, ação, credibilidade de todos e identidade. */
+.landscape-layout .game-grid,
+.landscape-compact .game-grid {
+  grid-template-rows: minmax(0, 58fr) minmax(0, 7fr) minmax(0, 35fr);
+}
+.landscape-compact .game-header button { min-height: 30px; }
+.landscape-compact .area-right { gap: .3rem; }
+.landscape-compact .area-right > div:first-of-type { padding: .22rem .55rem; }
+.landscape-compact .area-right > div:first-of-type p { font-size: 13.5px; line-height: 1.15; }
+.landscape-compact .area-right section[aria-label="Suas ações"] { padding: .3rem .45rem; }
+.landscape-compact .area-right section[aria-label="Suas ações"] button {
+  min-height: 32px; padding-block: .25rem; font-size: 13.5px;
+}
+.landscape-compact .area-right section[aria-label^="Painel de credibilidade"] { padding: .3rem .5rem; }
+.landscape-compact .area-right .cred-list { gap: .18rem; }
+.landscape-compact .area-right .cred-list > li { min-height: 23px; padding-block: .08rem; }
+.landscape-compact .area-right .cred-list svg { height: 1rem; }
+.landscape-compact .identity-strip { padding-block: .12rem; }
+.landscape-compact .card-full-card { padding: .45rem .6rem; gap: .2rem; }
+.landscape-compact .card-full-name { font-size: 1.05rem; }
+.landscape-compact .card-full-text { font-size: .88rem; line-height: 1.2; }
+.landscape-compact .card-full-use { min-height: 34px; }
+.landscape-layout .board-controls { bottom: auto; top: .4rem; }
+.landscape-layout .board-section > p[role="status"],
+.landscape-layout .board-section > div.mt-2 { bottom: .4rem; }
+.landscape-compact .board-frame .absolute button { width: 30px; height: 30px; }
+.character-corner-inline .character-bubble {
+  font-size: 12.5px; padding: .35rem .55rem; max-width: 175px; line-height: 1.2;
+}
+
+/* Correções da captura telefone + computador, mesma versão:
+   credibilidade inteira no telefone, provas visíveis no PC,
+   botões do mapa pequenos no canto. */
+.landscape-compact .game-grid,
+.landscape-compact.layout-map-right .game-grid,
+.landscape-compact.layout-action-bottom .game-grid,
+.landscape-compact:not(.layout-action-bottom) .game-grid {
+  grid-template-rows: minmax(0, 62fr) minmax(0, 3fr) minmax(0, 35fr);
+}
+.landscape-compact .area-right .cred-list .text-\[12px\] { display: none; }
+.landscape-compact .area-right .cred-list > li { min-height: 21px; }
+.landscape-compact .identity-strip .text-\[15px\] { font-size: 12.5px; }
+.landscape-layout .area-bottom { position: relative; z-index: 5; }
+.landscape-layout .area-board { position: relative; z-index: 1; }
+.landscape-layout .board-frame { max-height: 100%; }
+.landscape-layout .board-controls {
+  height: fit-content; align-items: center; bottom: auto !important;
+}
+.landscape-layout .board-controls button { flex: 0 1 auto; }
+.landscape-layout .area-right .cred-list > li { line-height: 1.15; }
+.landscape-compact .card-full-name { font-size: 1rem; }
+.landscape-compact .card-full-text { font-size: .85rem; }
+.landscape-compact .card-full-use { min-height: 32px; }
+.landscape-compact .area-right .cred-list > li {
+  flex: 1 1 0; min-height: 0; padding-block: 0;
+}
+.landscape-compact .identity-strip { flex-shrink: 1; min-height: 0; overflow: hidden; }
+.landscape-layout .area-cardfull,
+.landscape-layout .card-full-panel,
+.landscape-layout .card-full-card { min-height: 0; }
+.landscape-compact .card-full-card { padding: .35rem .55rem; overflow: hidden; }
+.landscape-compact .card-full-kind { font-size: .85rem; line-height: 1; }
+.landscape-compact .card-full-kind { display: none; }
+.landscape-compact .card-full-text { font-size: .8rem; line-height: 1.15; }
+.landscape-compact .character-corner-inline .character-face {
+  width: 68px; height: 68px;
+}
+.landscape-compact .bottom-character-name span { display: none; }
+.landscape-compact .bottom-character-name strong { font-size: .8rem; }
