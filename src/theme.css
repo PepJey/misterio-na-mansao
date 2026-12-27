@@ -2682,3 +2682,25 @@ html, body { overflow-x: clip; }
 .landscape-layout .card-full-name {
   font-size: clamp(1.15rem, calc(var(--land-h) * .052), 2.1rem);
 }
+
+/* Coluna direita do molde (43%): instrução e pausa compactas para
+   o botão principal (passar/rolar/encerrar) ficar visível sem
+   rolar, igual à hierarquia do desenho. */
+.landscape-layout .game-topbar button {
+  min-height: clamp(26px, calc(var(--land-h) * .062), 36px);
+}
+.landscape-layout .area-right > .instruction-box { padding: .26rem .55rem; }
+.landscape-layout .area-right p[role="status"] {
+  font-size: clamp(12.5px, calc(var(--land-h) * .033), 16px); line-height: 1.14;
+}
+.landscape-layout .intervention-panel,
+.landscape-layout .encounter-panel { padding: .38rem .55rem; }
+.landscape-layout .intervention-panel p,
+.landscape-layout .encounter-panel p {
+  font-size: clamp(11.5px, calc(var(--land-h) * .03), 14px); line-height: 1.13;
+}
+.landscape-layout .area-right section[aria-label="Suas ações"] button {
+  min-height: clamp(32px, calc(var(--land-h) * .078), 46px);
+  font-size: clamp(13px, calc(var(--land-h) * .034), 16px);
+}
+.landscape-layout .area-right { gap: clamp(.18rem, calc(var(--land-h) * .009), .35rem); }
