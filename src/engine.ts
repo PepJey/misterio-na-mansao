@@ -461,26 +461,29 @@ function reachableTiles(st: S, fromTile: number, steps: number): number[] {
   return [...tilePaths(st, fromTile, steps).keys()];
 }
 function tilePaths(st: S, fromTile: number, steps: number): Map<number, number[]> {
+  // Casas = dado (Yuri): tirou 5, anda exatamente 5 casas — nem
+  // menos, nem mais. O caminho pode passar de novo por uma casa
+  // (ida e volta conta), mas o destino fica a exatamente `steps`
+  // passos da casa de partida.
   const tiles = tilesFor(st);
   const byCell = new Map(tiles.filter((t) => !t.off).map((t) => [`${t.c},${t.r}`, t.id]));
   const start = tiles[fromTile];
-  const paths = new Map<number, number[]>();
-  if (!start || start.off) return paths;
-  paths.set(fromTile, [fromTile]);
-  let frontier = [fromTile];
+  if (!start || start.off) return new Map();
+  let frontier = new Map<number, number[]>([[fromTile, [fromTile]]]);
   for (let i = 0; i < steps; i++) {
-    const next: number[] = [];
-    for (const t of frontier) {
+    const next = new Map<number, number[]>();
+    for (const [t, path] of frontier) {
       const cell = tiles[t];
       if (!cell) continue;
       for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const n = byCell.get(`${cell.c + (dc ?? 0)},${cell.r + (dr ?? 0)}`);
-        if (n !== undefined && !paths.has(n)) { paths.set(n, [...(paths.get(t) ?? [t]), n]); next.push(n); }
+        if (n !== undefined && !next.has(n)) next.set(n, [...path, n]);
       }
     }
     frontier = next;
+    if (!frontier.size) break;
   }
-  return paths;
+  return frontier;
 }
 function tilesInRoom(st: S, room: number): Tile[] {
   return tilesFor(st).filter((t) => t.room === room && !t.off);
@@ -1013,15 +1016,22 @@ function addEventStoryScene(st: S, drawer: S, def: string, outcomes: string[], o
     prompt: "Como seu personagem reage a este Evento?",
   });
 }
-function addDetectiveCardStoryScene(st: S, det: S, target: S, def: string, outcomes: string[]): S {
+function addDetectiveCardStoryScene(st: S, det: S, target: S, def: string, outcomes: string[], dice: S = null): S {
   const meta = DETECTIVE_CARDS[def] ?? { name: def, text: "" };
   const beat = fillStoryBeat(CARD_STORY_BEATS[def] ?? "O Detetive virou uma carta verde diante de {target}.", {
     actor: det.name, target: target.name, room: roomName(st, target.room), card: meta.name,
   });
+  // Ordem do Yuri: conversa com o Detetive, dados ANTES da
+  // investigação valer, atingido ou não, some e vai para o próximo.
+  const diceText = dice
+    ? dice.hit
+      ? ` Nos dados da conversa, ${target.name} tirou ${dice.targetRoll} e o Detetive ${dice.detectiveRoll}: ${target.name} foi ATINGIDO e a carta valeu.`
+      : ` Nos dados da conversa, ${target.name} tirou ${dice.targetRoll} e o Detetive ${dice.detectiveRoll}: ${target.name} NÃO foi atingido e escapou da carta.`
+    : "";
   return addStoryScene(st, {
-    title: `Carta do Detetive em ${target.name}: ${meta.name}`,
-    text: `${beat} A carta verde valeu para ${target.name}, ${target.personality ?? "o interrogado"}, sob a luminária da interrogação.`,
-    outcome: cleanStoryOutcome(outcomes, meta.text),
+    title: `Carta do Detetive em ${target.name}: ${meta.name}${dice ? (dice.hit ? " — atingido 🎲" : " — escapou 🎲") : ""}`,
+    text: `${beat}${diceText} Sob a luminária da interrogação, ${target.name}, ${target.personality ?? "o interrogado"}, sustentou o olhar do Detetive.`,
+    outcome: cleanStoryOutcome(outcomes, dice && !dice.hit ? "Não atingido: a carta verde não valeu desta vez." : meta.text),
     card: { def, name: meta.name, kind: "detetive", mode: "interrogacao" },
     room: roomName(st, target.room),
     mode: "interrogacao",
@@ -1357,7 +1367,10 @@ function currentActor(st: S): S | null {
   if (st.phase === "descarte") return playerById(st, st.discardQueue[0]) ?? null;
   if (st.phase === "interrogacao") {
     if (!st.interrogation) return detective(st) ?? null;
-    if (st.interrogation.step === "resposta") return playerById(st, st.interrogation.targetId) ?? null;
+    // Responder e depois rolar o dado contra o Detetive: as duas
+    // etapas são do interrogado sentado diante dele.
+    if (st.interrogation.step === "resposta" || st.interrogation.step === "dado")
+      return playerById(st, st.interrogation.targetId) ?? null;
     return detective(st) ?? null;
   }
   if (st.phase === "votacaoEvento") {
@@ -2391,7 +2404,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       if (st.turnStep !== "mover") return "Você já rolou o dado de movimento.";
       st.moveRoll = d6();
       st.turnStep = "destino";
-      setDice(st, "Dados da mesa", [{ name: p.name, value: st.moveRoll }], `${p.name} tirou ${st.moveRoll} e pode andar até ${st.moveRoll} casa(s) pelo mapa.`, { kind: "movimento", winnerName: p.name });
+      setDice(st, "Dados da mesa", [{ name: p.name, value: st.moveRoll }], `${p.name} tirou ${st.moveRoll} e anda exatamente ${st.moveRoll} casa(s) pelo mapa.`, { kind: "movimento", winnerName: p.name });
       log(st, `${p.name} rolou ${st.moveRoll} para se mover.`);
       return null;
     }
@@ -2405,14 +2418,16 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       const dest = boardTiles[destTile]?.room ?? p.room;
       if (p.lockedRound === st.round && destTile !== p.tile) return "Você está preso neste cômodo nesta rodada (Porta Trancada).";
       const reach = reachableTiles(st, p.tile, st.moveRoll ?? 0);
-      if (!reach.includes(destTile)) return "Essa casa marrom está longe demais para o dado que você tirou.";
+      const lockedStay = p.lockedRound === st.round && destTile === p.tile;
+      if (!lockedStay && reach.length && !reach.includes(destTile))
+        return `Casas = dado: você tirou ${st.moveRoll ?? 0} e anda exatamente ${st.moveRoll ?? 0} casa(s). Escolha uma casa acesa a essa distância.`;
       if (dest === st.crimeRoom && p.visitedCrime && dest !== p.room) return "Ninguém acessa o local do assassinato mais de uma vez.";
       const from = p.room;
       p.tile = destTile;
       p.room = dest;
       log(st, from === dest
-        ? `${p.name}, ${p.personality ?? "o convidado"}, andou pelas casas marrons e ficou em ${roomName(st, dest)}.`
-        : `${p.name}, ${p.personality ?? "o convidado"}, andou pelas casas marrons de ${roomName(st, from)} até ${roomName(st, dest)}.`);
+        ? `${p.name}, ${p.personality ?? "o convidado"}, andou ${st.moveRoll ?? 0} casa(s) pelas casas marrons e ficou em ${roomName(st, dest)}.`
+        : `${p.name}, ${p.personality ?? "o convidado"}, andou ${st.moveRoll ?? 0} casa(s) pelas casas marrons de ${roomName(st, from)} até ${roomName(st, dest)}.`);
       if (dest === st.crimeRoom && !p.visitedCrime) {
         p.visitedCrime = true;
         applyCred(st, p, -3, "entrou na cena do crime");
@@ -2721,31 +2736,49 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         uid: card.uid, def: card.def, bonus: !!card.bonus,
         name: DETECTIVE_CARDS[card.def]?.name, text: DETECTIVE_CARDS[card.def]?.text,
       }));
+      // Ordem do Yuri: o Detetive puxa a carta e ANUNCIA a carta
+      // que puxou; jogamos os dados contra ele (confirmam se a
+      // conversa vai ser negativa ou positiva); ele conta a
+      // história por trás da carta; seguimos com o resultado dos
+      // dados. Depois some e vai para o próximo.
       for (const card of drawn) {
-        log(st, `🎴 Carta do Detetive puxada do topo do baralho embaralhado para ${target.name}${card.bonus ? " (carta extra da Investigação Avançada)" : ""}: ${DETECTIVE_CARDS[card.def]?.name} — ${DETECTIVE_CARDS[card.def]?.text}`, "event");
-        const detectiveOutcomes = playDetectiveCard(st, p, card.def, target);
-        addDetectiveCardStoryScene(st, p, target, card.def, detectiveOutcomes);
-        st.detectiveDiscard.push({ uid: card.uid, def: card.def });
+        log(st, `🎴 O Detetive puxou do topo do baralho embaralhado e anunciou a carta para ${target.name}${card.bonus ? " (carta extra da Investigação Avançada)" : ""}: ${DETECTIVE_CARDS[card.def]?.name} — ${DETECTIVE_CARDS[card.def]?.text} Agora os dados contra o Detetive confirmam se a conversa vai ser negativa ou positiva para ${target.name}.`, "event");
       }
-      if (st.falseTestimonyNext) {
-        st.falseTestimonyNext = false;
-        applyCred(st, target, -2, "Falso Testemunho");
-      }
+      const falseTestimony = !!st.falseTestimonyNext;
+      if (falseTestimony) st.falseTestimonyNext = false;
       const question = detectiveQuestion(st, target);
       // A cada rodada o Detetive fica mais agressivo (Yuri): calmo,
       // firme, e na reta final bate na mesa e aponta o dedo.
       const aggression = st.round >= st.totalRounds || st.round >= 3 ? 3 : st.round >= 2 ? 2 : 1;
+      const cardNamesAnnounce = cards.map((c: S) => c.name).filter(Boolean).join(" + ");
       const phrases = [
-        ...(aggression >= 3 ? ["Chega de brincadeira!", "Quem é o assassino?!"]
-          : aggression === 2 ? ["Sem rodeio desta vez."] : ["Sente-se. Vamos conversar."]),
-        question,
+        ...(aggression >= 3 ? ["Chega de brincadeira! Sente-se."] : aggression === 2 ? ["Sem rodeio desta vez. Sente-se."] : ["Sente-se. Vamos conversar."]),
+        `Puxei esta carta para você, ${target.name}: ${cardNamesAnnounce || "carta do Detetive"}.`,
+        ...cards.map((c: S) => `${c.name}: ${c.text}`),
+        "Agora jogamos os dados, você contra mim. Se eu empatar ou tirar maior, a conversa é NEGATIVA para você e a carta vale. Se você tirar maior, a conversa é POSITIVA e você escapa.",
       ];
       const targetQuote = personalityLine(st, target, "interrogacao");
-      log(st, `🕵️ ${p.name}${falseDet ? ` (${p.personality}), o falso Detetive` : ", o Detetive"}, olha para ${target.name} e pergunta: “${question}”`, "event");
+      log(st, `🕵️ ${p.name}${falseDet ? ` (${p.personality}), o falso Detetive` : ", o Detetive"}, olha para ${target.name} e anuncia a carta ${cardNamesAnnounce}: os dados vêm antes da história por trás dela.`, "event");
+      // O anúncio entra na história: a resposta do interrogado,
+      // depois da história da carta, fica ligada a esta cena.
+      const talkScene = addStoryScene(st, {
+        title: `O Detetive anunciou a carta para ${target.name}: ${cardNamesAnnounce || "carta verde"}`,
+        text: `${p.name}${falseDet ? `, ${p.personality}, como falso Detetive,` : ", o Detetive,"} puxou a carta verde ${cardNamesAnnounce || "do baralho"} e anunciou diante de ${target.name}, ${target.personality ?? "o interrogado"}. Antes da história por trás da carta, os dados contra o Detetive confirmam se a conversa vai ser negativa ou positiva para ${target.name}.`,
+        outcome: "Carta anunciada, dados primeiro: negativa se o Detetive empatar ou tirar maior, positiva se o interrogado tirar maior.",
+        card: cards[0] ? { def: cards[0].def, name: cards[0].name, kind: "detetive", mode: "interrogacao" } : null,
+        room: roomName(st, target.room), mode: "interrogacao",
+        actor: storyPerson(p, personalityLine(st, p, "interrogacao")),
+        target: storyPerson(target, targetQuote),
+        prompt: `${target.name}, responda como ${target.personality ?? "seu personagem"}: o que você diz ao Detetive?`,
+      });
       st.seq = (st.seq ?? 0) + 1;
       st.interrogation = {
-        step: "resposta", seq: st.seq, targetId: target.id, detectiveId: p.id,
+        step: "dado", seq: st.seq, targetId: target.id, detectiveId: p.id,
         falseDetective: falseDet, question, phrases, aggression, cards, reshuffled, targetQuote,
+        // Cartas esperando o dado contra o Detetive (só valem se
+        // o interrogado for atingido) + Falso Testemunho pendente.
+        pendingCards: drawn.map((card: S) => ({ uid: card.uid, def: card.def, bonus: !!card.bonus })),
+        falseTestimony, answer: null, answerChoice: null, dice: null, talkSceneSeq: talkScene.seq,
         deckLeft: st.detectiveDeck.length,
         done: st.interrogatedIds.length,
         total: st.interrogatedIds.length + st.interrogationQueue.length,
@@ -2761,7 +2794,8 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       if (answer && st.round > (p.silencedUntil ?? -1)) {
         st.seq = (st.seq ?? 0) + 1;
         st.chat = st.chat ?? [];
-        const lastDetectiveScene = [...st.chat].reverse().find((m: S) => m.kind === "historia" && m.card?.kind === "detetive" && m.target?.id === p.id);
+        const lastDetectiveScene = [...st.chat].reverse().find((m: S) => m.seq === st.interrogation.talkSceneSeq)
+          ?? [...st.chat].reverse().find((m: S) => m.kind === "historia" && m.card?.kind === "detetive" && m.target?.id === p.id);
         st.chat.push({ seq: st.seq, round: st.round, kind: "fala", playerId: p.id, name: p.name, personality: p.personality, color: p.color, text: answer, narrator: false,
           replyToSeq: lastDetectiveScene?.seq ?? null, replyTitle: lastDetectiveScene?.title ?? null });
         if (st.chat.length > 240) st.chat.splice(0, st.chat.length - 240);
@@ -2784,18 +2818,86 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       } else if (!answer) {
         log(st, `${p.name} respondeu às perguntas do Detetive sem entregar prova.`);
       }
-      // Keep the last question + drawn card on the table so everyone
-      // (including a lone tester against bots, who answer instantly)
-      // sees the card that was flipped for that player.
-      st.lastInterrogation = { ...st.interrogation, answer: answer || null, answerName: p.name };
-      st.interrogation = null;
-      if (st.interrogationQueue.length) {
-        const next = st.interrogationQueue.map((id: string) => playerById(st, id)?.name).filter(Boolean).join(", ");
-        log(st, `🕵️ O Detetive continua a interrogação, um por um. Ainda faltam: ${next}.`, "event");
+      // História contada e resposta dada: seguimos com o
+      // resultado dos dados (Yuri). Negativa = atingido, a carta
+      // vale agora. Positiva = não atingido, escapou. Depois
+      // some e vai para o próximo.
+      const inter = st.interrogation;
+      const dice = inter.dice ?? { targetRoll: 0, detectiveRoll: 0, hit: true };
+      const cardNames = (inter.pendingCards ?? []).map((c: S) => DETECTIVE_CARDS[c.def]?.name).filter(Boolean);
+      if (dice.hit) {
+        for (const card of inter.pendingCards ?? []) {
+          const outcomes = det ? playDetectiveCard(st, det, card.def, p) : [];
+          if (det) addDetectiveCardStoryScene(st, det, p, card.def, outcomes, dice);
+          st.detectiveDiscard.push({ uid: card.uid, def: card.def });
+        }
+        if (inter.falseTestimony) applyCred(st, p, -2, "Falso Testemunho");
+        log(st, `💥 Seguindo o resultado dos dados, ${p.name} foi atingido${cardNames.length ? ` pela carta ${cardNames.join(" + ")}` : ""}.`, "bad");
       } else {
-        log(st, "🕵️ Interrogação encerrada: todos sentaram diante do Detetive, um por um, cada um com uma carta nova do baralho embaralhado.", "event");
+        for (const card of inter.pendingCards ?? []) {
+          if (det) addDetectiveCardStoryScene(st, det, p, card.def, [], dice);
+          st.detectiveDiscard.push({ uid: card.uid, def: card.def });
+        }
+        if (inter.falseTestimony)
+          log(st, `${p.name} escapou também do Falso Testemunho: conversa positiva.`, "good");
+        log(st, `🛡️ Seguindo o resultado dos dados, ${p.name} não foi atingido${cardNames.length ? ` e escapou da carta ${cardNames.join(" + ")}` : ""}.`, "good");
+      }
+      st.lastInterrogation = { ...inter, answer: answer || null, answerName: p.name, answerChoice: a.choice ?? "nada" };
+      st.interrogation = null;
+      const nextNames = (st.interrogationQueue ?? [])
+        .map((id: string) => playerById(st, id)?.name).filter(Boolean);
+      if (st.interrogationQueue.length) {
+        log(st, `🕵️ Some e vai para o próximo: ${nextNames[0]}. Ainda faltam: ${nextNames.join(", ")}.`, "event");
+      } else {
+        log(st, "🕵️ Interrogação encerrada: para cada um, carta anunciada, dados, história por trás da carta e o resultado seguido.", "event");
         endRound(st);
       }
+      return null;
+    }
+    case "rollInterrogationDice": {
+      if (st.phase !== "interrogacao" || st.interrogation?.step !== "dado")
+        return "Nenhum dado da conversa esperando ser jogado.";
+      if (p.id !== st.interrogation.targetId) return "Quem joga o dado contra o Detetive é o interrogado.";
+      ensureInterrogationState(st);
+      const det = detective(st);
+      if (!det) return "O Detetive não está na mesa.";
+      const inter = st.interrogation;
+      const targetRoll = d6();
+      const detectiveRoll = d6();
+      // Empate atinge: a pressão do Detetive vence a conversa.
+      const hit = detectiveRoll >= targetRoll;
+      const dice = { targetRoll, detectiveRoll, hit };
+      const cardNames = (inter.pendingCards ?? []).map((c: S) => DETECTIVE_CARDS[c.def]?.name).filter(Boolean);
+      log(st, hit
+        ? `🎲💥 Dados contra o Detetive: ${p.name} tirou ${targetRoll}, o Detetive tirou ${detectiveRoll} — conversa NEGATIVA para ${p.name}: foi atingido${cardNames.length ? ` e a carta ${cardNames.join(" + ")} vai valer depois da história` : ""}.`
+        : `🎲🛡️ Dados contra o Detetive: ${p.name} tirou ${targetRoll}, o Detetive tirou ${detectiveRoll} — conversa POSITIVA para ${p.name}: não foi atingido${cardNames.length ? ` e escapa da carta ${cardNames.join(" + ")}` : ""}.`,
+        hit ? "bad" : "good");
+      setDice(st, "Dados contra o Detetive",
+        [{ name: p.name, value: targetRoll }, { name: `${det.name} (Detetive)`, value: detectiveRoll }],
+        hit
+          ? `💥 Conversa NEGATIVA para ${p.name}: foi ATINGIDO! ${det.name} (Detetive) tirou ${detectiveRoll} contra ${targetRoll}${cardNames.length ? ` — a carta ${cardNames.join(" + ")} vai valer` : ""}. Agora o Detetive conta a história por trás da carta.`
+          : `🛡️ Conversa POSITIVA para ${p.name}: NÃO foi atingido! Tirou ${targetRoll} contra ${detectiveRoll} do Detetive${cardNames.length ? ` — escapou da carta ${cardNames.join(" + ")}` : ""}. Agora o Detetive conta a história por trás da carta.`,
+        { kind: "interrogacao", winnerName: hit ? det.name : p.name, hit,
+          targetName: p.name, detectiveName: det.name, cardNames, nextName: null });
+      // Dados confirmados: o Detetive conta a história por trás
+      // da carta e faz a pergunta; o interrogado responde e só
+      // então seguimos com o resultado dos dados.
+      const storyBehind = (inter.pendingCards ?? []).map((c: S) =>
+        fillStoryBeat(CARD_STORY_BEATS[c.def] ?? "O Detetive virou uma carta verde diante de {target}.", {
+          actor: det.name, target: p.name, room: roomName(st, p.room), card: DETECTIVE_CARDS[c.def]?.name ?? c.def,
+        })).join(" ");
+      log(st, `📖 O Detetive conta a história por trás da carta para ${p.name}: ${storyBehind} E pergunta: “${inter.question}”`, "event");
+      st.seq = (st.seq ?? 0) + 1;
+      st.interrogation = {
+        ...inter, step: "resposta", seq: st.seq, dice,
+        phrases: [
+          hit
+            ? `Dados: você tirou ${targetRoll}, eu tirei ${detectiveRoll}. A conversa vai ser NEGATIVA para você, ${p.name}.`
+            : `Dados: você tirou ${targetRoll}, eu tirei ${detectiveRoll}. A conversa vai ser POSITIVA para você, ${p.name} — escapou desta vez.`,
+          ...(storyBehind ? [storyBehind] : []),
+          inter.question,
+        ],
+      };
       return null;
     }
     case "discard": {
@@ -2982,6 +3084,10 @@ export function botStep(st: S): boolean {
         const target = queue.find((x: S) => x.interrogateNext) ?? queue[0];
         if (!target) { endRound(st); return true; }
         if (doAct(st, p, "interrogate", { targetId: target.id })) endRound(st);
+        return true;
+      }
+      if (st.interrogation.step === "dado") {
+        doAct(st, p, "rollInterrogationDice", {});
         return true;
       }
       const choice = p.proofs.length ? (p.role === "assassino" || p.accomplice ? "esconder" : Math.random() < 0.75 ? "entregar" : "esconder") : "nada";

@@ -1386,6 +1386,7 @@ function DiceOverlay({ dice, onClose, onExit }: { dice: S; onClose: () => void; 
     const winnerMs = dice.kind === "movimento" ? 1750 : dice.kind === "confronto" ? 2200 : 2550;
     const closeMs = dice.kind === "pista" ? 9000
       : dice.kind === "movimento" ? 3500
+      : dice.kind === "interrogacao" ? 5600
       : dice.kind === "confronto" ? 4400 : 6200;
     const t1 = setTimeout(() => { clearInterval(spin); setStage("dois"); }, spinMs);
     const t2 = setTimeout(() => setStage("vencedor"), winnerMs);
@@ -1429,6 +1430,16 @@ function DiceOverlay({ dice, onClose, onExit }: { dice: S; onClose: () => void; 
           </span>
           {stage !== "jogando" && (
             <span data-lb="dado:texto" className="dice-result max-w-md text-center text-xl italic leading-snug text-[#efe3c8]">{dice.text}</span>
+          )}
+          {stage === "vencedor" && dice.kind === "interrogacao" && (
+            <div className={`interrogation-dice-verdict ${dice.hit ? "verdict-hit" : "verdict-safe"}`} role="status"
+              aria-label={dice.hit ? `${dice.targetName} foi atingido, conversa negativa` : `${dice.targetName} não foi atingido, conversa positiva`}>
+              <strong>{dice.hit ? "💥 ATINGIDO — CONVERSA NEGATIVA" : "🛡️ NÃO ATINGIDO — CONVERSA POSITIVA"}</strong>
+              <span>{dice.hit
+                ? `A carta ${dice.cardNames?.join(" + ") || "verde"} vai valer para ${dice.targetName}.`
+                : `${dice.targetName} escapou da carta ${dice.cardNames?.join(" + ") || "verde"}.`}
+                {" "}Agora o Detetive conta a história por trás da carta…</span>
+            </div>
           )}
           {stage === "vencedor" && proof && (
             proof.unlocked ? (
@@ -1725,12 +1736,24 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
     pending.sent = true;
     moveTimers.current.forEach(clearTimeout);
     moveTimers.current = [];
-    setAnimTile(null);
+    // O peão FICA na casa de destino esperando a mesa confirmar:
+    // apagar a animação aqui fazia ele voltar ao lugar antigo e
+    // andar de novo quando a confirmação chegava (Yuri).
+    setAnimTile(pending.tile);
     onMove(pending.tile);
   };
   const flushMoveRef = useRef(flushMove);
   flushMoveRef.current = flushMove;
   useEffect(() => () => { flushMoveRef.current(); }, []);
+  // Mesa confirmou a casa nova: a animação acaba ali, uma vez só,
+  // sem voltar e sem andar de novo.
+  useEffect(() => {
+    const pending = pendingMove.current;
+    if (pending?.sent && myTileNow === pending.tile) {
+      pendingMove.current = null;
+      setAnimTile(null);
+    }
+  }, [myTileNow]);
   const confirmMove = () => {
     if (!selected) return;
     const path: number[] = selected.path ?? [selected.tile];
@@ -1751,7 +1774,13 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
     // Se depois disso ainda é minha vez de escolher casa (a mesa
     // não confirmou), as casas voltam a acender sozinhas.
     moveTimers.current.push(setTimeout(() => {
-      if (pendingMove.current?.tile === dest) setShowMoves(true);
+      if (pendingMove.current?.tile === dest && pendingMove.current && !pendingMove.current.sent) setShowMoves(true);
+      else if (pendingMove.current?.tile === dest && myTileNow !== dest) {
+        // A mesa não confirmou: libera para escolher de novo.
+        pendingMove.current = null;
+        setAnimTile(null);
+        setShowMoves(true);
+      }
     }, path.length * 330 + 4000));
   };
 
@@ -1762,6 +1791,7 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
   // então vem o próximo jogador. Nada de teleportar atrás do dado.
   const shownTilesRef = useRef<Record<string, number>>({});
   const otherAnimTimers = useRef<Record<string, ReturnType<typeof setTimeout>[]>>({});
+  const otherAnimTarget = useRef<Record<string, number>>({});
   const tilesKey = tiles.map((t: S) => `${t.c},${t.r},${t.off ? 1 : 0}`).join(";");
   const playersTileKey = st.players.map((p: S) => `${p.id}:${p.tile}`).join(";");
   useEffect(() => {
@@ -1793,9 +1823,16 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
     };
     for (const p of st.players) {
       const mine = !!st.me && p.id === st.me.id;
-      if (mine && animTile !== null) { shown[p.id] = p.tile; continue; }
+      // Meu peão já anda uma vez só na confirmação (animTile).
+      // Sem isto, quando a mesa confirmava a casa nova, este
+      // efeito animava o caminho DE NOVO (Yuri: anda, volta ao
+      // lugar e anda de novo).
+      if (mine) { shown[p.id] = p.tile; continue; }
       const from = shown[p.id] ?? p.tile;
-      if (from === p.tile) continue;
+      if (from === p.tile) { delete otherAnimTarget.current[p.id]; continue; }
+      // Já andando para esta casa: não reinicia o caminho.
+      if (otherAnimTarget.current[p.id] === p.tile) continue;
+      otherAnimTarget.current[p.id] = p.tile;
       (otherAnimTimers.current[p.id] ?? []).forEach(clearTimeout);
       const path = pathBetween(from, p.tile);
       if (!path || path.length < 2) {
@@ -1953,13 +1990,28 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
             return (
               <button key={t.id} type="button"
                 aria-label={entersRoom
-                  ? `Entrar em ${st.rooms[t.room]} por esta casa: ${r?.dist ?? 0} passo(s)`
-                  : `Casa marrom em ${st.rooms[t.room]}: ${r?.dist ?? 0} passo(s)`}
+                  ? `Destino a exatamente ${r?.dist ?? 0} casa(s) do dado, entrar em ${st.rooms[t.room]}`
+                  : `Destino a exatamente ${r?.dist ?? 0} casa(s) do dado, em ${st.rooms[t.room]}`}
                 onClick={() => { if (!drag.current?.moved) setSelected(r); }}
                 className={`layout-house absolute z-40 flex min-h-0 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-[14%] border-solid bg-transparent font-display font-black ${isSel ? "layout-house-sel" : entersRoom ? "layout-house-room" : ""}`}
                 style={{ left: `${t.x}%`, top: `${t.y}%`, width: `${CELL_W}%`, aspectRatio: "1.305", fontSize: labelPx(0.58, 10, 17), borderWidth: `calc(${thin(isSel ? 3.4 : 2.2)}px * var(--house-width, 2.2) / 2.2)`, textShadow: "0 1px 3px rgba(0,0,0,.95), 0 0 6px rgba(0,0,0,.8)" }}>
                 {r?.dist === 0 ? "•" : r?.dist}
               </button>
+            );
+          })}
+          {/* Caminho numerado 1,2,3,4,5 (Yuri: casas = dado):
+              tocou num destino a exatamente N casas, cada passo
+              do caminho ganha seu número até chegar lá. */}
+          {selected?.path?.slice(1).map((tileId: number, i: number) => {
+            const t = tiles[tileId];
+            if (!t) return null;
+            const last = i === selected.path.length - 2;
+            return (
+              <span key={`passo-${i}-${tileId}`} aria-hidden
+                className={`path-step-badge ${last ? "path-step-last" : ""}`}
+                style={{ left: `${t.x}%`, top: `${t.y}%`, width: `${CELL_W * 0.72}%`, fontSize: labelPx(0.62, 11, 19) }}>
+                {i + 1}
+              </span>
             );
           })}
           {/* pawns */}
@@ -2066,15 +2118,15 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
       </div>
       {myTurnDestino && !selected && (
         <p className="mt-1.5 rounded-xl bg-[#241a08] px-3 py-2 text-center text-[15px] font-semibold leading-snug text-[#ffd94d]" role="status">
-          🎲 Tirou {st.moveRoll}: toque numa casa com contorno (<span className="text-[#7be495]">verde = outro cômodo</span>) e depois em <strong>Andar</strong>.
+          🎲 Tirou {st.moveRoll} = anda exatamente {st.moveRoll} casa(s), nem menos: destinos acesos em todas as direções a {st.moveRoll} casas — toque num e o caminho aparece numerado {Array.from({ length: st.moveRoll ?? 0 }, (_, i) => i + 1).join("-")}. Depois toque em <strong>Andar</strong>.
         </p>
       )}
       {selected && (
         <div className="mt-2 flex items-center gap-2 rounded-2xl border border-[#c9a227] bg-[#241a08] px-3 py-2.5">
           <p className="flex-1 text-[16px] leading-snug">
             {tiles[selected.tile]?.room !== myRoom
-              ? <>Entrar em <strong>{st.rooms[tiles[selected.tile]?.room]}</strong> — {selected.dist} passo(s) pelo caminho marrom.</>
-              : <>Andar dentro de <strong>{st.rooms[tiles[selected.tile]?.room]}</strong> — {selected.dist} passo(s) pelo caminho marrom.</>}
+              ? <>Entrar em <strong>{st.rooms[tiles[selected.tile]?.room]}</strong> — exatamente {selected.dist} casa(s): caminho {Array.from({ length: selected.dist }, (_, i) => i + 1).join(" → ")}.</>
+              : <>Andar dentro de <strong>{st.rooms[tiles[selected.tile]?.room]}</strong> — exatamente {selected.dist} casa(s): caminho {Array.from({ length: selected.dist }, (_, i) => i + 1).join(" → ")}.</>}
           </p>
           <button type="button" onClick={confirmMove}
             className="rounded-xl bg-[var(--accent)] px-4 py-2.5 font-display font-black text-[var(--on-accent)]">
@@ -2214,7 +2266,9 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
     if (st.phase === "discussao") return myTurn ? "👉 Use 1 carta de Resposta ou passe." : `Discussão — vez de ${actor?.name}.`;
     if (st.phase === "interrogacao") {
       if (!st.interrogation) return me.id === st.detectiveId ? "Interrogação um por um: escolha quem senta agora — para cada jogador, uma carta nova do topo do baralho embaralhado." : `${detectiveP?.name}, o Detetive, interroga um por um e vai chamar o próximo.`;
-      return myTurn ? "O Detetive está olhando para você e fez a pergunta: responda, entregue uma prova por +1, ou esconda." : `${actor?.name} está diante do Detetive, respondendo à pergunta.`;
+      if (st.interrogation.step === "dado")
+        return myTurn ? "🎲 Carta anunciada! Jogue seu dado contra o Detetive: negativa se ele empatar ou tirar maior, positiva se você tirar maior." : `🎲 ${actor?.name} joga os dados contra o Detetive.`;
+      return myTurn ? "📖 O Detetive contou a história da carta: responda no botão grande, entregue uma prova por +1, ou esconda." : `${actor?.name} está diante do Detetive, respondendo à pergunta.`;
     }
     if (st.phase === "descarte") return myTurn ? "👉 Escolha a carta embaixo e descarte na carta inteira." : `${actor?.name} descarta uma carta.`;
     if (st.phase === "votacaoEvento") {
@@ -2292,7 +2346,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                 cima, personagem redondo + provas + minhas cartas
                 embaixo do mapa, carta inteira com setas à direita
                 embaixo. */}
-            <div className={`game-grid ${tvMode && !(st.phase === "turnos" && st.turnStep === "destino" && myTurn) && st.phase !== "interrogacao" ? "game-grid-tv" : ""}`}>
+            <div className={`game-grid ${st.phase === "interrogacao" ? "game-grid-interrogating" : tvMode && !(st.phase === "turnos" && st.turnStep === "destino" && myTurn) ? "game-grid-tv" : ""}`}>
               <div data-lb={st.phase === "interrogacao" ? undefined : "partida:board"} className="area-board">
                 {st.phase === "interrogacao" && (
                   <InterrogationScene st={st} doAct={doAct} busy={busy} myTurn={myTurn}
@@ -2345,17 +2399,19 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                 {st.phase === "fim" && <Finale st={st} doAct={doAct} busy={busy} onBack={onBack} onExit={requestExit} onOpenChat={() => setDrawer("mesa")} />}
               </div>
               <div data-lb={st.phase === "interrogacao" ? undefined : "partida:bottom"} className="area-bottom">
+                {st.phase === "interrogacao" ? <ProofsOnlyPanel st={st} /> : (
                 <BottomStrip st={st} selIdx={Math.min(selCardIdx, Math.max(0, me.hand.length - 1))}
                   identityOpen={identityOpen} setIdentityOpen={setIdentityOpen}
                   showCharacter={!eventOpen && !diceOpen && !sceneOpen}
-                  onSelect={(i: number) => { setSelCardIdx(i); setTargetId(""); setTarget2Id(""); }} />
+                  onSelect={(i: number) => { setSelCardIdx(i); setTargetId(""); setTarget2Id(""); }} />)}
               </div>
               <div data-lb={st.phase === "interrogacao" ? undefined : "partida:cardfull"} className="area-cardfull">
+                {st.phase !== "interrogacao" && (
                 <CardFullPanel st={st} selIdx={selCardIdx}
                   onSelect={(i: number) => { setSelCardIdx(i); setTargetId(""); setTarget2Id(""); }}
                   targetId={targetId} setTargetId={setTargetId}
                   target2Id={target2Id} setTarget2Id={setTarget2Id}
-                  doAct={doAct} />
+                  doAct={doAct} />)}
               </div>
             </div>
           </>
@@ -2761,6 +2817,11 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
   // O áudio novo de interrogação com emoção toca na abertura da roda.
   const aggression = inter?.aggression ?? (st.round >= st.totalRounds || st.round >= 3 ? 3 : st.round >= 2 ? 2 : 1);
   const phrases: string[] = inter?.phrases ?? (inter ? [inter.question] : []);
+  // Ordem do Yuri: carta anunciada → dados contra o Detetive
+  // (conversa negativa ou positiva) → história por trás da carta
+  // + resposta → segue o resultado → some e próximo.
+  const step = inter?.step ?? null;
+  const diceResult = inter?.dice ?? null;
   // Áudio de interrogação com emoção: useSceneAudio toca na abertura da roda.
   const sceneRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -2785,6 +2846,12 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
         <h2 className={`font-display font-black tracking-wide text-[#ffd94d] ${tv ? "text-3xl" : "text-lg"}`}>🕵️ SALA DE INTERROGAÇÃO</h2>
         <span className={`rounded-full bg-[#241a08] px-2.5 py-0.5 font-display font-bold text-[#efe3c8] ${tv ? "text-lg" : "text-sm"}`}>
           interrogado {Math.min(done + (inter ? 0 : 1), Math.max(total, 1))} de {total} · um por um
+        </span>
+        <span className="interrogation-chip interrogation-steps-chip" role="status">
+          {inter
+            ? step === "dado" ? "1️⃣ Carta anunciada → 2️⃣ 🎲 dados contra o Detetive"
+              : `3️⃣ História da carta + resposta → 4️⃣ ${diceResult?.hit ? "💥 negativa: atingido" : "🛡️ positiva: escapou"}`
+            : "Carta anunciada → 🎲 dados → história → resultado → próximo"}
         </span>
       </div>
 
@@ -2812,7 +2879,9 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
             {inter && target ? (
               <>
                 <p className={`font-display text-[11px] font-black tracking-[.2em] text-[#7a5c14] ${tv ? "text-base" : ""}`}>
-                  OLHANDO PARA {String(target.name).toUpperCase()} · {String(target.personality ?? "").toUpperCase()}
+                  {step === "dado"
+                    ? `🎴 CARTA ANUNCIADA PARA ${String(target.name).toUpperCase()} · AGORA OS DADOS`
+                    : `📖 HISTÓRIA POR TRÁS DA CARTA · OLHANDO PARA ${String(target.name).toUpperCase()}`}
                 </p>
                 <DetectivePhrases phrases={phrases} aggression={aggression} tv={tv} speakKey={inter.seq} />
               </>
@@ -2827,29 +2896,30 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
             )}
           </div>
 
-          {inter && target && inter.targetQuote && (
-            <p className="interrogation-target-quote" role="status">
-              <strong style={{ color: target.color }}>{target.name}</strong>
-              {target.personality ? <span className="text-[var(--dim)]"> · {target.personality}</span> : null}
-              : “{inter.targetQuote}”
-            </p>
-          )}
-          {inter && target && (
-            <div className="mt-2.5 flex items-center gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
-              <CharacterFace player={target} mood={aggression >= 3 ? "assustado" : "nervoso"} size={tv ? 64 : 48} />
-              <PawnFigure color={target.color} letter={target.name.slice(0, 1).toUpperCase()} className={tv ? "h-14" : "h-10"} />
-              <p className={`min-w-0 flex-1 leading-tight ${tv ? "text-2xl" : "text-[16px]"}`}>
-                <strong>{target.name}</strong> · {personalityLabel(target)}
-                <span className="block text-[var(--dim)]">⭐ {target.cred} de credibilidade · em {st.rooms[target.room]}</span>
-              </p>
-            </div>
-          )}
 
           <div className="mt-3">
             <DetectiveDeckVisual left={st.decks.detective} discard={st.decks.detectiveDiscard}
               shuffleKey={`${st.round}-${done}-${st.decks.detective}`} big={tv} />
           </div>
         </div>
+
+        {inter && target && (
+          <aside className="interrogation-talk-portrait" style={{ borderColor: target.color }}
+            aria-label={`Retrato de quem está conversando com o Detetive: ${target.name}, ${target.personality}, credibilidade ${target.cred}`}>
+            <p className="talk-portrait-kicker">🎯 CONVERSANDO COM O DETETIVE</p>
+            <CharacterFace player={target} mood={step === "dado" ? "nervoso" : diceResult?.hit ? "assustado" : "confiante"} size={tv ? 200 : 172} />
+            <p className="talk-portrait-name" style={{ color: target.color }}>{target.name}</p>
+            <p className="talk-portrait-personality">{personalityLabel(target)}</p>
+            <p className="talk-portrait-meta">⭐ {target.cred} de credibilidade<br />📍 {st.rooms[target.room]}</p>
+            {inter.targetQuote && <p className="talk-portrait-quote">“{inter.targetQuote}”</p>}
+            {step === "resposta" && diceResult && (
+              <p className={`talk-portrait-dice ${diceResult.hit ? "talk-dice-hit" : "talk-dice-safe"}`} role="status">
+                🎲 {diceResult.targetRoll} × {diceResult.detectiveRoll} do Detetive<br />
+                {diceResult.hit ? "💥 NEGATIVA — atingido" : "🛡️ POSITIVA — escapou"}
+              </p>
+            )}
+          </aside>
+        )}
       </div>
 
       {/* the card drawn for THIS player, flipped in front of the table */}
@@ -2864,7 +2934,10 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
             {inter.cards.map((c: S) => (
               <div key={c.uid} data-lb="interrogacao:cartaVerde" className="layout-detective-card detective-green-card card-flip-in w-full max-w-sm p-3.5 text-center shadow-xl">
                 <p className="font-display text-[11px] font-black tracking-[.2em] text-[#7a5c14]">
-                  🟩 CARTA VERDE DO BARALHO DO DETETIVE — VALENDO PARA {String(target?.name ?? "").toUpperCase()}{c.bonus ? " · CARTA EXTRA" : ""}
+                  🟩 {step === "dado" ? "CARTA PUXADA E ANUNCIADA — AGUARDANDO OS DADOS"
+                    : diceResult?.hit ? "💥 DADOS: CONVERSA NEGATIVA — ATINGIDO, A CARTA VAI VALER"
+                    : "🛡️ DADOS: CONVERSA POSITIVA — NÃO ATINGIDO, ESCAPOU"}
+                  {" "}· PARA {String(target?.name ?? "").toUpperCase()}{c.bonus ? " · CARTA EXTRA" : ""}
                 </p>
                 <h3 className={`font-display font-black leading-tight ${tv ? "text-3xl" : "text-2xl"}`}>{c.name}</h3>
                 <p className={`mt-1 leading-snug ${tv ? "text-xl" : "text-[16px]"}`}>{c.text}</p>
@@ -2878,14 +2951,17 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
       {!inter && st.lastInterrogation?.cards?.length > 0 && (
         <div className="px-3 pt-3">
           <p className={`text-center italic text-[var(--dim)] ${tv ? "text-xl" : "text-[15px]"}`}>
-            Último interrogado: <strong className="text-[var(--text)]">{st.lastInterrogation.answerName}</strong> — “{st.lastInterrogation.question}”
-            {st.lastInterrogation.answer && <> Resposta: “{st.lastInterrogation.answer}”</>}
+            Último interrogado: <strong className="text-[var(--text)]">{st.lastInterrogation.answerName}</strong>
+            {st.lastInterrogation.dice && (
+              <> · 🎲 {st.lastInterrogation.dice.targetRoll} contra {st.lastInterrogation.dice.detectiveRoll} do Detetive — {st.lastInterrogation.dice.hit ? "💥 conversa negativa, foi atingido" : "🛡️ conversa positiva, escapou"}</>
+            )}
+            {st.lastInterrogation.answer && <> · Resposta: “{st.lastInterrogation.answer}”</>}
           </p>
           <div className="mt-2 flex flex-wrap justify-center gap-2.5">
             {st.lastInterrogation.cards.map((c: S) => (
               <div key={c.uid} data-lb="interrogacao:cartaVerde" className="layout-detective-card detective-green-card card-flip-in w-full max-w-sm p-3.5 text-center shadow-xl">
                 <p className="font-display text-[11px] font-black tracking-[.2em] text-[#7a5c14]">
-                  🟩 CARTA VERDE DO BARALHO DO DETETIVE — VALEU PARA {String(st.lastInterrogation.answerName ?? "").toUpperCase()}{c.bonus ? " · CARTA EXTRA" : ""}
+                  🟩 {st.lastInterrogation.dice?.hit ? "VALEU — FOI ATINGIDO" : "NÃO VALEU — ESCAPOU"} · PARA {String(st.lastInterrogation.answerName ?? "").toUpperCase()}{c.bonus ? " · CARTA EXTRA" : ""}
                 </p>
                 <h3 className={`font-display font-black leading-tight ${tv ? "text-3xl" : "text-2xl"}`}>{c.name}</h3>
                 <p className={`mt-1 leading-snug ${tv ? "text-xl" : "text-[16px]"}`}>{c.text}</p>
@@ -2948,11 +3024,28 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
           </p>
         )}
 
-        {inter && target && !tv && myTurn && (
+        {inter && target && step === "dado" && !tv && myTurn && (
+          <div className="interrogation-dice-step">
+            <p className="text-[17px] leading-snug">
+              🎲 <strong>{target.name}, jogue os dados contra o Detetive agora</strong> — antes da história por trás da carta.
+              Se ele empatar ou tirar maior, a conversa é <strong>negativa</strong> e você é atingido.
+              Se você tirar maior, a conversa é <strong>positiva</strong> e você escapa.
+            </p>
+            <button type="button" className="interrogation-roll-btn" disabled={busy}
+              aria-label="Jogar meu dado contra o Detetive para saber se a conversa vai ser negativa ou positiva"
+              onClick={() => doAct("rollInterrogationDice", {})}>
+              🎲 JOGAR MEU DADO CONTRA O DETETIVE
+            </button>
+          </div>
+        )}
+        {inter && target && step === "resposta" && !tv && myTurn && (
           <div className="space-y-2">
             <p className="text-[17px] leading-snug">
-              O Detetive está olhando para você. Responda à pergunta
-              {me.proofs.length ? <> — você carrega: <strong>{me.proofs.map((p: S) => p.name).join(", ")}</strong>.</> : "."}
+              👉 <strong>Sua vez de responder ao Detetive.</strong>
+              {diceResult && (diceResult.hit
+                ? <> Os dados deram conversa <strong>negativa</strong> ({diceResult.targetRoll} × {diceResult.detectiveRoll}): depois da resposta, a carta vale.</>
+                : <> Os dados deram conversa <strong>positiva</strong> ({diceResult.targetRoll} × {diceResult.detectiveRoll}): você escapou da carta.</>)}
+              {me.proofs.length ? <> Você carrega: <strong>{me.proofs.map((p: S) => p.name).join(", ")}</strong> — entregue por +1 ⭐, esconda, ou só responda.</> : <> Escreva sua resposta (se quiser) e toque no botão grande.</>}
             </p>
             {me.silenced ? (
               <p className="rounded-xl bg-[#2c1714] px-3 py-2.5 text-[#f0b8b0]">🤐 Silêncio Forçado: você não pode responder falando nesta rodada.</p>
@@ -2978,15 +3071,19 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
                 </div>
               </>
             )}
-            <button type="button" className={`${me.proofs.length ? btnGhost : btn} w-full`} disabled={busy} onClick={() => answerWith("nada")}>
-              Responder ao Detetive{me.proofs.length ? " sem entregar prova" : ""}
+            <button type="button" className="interrogation-btn interrogation-btn-respond w-full" disabled={busy}
+              aria-label={me.proofs.length ? "Responder ao Detetive sem entregar prova" : "Responder ao Detetive agora"}
+              onClick={() => answerWith("nada")}>
+              💬 RESPONDER AO DETETIVE{me.proofs.length ? " (sem entregar)" : " AGORA"}
             </button>
           </div>
         )}
         {inter && target && (tv || !myTurn) && (
           <p className={`leading-snug ${tv ? "text-2xl" : "text-[16px]"}`} role="status">
-            <strong>{target.name}</strong> ({target.personality}) está diante do Detetive e responde à pergunta.
-            {queue.length > 0 && <> Depois faltam: {queue.map((p: S) => p.name).join(", ")}.</>}
+            {step === "dado"
+              ? <>🎲 <strong>{target.name}</strong> ({target.personality}) vai jogar os dados contra o Detetive: negativa se ele empatar ou tirar maior, positiva se {target.name} tirar maior.</>
+              : <>📖 O Detetive contou a história por trás da carta e <strong>{target.name}</strong> ({target.personality}) responde — {diceResult?.hit ? "conversa negativa, foi atingido" : "conversa positiva, escapou"}.</>}
+            {queue.length > 0 && <> Depois, próximo: {queue.map((p: S) => p.name).join(", ")}.</>}
           </p>
         )}
       </div>
@@ -3206,6 +3303,34 @@ function IdentityStrip({ st, identityOpen, setIdentityOpen }: S) {
         {identityOpen ? `${ROLE_LABEL[me.role] ?? me.role}${me.accomplice && me.role !== "assassino" ? " + 🤝 Cúmplice" : me.accomplice ? " (também Cúmplice)" : ""}` : "🎭 Identidade"}
       </span>
     </button>
+  );
+}
+
+// Na interrogação não usamos cartas do jogador, só a do Detetive
+// (Yuri): a mão e a carta inteira saem da tela e ficam somente as
+// provas, usando o espaço para retrato, conversa e responder.
+function ProofsOnlyPanel({ st }: S) {
+  const me = st.me;
+  const missing = Math.max(0, (st.proofsTotal ?? 0) - me.proofs.length - st.proofsDelivered.length);
+  return (
+    <section aria-label="Somente provas durante a interrogação" className="proofs-only-panel">
+      <p className="proofs-only-title">🔎 PROVAS <span>— na interrogação, só provas (sem cartas do jogador)</span></p>
+      <div className="proofs-only-items" role="status"
+        aria-label={`Provas: ${me.proofs.length} com você, ${st.proofsDelivered.length} com o Detetive, ${missing} faltando`}>
+        {me.proofs.map((p: S) => (
+          <span key={p.id ?? p.name} className="proof-chip proof-chip-lit proofs-only-chip" title="Com você">✨ {p.name} <small>com você</small></span>
+        ))}
+        {st.proofsDelivered.map((p: S) => (
+          <span key={p.id ?? p.name} className="proof-chip proof-chip-delivered proofs-only-chip" title="Com o Detetive">🎩 {p.name} <small>com o Detetive</small></span>
+        ))}
+        {Array.from({ length: missing }).map((_, i) => (
+          <span key={`falta-${i}`} className="proof-chip proof-chip-dark proofs-only-chip" aria-hidden>🔎 ? <small>escondida</small></span>
+        ))}
+        {(st.proofsTotal ?? 0) === 0 && me.proofs.length === 0 && (
+          <span className="proofs-strip-empty">nenhuma prova ainda</span>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -3777,11 +3902,11 @@ function RulesText() {
       <p><strong>Rodadas e provas = jogadores menos o Detetive.</strong> Quem tira maior dado começa e escolhe o sentido; a cada rodada o começo anda, e quem começa puxa o Evento no início — cada suspeito puxa um Evento na partida.</p>
       <p><strong>Cartas de Credibilidade</strong> (+1/−1/+2/−2) moram no baralho de Evento: saiu uma, aplica em quem puxou e puxa outra até sair Evento de verdade. Se o Detetive puxar, ele escolhe dar para todos ou não.</p>
       <p><strong>Mão de 3 cartas e intervenção com pausa:</strong> antes de cada vez e antes de rolar o encontro, o jogo <strong>para e pergunta para todos</strong> se alguém vai querer usar alguma carta antes de continuar. Jogador pode <strong>intervir a qualquer momento</strong> com a carta de Ação — na vez dos outros, no Evento, na discussão — <strong>menos na hora da investigação</strong> (interrogação e investigar a prova), quando não tem pausa nem intervenção. Continua <strong>1 carta de Ação por pessoa por rodada</strong>: intervir gasta a sua; quem não for intervir passa na pausa, e quando todos responderam o jogo continua. A carta jogada aparece limpa na tela <strong>dizendo quem usou e em quem foi usada</strong> (carta sem jogador alvo diz isso também), na tela, na cena da história do bate-papo e na biografia; se foi em quem está no mesmo cômodo, abre o rebate e as duas aparecem lado a lado, cada uma com seu alvo. Além da Ação, por rodada cabe 1 carta como Resposta (na discussão ou rebatendo). Depois compra o que falta para 3; se não usou nenhuma, descarta 1 obrigatoriamente.</p>
-      <p><strong>Movimento no campo:</strong> os quadrados marrons desenhados na mansão são as casas, e cada jogador é uma estatueta/peão de xadrez de base quadrada na sua cor. O botão <strong>🎯 Focar</strong> dá zoom no cômodo onde você está — tocar de novo (<strong>⌂ Mapa todo</strong>) mostra a mansão inteira — e <strong>Seguir na minha vez</strong> acompanha você automaticamente. As casas são poucas, mas o caminho é todo ligado: onde faltar ligação entre cômodos vizinhos, entram só as casas de passagem do caminho mais curto, sem casa ilhada. Role o dado e as casas alcançáveis acendem sozinhas em todas as direções dentro do número tirado, cada uma com o custo em passos. O destaque é só o contorno do quadrado, sem tampar o mapa: contorno dourado anda dentro do cômodo; contorno verde — ou tocar no nome verde do cômodo — fica dentro de outro cômodo. Não há porta para abrir: caminho livre pelos quadrados de dentro, é só parar numa casa do cômodo. Toque numa casa para ver o caminho e confirme em Andar/Entrar e andar — o peão anda casa a casa. O cômodo onde ele parar é onde ele está para prova, encontro e votação.</p>
+      <p><strong>Movimento no campo:</strong> os quadrados marrons desenhados na mansão são as casas, e cada jogador é uma estatueta/peão de xadrez de base quadrada na sua cor. O botão <strong>🎯 Focar</strong> dá zoom no cômodo onde você está — tocar de novo (<strong>⌂ Mapa todo</strong>) mostra a mansão inteira — e <strong>Seguir na minha vez</strong> acompanha você automaticamente. As casas são poucas, mas o caminho é todo ligado: onde faltar ligação entre cômodos vizinhos, entram só as casas de passagem do caminho mais curto, sem casa ilhada. <strong>Casas = dado:</strong> tirou 5, anda exatamente 5 casas (4=4, 3=3, 2=2, 1=1, 6=6) — não anda menos. Os destinos a exatamente esse número de casas acendem sozinhos em todas as direções, e tocar num mostra o caminho numerado 1, 2, 3, 4, 5 até ele. O destaque é só o contorno do quadrado, sem tampar o mapa: contorno dourado anda dentro do cômodo; contorno verde — ou tocar no nome verde do cômodo — fica dentro de outro cômodo. Não há porta para abrir: caminho livre pelos quadrados de dentro, é só parar numa casa do cômodo. Toque numa casa para ver o caminho e confirme em Andar/Entrar e andar — o peão anda casa a casa, uma vez só, sem voltar ao lugar e andar de novo. O cômodo onde ele parar é onde ele está para prova, encontro e votação.</p>
       <p><strong>Provas:</strong> 1 por cômodo, virada para baixo, cada uma com seu valor de dado (+ tirar mais, − tirar menos). Achou: esconda num cômodo ou entregue ao Detetive na interrogação por +1.</p>
       <p><strong>Encontro e confronto — só contam os cômodos:</strong> entrada (Hall da Escada) e jardim (Pátio da Fonte) não contam. O encontro acontece <strong>só quando alguém entra num cômodo ocupado — 1 vez</strong>: se na próxima rodada os dois ainda estiverem juntos no mesmo cômodo, <strong>não confronta de novo</strong>; só se alguém novo aparecer (entrar) é que tem encontro, e quem entrou <strong>escolhe um</strong> dos que já estavam lá para confrontar. Antes de rolar, a tela explica o que está valendo: se um dos dois estiver carregando a prova do crime, pode ser pego — rolem os dados e veremos o que acontece. Maior dado fica com a prova se o outro carregar; empate, os dois veem se o outro carrega; só os dois sabem o resultado sobre a prova. Robô contra robô segue a mesma ordem, um passo de cada vez: entra, explica, rola, e só então o próximo joga. Carta de Ação jogada em quem está no mesmo cômodo aparece limpa na tela e abre o <strong>rebate</strong>: o alvo pode rebater com 1 carta de Resposta (vale o efeito dela, gasta a Resposta da rodada) ou passar — rebatendo, as <strong>duas cartas aparecem lado a lado</strong> na tela de todos. No confronto aparecem <strong>quem está confrontando</strong>: os dois personagens como <strong>hologramas</strong>, as duas fotos projetadas frente a frente, com nome e personalidade — são <strong>10 personagens</strong>, um de cada personalidade, e o seu reage no canto com as expressões (alegre/confiante com credibilidade alta, nervoso roendo as unhas com credibilidade baixa, confronto, dado, evento, prisão e vitória).</p>
       <p><strong>Cena do crime:</strong> quem começa nela perde 3; ninguém acessa o local do assassinato mais de uma vez.</p>
-      <p><strong>Interrogação</strong> após cada rodada: o Detetive, olhando para o suspeito sob a luminária, interroga <strong>um por um</strong> e faz a pergunta em voz alta. Para <strong>cada jogador interrogado</strong>, ele puxa <strong>1 carta nova do topo do baralho do Detetive embaralhado</strong> — sem escolher qual vem e sem reutilizar a mesma carta para todos; a carta vira na frente da mesa e o efeito vale naquele interrogado. Quando o baralho acaba, o descarte é reembaralhado. O interrogado responde na cena (a resposta entra na conversa e na biografia) e decide entregar uma prova por +1, esconder, ou só responder. Se quem interroga é o falso Detetive da Ordem do Coronel, é ele quem aparece na cena; o Detetive suspenso fica fora e não interroga ninguém.</p>
+      <p><strong>Interrogação</strong> após cada rodada: o Detetive interroga <strong>um por um</strong>, com o retrato grande de quem está conversando com ele. Para <strong>cada jogador</strong>, ele puxa <strong>1 carta nova do topo do baralho do Detetive embaralhado e anuncia a carta que puxou</strong> — sem escolher qual vem. Aí <strong>jogamos os dados contra o Detetive</strong>: se ele empatar ou tirar maior, a conversa é <strong>negativa</strong> e o interrogado é atingido; se o interrogado tirar maior, a conversa é <strong>positiva</strong> e ele escapa. Depois o Detetive <strong>conta a história por trás da carta</strong>, faz a pergunta, o interrogado responde no botão grande (entregar prova por +1, esconder, ou só responder) e <strong>seguimos com o resultado dos dados</strong>: negativa, a carta vale; positiva, não vale. Aí some e vai para o próximo. Quando o baralho acaba, o descarte é reembaralhado. Se quem interroga é o falso Detetive da Ordem do Coronel, é ele quem aparece na cena; o Detetive suspenso fica fora e não interroga ninguém.</p>
       <p><strong>Votação final na tela grande:</strong> depois da última rodada, ou antes se unânime, ou se todas as provas originais forem achadas. Todos no mesmo cômodo — senão, uma rodada extra com apenas 1 carta. A votação acontece na <strong>tela grande</strong>: arte com <strong>todos os jogadores enfileirados</strong> no palco e o <strong>Detetive de costas olhando</strong> para eles — no telefone de cada um e na TV. O Detetive puxa um Evento; maior e menor credibilidade rolam dado e quem tirar maior decide se vale (empate, o Detetive decide). <strong>Vota clicando no jogador</strong> da fileira, falando o porquê e escrevendo a justificativa; os votos e os porquês aparecem na tela de todos. Silêncio Forçado não vota. A mesa vota livre, mas o Detetive prende a menor credibilidade — marcada em vermelho na fileira (empate, ele escolhe clicando num dos empatados).</p>
       <p><strong>Ordem do Coronel:</strong> quem puxou assume o caso como falso Detetive, mas mantém a credibilidade normal na conta e pode ser preso no final. O Detetive suspenso fica fora do jogo por duas rodadas.</p>
       <p><strong>Vitória:</strong> preso era o Assassino, Detetive vence. Preso foi outro e o Assassino ficou escondido, Assassino vence. A biografia vira a história final — menos o que a Fuga Estratégica cobriu.</p>

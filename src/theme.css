@@ -2704,3 +2704,135 @@ html, body { overflow-x: clip; }
   font-size: clamp(13px, calc(var(--land-h) * .034), 16px);
 }
 .landscape-layout .area-right { gap: clamp(.18rem, calc(var(--land-h) * .009), .35rem); }
+
+/* ================================================================
+   Interrogação na ordem do Yuri (print 27/12): retrato grande de
+   quem está conversando com o Detetive, carta anunciada, dados
+   contra o Detetive (negativa = atingido / positiva = escapou),
+   história por trás da carta, botão de responder bem aparente,
+   segue o resultado, some e vai para o próximo.
+   ================================================================ */
+.interrogation-steps-chip { background: #123524; color: #b9f0cd; }
+.interrogation-talk-portrait {
+  flex: none; width: 198px; min-height: 0;
+  display: flex; flex-direction: column; align-items: center;
+  gap: 4px; text-align: center;
+  border: 3px solid #c9a227; border-radius: 20px;
+  background: linear-gradient(to bottom, #241a08, #101a13);
+  padding: 10px 10px 12px;
+  box-shadow: 0 10px 28px rgba(0,0,0,.55), inset 0 0 0 2px rgba(255,217,77,.18);
+  overflow-y: auto; overscroll-behavior: contain;
+}
+.talk-portrait-kicker {
+  margin: 0; font-family: var(--font-display); font-weight: 900;
+  font-size: 11.5px; letter-spacing: .14em; color: #ffd94d; line-height: 1.25;
+}
+.interrogation-talk-portrait .character-face {
+  border-width: 4px !important;
+  box-shadow: 0 0 0 3px rgba(255,217,77,.45), 0 10px 24px rgba(0,0,0,.6);
+}
+.talk-portrait-name {
+  margin: 4px 0 0; font-family: var(--font-display); font-weight: 900;
+  font-size: 26px; line-height: 1.1;
+}
+.talk-portrait-personality { margin: 0; font-size: 16px; font-style: italic; color: var(--text); line-height: 1.2; }
+.talk-portrait-meta { margin: 2px 0 0; font-size: 15px; font-weight: 700; color: #ffd94d; line-height: 1.35; }
+.talk-portrait-quote { margin: 4px 0 0; font-size: 14.5px; font-style: italic; color: var(--dim); line-height: 1.3; }
+.talk-portrait-dice {
+  margin: 6px 0 0; width: 100%; box-sizing: border-box;
+  border-radius: 14px; padding: 8px 6px;
+  font-family: var(--font-display); font-weight: 900; font-size: 16px; line-height: 1.3;
+}
+.talk-dice-hit { background: #4a1712; color: #ffb3a7; border: 2px solid #e05a4a; }
+.talk-dice-safe { background: #123524; color: #b9f0cd; border: 2px solid #3fae6a; }
+.interrogation-dice-step { display: flex; flex-direction: column; gap: 8px; }
+.interrogation-roll-btn {
+  min-height: 68px; width: 100%; cursor: pointer;
+  border: 3px solid #ffd94d; border-radius: 18px;
+  background: linear-gradient(to bottom, #e8b93a, #b8860b);
+  color: #241a08; font-family: var(--font-display);
+  font-size: 23px; font-weight: 900; letter-spacing: .02em; line-height: 1.15;
+  padding: 12px 16px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.55), 0 0 0 3px rgba(255,217,77,.35);
+  animation: interrogation-cta-pulse 1.15s ease-in-out infinite alternate;
+}
+.interrogation-roll-btn:disabled { opacity: .45; animation: none; }
+.interrogation-btn-respond {
+  background: linear-gradient(to bottom, #e8b93a, #b8860b) !important;
+  color: #241a08 !important; border: 3px solid #ffd94d !important;
+  font-size: 19px !important; min-height: 64px !important;
+  box-shadow: 0 8px 22px rgba(0,0,0,.5), 0 0 0 3px rgba(255,217,77,.35);
+  animation: interrogation-cta-pulse 1.15s ease-in-out infinite alternate;
+}
+@keyframes interrogation-cta-pulse {
+  from { transform: scale(1); filter: brightness(1); }
+  to { transform: scale(1.018); filter: brightness(1.12); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .interrogation-roll-btn, .interrogation-btn-respond { animation: none; }
+}
+.interrogation-dice-verdict {
+  max-width: 560px; text-align: center; border-radius: 20px;
+  padding: 14px 20px; box-shadow: 0 14px 36px rgba(0,0,0,.6);
+}
+.interrogation-dice-verdict strong {
+  display: block; font-family: var(--font-display); font-weight: 900;
+  font-size: 30px; line-height: 1.15; letter-spacing: .02em;
+}
+.interrogation-dice-verdict span { display: block; margin-top: 6px; font-size: 18px; line-height: 1.35; }
+.verdict-hit { background: #4a1712; color: #ffd9d2; border: 3px solid #e05a4a; }
+.verdict-safe { background: #123524; color: #d9f7e3; border: 3px solid #3fae6a; }
+
+/* Interrogação sem cartas do jogador (Yuri): só provas embaixo,
+   cena ocupando o espaço que sobrava para retrato/conversa/
+   responder. A carta inteira do jogador some nesta fase. */
+.proofs-only-panel {
+  height: 100%; min-height: 0; box-sizing: border-box;
+  display: flex; align-items: center; gap: 14px;
+  border: 2px solid #7a1f1a; border-radius: 16px;
+  background: linear-gradient(to right, #2c1714, #1a0f0d);
+  padding: 8px 14px; overflow: hidden;
+}
+.proofs-only-title {
+  flex: none; margin: 0; font-family: var(--font-display);
+  font-weight: 900; font-size: 19px; letter-spacing: .06em; color: #f0b8b0;
+}
+.proofs-only-title span { font-size: 13.5px; font-weight: 700; color: var(--dim); letter-spacing: 0; }
+.proofs-only-items {
+  flex: 1; min-width: 0; display: flex; flex-wrap: wrap;
+  align-items: center; gap: 8px; overflow-y: auto; max-height: 100%;
+}
+.proofs-only-chip { font-size: 17px !important; font-weight: 900; padding: 7px 14px !important; }
+.proofs-only-chip small { font-size: 12.5px; font-weight: 700; opacity: .75; }
+.stage .game-grid-interrogating,
+.landscape-layout .game-grid-interrogating,
+.forced-landscape-shell .game-grid-interrogating,
+.landscape-compact .game-grid-interrogating {
+  grid-template-columns: minmax(0, 80fr) minmax(232px, 20fr);
+  grid-template-rows: minmax(0, 87fr) minmax(0, 13fr);
+  grid-template-areas:
+    "board right"
+    "bottom right";
+}
+.stage .game-grid-interrogating .area-bottom,
+.landscape-layout .game-grid-interrogating .area-bottom { display: block; }
+.game-grid-interrogating .area-cardfull { display: none; }
+.game-grid-interrogating .interrogation-talk-portrait { width: 224px; }
+.game-grid-interrogating .talk-portrait-name { font-size: 30px; }
+
+/* Caminho numerado do dado (Yuri: tirou 5, anda 5 casas —
+   destinos em todas as direções a exatamente 5, caminho 1-2-3-4-5). */
+.path-step-badge {
+  position: absolute; z-index: 50; pointer-events: none;
+  transform: translate(-50%, -50%);
+  aspect-ratio: 1; border-radius: 9999px;
+  display: flex; align-items: center; justify-content: center;
+  background: #ffd94d; color: #241a08;
+  border: 2px solid #241a08;
+  font-family: var(--font-display); font-weight: 900; line-height: 1;
+  box-shadow: 0 3px 10px rgba(0,0,0,.65), 0 0 0 2px rgba(255,217,77,.45);
+}
+.path-step-last {
+  background: #3fae6a; color: #fff; border-color: #d9f7e3;
+  box-shadow: 0 3px 12px rgba(0,0,0,.7), 0 0 0 3px rgba(63,174,106,.55);
+}
