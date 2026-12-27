@@ -1505,9 +1505,13 @@ html, body { overflow-x: clip; }
   font-size: clamp(11.5px, calc(var(--land-h) * .032), 14px);
   white-space: nowrap;
 }
-/* A grade do desenho, uma só: esquerda 59% / direita 41%;
-   mapa 65% da altura, faixa de baixo 35%; direita dividida
-   discussão+credibilidade 60% e carta inteira 40%. */
+/* A grade do desenho, uma só (molde medido no print do
+   telefone do Yuri, 2048x922, área do jogo x225-1790/y10-920:
+   mapa 76% x 61%, credibilidade 22% x 40%, painel verde
+   22% x 49%, provas 54% x 4%, cartas 54% x 24%, dado
+   15% x 29%, personagem no canto 7%): esquerda 76% /
+   direita 24%; linhas 43/22/35 — mapa 65% da altura útil,
+   credibilidade 43%, painel verde 57%, faixa de baixo 35%. */
 .landscape-layout .game-grid,
 .landscape-layout.layout-map-right .game-grid,
 .landscape-layout.layout-action-bottom .game-grid,
@@ -1519,8 +1523,8 @@ html, body { overflow-x: clip; }
 .landscape-compact:not(.layout-action-bottom) .game-grid {
   flex: 1; min-height: 0; width: 100%;
   display: grid;
-  grid-template-columns: minmax(0, 1.42fr) minmax(272px, 1fr);
-  grid-template-rows: minmax(0, 60fr) minmax(0, 5fr) minmax(0, 35fr);
+  grid-template-columns: minmax(0, 76fr) minmax(248px, 24fr);
+  grid-template-rows: minmax(0, 43fr) minmax(0, 22fr) minmax(0, 35fr);
   grid-template-areas:
     "board right"
     "board cardfull"
@@ -1821,10 +1825,10 @@ html, body { overflow-x: clip; }
 }
 /* Direita ganha altura: discussão + credibilidade inteiras. */
 .landscape-layout .game-grid {
-  grid-template-rows: minmax(0, 64fr) minmax(0, 1fr) minmax(0, 35fr);
+  grid-template-rows: minmax(0, 43fr) minmax(0, 22fr) minmax(0, 35fr);
 }
 .landscape-layout .game-grid-tv {
-  grid-template-rows: minmax(0, 64fr) minmax(0, 1fr) minmax(0, 35fr);
+  grid-template-rows: minmax(0, 43fr) minmax(0, 22fr) minmax(0, 35fr);
 }
 .landscape-layout .area-right .cred-list > li {
   min-height: clamp(22px, calc(var(--land-h) * .06), 44px);
@@ -2453,3 +2457,227 @@ html, body { overflow-x: clip; }
 .landscape-compact .chat-tabs > .mt-3 { margin-top: .4rem; }
 .landscape-compact .drawer-panel > .mt-3 { margin-top: .4rem; }
 .landscape-compact .chat-tabs-list { gap: 6px; }
+
+/* ================================================================
+   Personagens um do lado do outro (Yuri, print da interrogação:
+   "precisa adicionar um scrol ou na verdade deixar um personagem
+   do lado do outro" — colunas altas e estreitas ocupando metade
+   da tela, texto pequeno).
+   1) Escolha de quem senta: fileira horizontal de cartões com
+      foto, nome, personalidade e credibilidade legíveis, rolagem
+      lateral (barra dourada visível) e setas quando não cabem.
+   2) Credibilidade na interrogação: mesma fileira lado a lado,
+      com foto grande, em vez das linhas empilhadas.
+   ================================================================ */
+.interrogation-queue-wrap { display: flex; align-items: stretch; gap: 6px; }
+.interrogation-queue {
+  flex: 1; min-width: 0;
+  display: flex; flex-wrap: nowrap; gap: 10px;
+  overflow-x: auto; overflow-y: hidden;
+  padding: 4px 2px 10px;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin; scrollbar-color: #c9a227 rgba(255,255,255,.08);
+  -webkit-overflow-scrolling: touch;
+}
+.interrogation-queue::-webkit-scrollbar { height: 8px; }
+.interrogation-queue::-webkit-scrollbar-track { background: rgba(255,255,255,.08); border-radius: 999px; }
+.interrogation-queue::-webkit-scrollbar-thumb { background: #c9a227; border-radius: 999px; }
+.interrogation-queue-btn {
+  flex: 1 0 212px; max-width: 272px; scroll-snap-align: start;
+  display: flex; align-items: center; gap: 10px;
+  border: 3px solid var(--border); border-radius: 18px;
+  background: var(--surface); color: var(--text);
+  padding: 10px 12px; text-align: left; cursor: pointer;
+}
+.interrogation-queue-btn:active { transform: scale(.98); }
+.interrogation-queue-btn .character-face { flex: none; }
+.interrogation-queue-text { min-width: 0; flex: 1; line-height: 1.22; }
+.interrogation-queue-btn strong { display: block; font-size: 20px; line-height: 1.15; }
+.interrogation-queue-btn .queue-personality {
+  display: block; font-size: 15px; font-style: italic; color: var(--dim);
+}
+.interrogation-queue-btn .queue-cred-room { display: block; font-size: 14.5px; color: var(--dim); }
+.interrogation-queue-btn .queue-cred { font-size: 18px; font-weight: 900; color: #ffd94d; }
+.interrogation-queue-btn .queue-cta {
+  display: inline-block; margin-top: 5px;
+  background: var(--accent); color: var(--on-accent);
+  font-family: var(--font-display); font-weight: 900; font-size: 16px;
+  border-radius: 999px; padding: 4px 14px;
+}
+.interrogation-queue-arrow {
+  flex: 0 0 46px; border-radius: 16px; cursor: pointer;
+  border: 2px solid #c9a227; background: #241a08; color: #ffd94d;
+  font-size: 38px; font-weight: 900; line-height: 1;
+}
+.interrogation-queue-hint {
+  margin: 2px 0 0; text-align: center;
+  font-size: 14px; font-style: italic; color: var(--dim);
+}
+/* Escolhendo quem senta, o retrato encolhe um pouco para a
+   fileira caber inteira no rodapé da cena, sem corte. */
+.interrogation-choosing .detective-portrait-wrap { width: 168px; }
+.landscape-compact .interrogation-choosing .detective-portrait-wrap img { max-height: 84px; }
+.landscape-compact .interrogation-choosing .detective-green-card { padding: 8px 10px; }
+.landscape-compact .interrogation-choosing .detective-green-card h3 { font-size: 19px; }
+.landscape-compact .interrogation-choosing .detective-green-card p { font-size: 14px; }
+.landscape-compact .interrogation-queue-btn { padding: 10px 12px; font-size: 16px; }
+.landscape-compact .interrogation-queue-arrow { padding: 0; font-size: 38px; }
+
+/* Credibilidade lado a lado na interrogação. */
+.cred-list.cred-row {
+  display: flex; flex-direction: row; flex-wrap: nowrap;
+  overflow-x: auto; overflow-y: hidden;
+  gap: 8px; padding: 2px 2px 10px;
+  scroll-snap-type: x proximity; justify-content: flex-start;
+  scrollbar-width: thin; scrollbar-color: #c9a227 rgba(255,255,255,.08);
+  -webkit-overflow-scrolling: touch;
+}
+.cred-list.cred-row::-webkit-scrollbar { height: 8px; display: block; }
+.cred-list.cred-row::-webkit-scrollbar-track { background: rgba(255,255,255,.08); border-radius: 999px; }
+.cred-list.cred-row::-webkit-scrollbar-thumb { background: #c9a227; border-radius: 999px; }
+.landscape-layout .area-right .cred-list.cred-row > li,
+.cred-list.cred-row > li {
+  flex: 0 0 124px; max-height: none; min-height: 0;
+  flex-direction: column; align-items: center; justify-content: flex-start;
+  text-align: center; gap: 4px; padding: 10px 8px;
+  scroll-snap-align: start;
+}
+.cred-list.cred-row > li > span { flex: none; width: 100%; }
+.cred-list.cred-row > li > .cred-photo { width: auto; }
+.cred-list.cred-row .cred-det-hat { display: none; }
+.cred-list.cred-row .cred-rank { width: auto; font-size: 12px; }
+.landscape-layout .area-right .cred-list.cred-row .cred-name,
+.cred-list.cred-row .cred-name {
+  display: block; font-size: 17px; line-height: 1.15;
+  white-space: normal; overflow: visible; text-overflow: clip;
+}
+.landscape-layout .area-right .cred-list.cred-row .cred-sub,
+.cred-list.cred-row .cred-sub {
+  display: block; font-size: 13.5px; line-height: 1.2;
+  white-space: normal; overflow: visible; text-overflow: clip;
+}
+.landscape-layout .area-right .cred-list.cred-row .cred-num,
+.cred-list.cred-row .cred-num {
+  display: block; margin-top: auto; padding-top: 4px; font-size: 34px;
+}
+
+/* Blocos do Modo Desenvolvedor Visual, separados por etapa
+   (Yuri: clicar com o mouse, arrastar para mover e mudar o
+   tamanho em todas as etapas). Cada bloco da tela de verdade e
+   da prévia do editor lê posição/tamanho das variáveis do
+   layout salvo; sem mexer, fica exatamente onde estava. */
+[data-lb] {
+  transform: translate(var(--lb-x, 0px), var(--lb-y, 0px)) scale(var(--lb-sx, 1), var(--lb-sy, 1));
+  transform-origin: top left;
+}
+.layout-editor-block:focus-visible { outline: 3px solid #ffd94d !important; outline-offset: 3px; }
+.layout-editor-block .layout-editor-handle { border: 2px solid rgba(0,0,0,.35); }
+[data-lb="partida:header"] { --lb-x: var(--lb-partida-header-x, 0px); --lb-y: var(--lb-partida-header-y, 0px); --lb-sx: var(--lb-partida-header-sx, 1); --lb-sy: var(--lb-partida-header-sy, 1); }
+[data-lb="partida:board"] { --lb-x: var(--lb-partida-board-x, 0px); --lb-y: var(--lb-partida-board-y, 0px); --lb-sx: var(--lb-partida-board-sx, 1); --lb-sy: var(--lb-partida-board-sy, 1); }
+[data-lb="partida:action"] { --lb-x: var(--lb-partida-action-x, 0px); --lb-y: var(--lb-partida-action-y, 0px); --lb-sx: var(--lb-partida-action-sx, 1); --lb-sy: var(--lb-partida-action-sy, 1); }
+[data-lb="partida:bottom"] { --lb-x: var(--lb-partida-bottom-x, 0px); --lb-y: var(--lb-partida-bottom-y, 0px); --lb-sx: var(--lb-partida-bottom-sx, 1); --lb-sy: var(--lb-partida-bottom-sy, 1); }
+[data-lb="partida:cardfull"] { --lb-x: var(--lb-partida-cardfull-x, 0px); --lb-y: var(--lb-partida-cardfull-y, 0px); --lb-sx: var(--lb-partida-cardfull-sx, 1); --lb-sy: var(--lb-partida-cardfull-sy, 1); }
+[data-lb="inicial:arte"] { --lb-x: var(--lb-inicial-arte-x, 0px); --lb-y: var(--lb-inicial-arte-y, 0px); --lb-sx: var(--lb-inicial-arte-sx, 1); --lb-sy: var(--lb-inicial-arte-sy, 1); }
+[data-lb="inicial:formulario"] { --lb-x: var(--lb-inicial-formulario-x, 0px); --lb-y: var(--lb-inicial-formulario-y, 0px); --lb-sx: var(--lb-inicial-formulario-sx, 1); --lb-sy: var(--lb-inicial-formulario-sy, 1); }
+[data-lb="inicial:botoes"] { --lb-x: var(--lb-inicial-botoes-x, 0px); --lb-y: var(--lb-inicial-botoes-y, 0px); --lb-sx: var(--lb-inicial-botoes-sx, 1); --lb-sy: var(--lb-inicial-botoes-sy, 1); }
+[data-lb="sala:codigo"] { --lb-x: var(--lb-sala-codigo-x, 0px); --lb-y: var(--lb-sala-codigo-y, 0px); --lb-sx: var(--lb-sala-codigo-sx, 1); --lb-sy: var(--lb-sala-codigo-sy, 1); }
+[data-lb="sala:acoes"] { --lb-x: var(--lb-sala-acoes-x, 0px); --lb-y: var(--lb-sala-acoes-y, 0px); --lb-sx: var(--lb-sala-acoes-sx, 1); --lb-sy: var(--lb-sala-acoes-sy, 1); }
+[data-lb="sala:jogadores"] { --lb-x: var(--lb-sala-jogadores-x, 0px); --lb-y: var(--lb-sala-jogadores-y, 0px); --lb-sx: var(--lb-sala-jogadores-sx, 1); --lb-sy: var(--lb-sala-jogadores-sy, 1); }
+[data-lb="evento:carta"] { --lb-x: var(--lb-evento-carta-x, 0px); --lb-y: var(--lb-evento-carta-y, 0px); --lb-sx: var(--lb-evento-carta-sx, 1); --lb-sy: var(--lb-evento-carta-sy, 1); }
+[data-lb="evento:botoes"] { --lb-x: var(--lb-evento-botoes-x, 0px); --lb-y: var(--lb-evento-botoes-y, 0px); --lb-sx: var(--lb-evento-botoes-sx, 1); --lb-sy: var(--lb-evento-botoes-sy, 1); }
+[data-lb="dado:dados"] { --lb-x: var(--lb-dado-dados-x, 0px); --lb-y: var(--lb-dado-dados-y, 0px); --lb-sx: var(--lb-dado-dados-sx, 1); --lb-sy: var(--lb-dado-dados-sy, 1); }
+[data-lb="dado:texto"] { --lb-x: var(--lb-dado-texto-x, 0px); --lb-y: var(--lb-dado-texto-y, 0px); --lb-sx: var(--lb-dado-texto-sx, 1); --lb-sy: var(--lb-dado-texto-sy, 1); }
+[data-lb="interrogacao:detetive"] { --lb-x: var(--lb-interrogacao-detetive-x, 0px); --lb-y: var(--lb-interrogacao-detetive-y, 0px); --lb-sx: var(--lb-interrogacao-detetive-sx, 1); --lb-sy: var(--lb-interrogacao-detetive-sy, 1); }
+[data-lb="interrogacao:balao"] { --lb-x: var(--lb-interrogacao-balao-x, 0px); --lb-y: var(--lb-interrogacao-balao-y, 0px); --lb-sx: var(--lb-interrogacao-balao-sx, 1); --lb-sy: var(--lb-interrogacao-balao-sy, 1); }
+[data-lb="interrogacao:cartaVerde"] { --lb-x: var(--lb-interrogacao-cartaVerde-x, 0px); --lb-y: var(--lb-interrogacao-cartaVerde-y, 0px); --lb-sx: var(--lb-interrogacao-cartaVerde-sx, 1); --lb-sy: var(--lb-interrogacao-cartaVerde-sy, 1); }
+[data-lb="interrogacao:resposta"] { --lb-x: var(--lb-interrogacao-resposta-x, 0px); --lb-y: var(--lb-interrogacao-resposta-y, 0px); --lb-sx: var(--lb-interrogacao-resposta-sx, 1); --lb-sy: var(--lb-interrogacao-resposta-sy, 1); }
+[data-lb="votacao:fileira"] { --lb-x: var(--lb-votacao-fileira-x, 0px); --lb-y: var(--lb-votacao-fileira-y, 0px); --lb-sx: var(--lb-votacao-fileira-sx, 1); --lb-sy: var(--lb-votacao-fileira-sy, 1); }
+[data-lb="votacao:painel"] { --lb-x: var(--lb-votacao-painel-x, 0px); --lb-y: var(--lb-votacao-painel-y, 0px); --lb-sx: var(--lb-votacao-painel-sx, 1); --lb-sy: var(--lb-votacao-painel-sy, 1); }
+[data-lb="conversa:conversa"] { --lb-x: var(--lb-conversa-conversa-x, 0px); --lb-y: var(--lb-conversa-conversa-y, 0px); --lb-sx: var(--lb-conversa-conversa-sx, 1); --lb-sy: var(--lb-conversa-conversa-sy, 1); }
+[data-lb="conversa:menu"] { --lb-x: var(--lb-conversa-menu-x, 0px); --lb-y: var(--lb-conversa-menu-y, 0px); --lb-sx: var(--lb-conversa-menu-sx, 1); --lb-sy: var(--lb-conversa-menu-sy, 1); }
+[data-lb="conversa:identidade"] { --lb-x: var(--lb-conversa-identidade-x, 0px); --lb-y: var(--lb-conversa-identidade-y, 0px); --lb-sx: var(--lb-conversa-identidade-sx, 1); --lb-sy: var(--lb-conversa-identidade-sy, 1); }
+[data-lb="tv:mapa"] { --lb-x: var(--lb-tv-mapa-x, 0px); --lb-y: var(--lb-tv-mapa-y, 0px); --lb-sx: var(--lb-tv-mapa-sx, 1); --lb-sy: var(--lb-tv-mapa-sy, 1); }
+[data-lb="tv:painel"] { --lb-x: var(--lb-tv-painel-x, 0px); --lb-y: var(--lb-tv-painel-y, 0px); --lb-sx: var(--lb-tv-painel-sx, 1); --lb-sy: var(--lb-tv-painel-sy, 1); }
+[data-lb="casas:campo"] { --lb-x: var(--lb-casas-campo-x, 0px); --lb-y: var(--lb-casas-campo-y, 0px); --lb-sx: var(--lb-casas-campo-sx, 1); --lb-sy: var(--lb-casas-campo-sy, 1); }
+[data-lb="comodos:campo"] { --lb-x: var(--lb-comodos-campo-x, 0px); --lb-y: var(--lb-comodos-campo-y, 0px); --lb-sx: var(--lb-comodos-campo-sx, 1); --lb-sy: var(--lb-comodos-campo-sy, 1); }
+
+[data-lb="dado:acoes"] { --lb-x: var(--lb-dado-acoes-x, 0px); --lb-y: var(--lb-dado-acoes-y, 0px); --lb-sx: var(--lb-dado-acoes-sx, 1); --lb-sy: var(--lb-dado-acoes-sy, 1); }
+.cred-list.cred-row > button {
+  flex: 0 0 124px; max-height: none; min-height: 0;
+  flex-direction: column; align-items: center; justify-content: flex-start;
+  text-align: center; gap: 4px; padding: 10px 8px;
+  scroll-snap-align: start; cursor: pointer; font: inherit; color: inherit;
+}
+.cred-list.cred-row > button > span { flex: none; width: 100%; }
+.cred-list.cred-row > button > .cred-photo { width: auto; }
+.cred-list.cred-row > button:active { transform: scale(.97); }
+.cred-pick {
+  display: block; margin-top: 4px; background: var(--accent); color: var(--on-accent);
+  font-family: var(--font-display); font-weight: 900; font-size: 13px;
+  border-radius: 999px; padding: 3px 8px;
+}
+.cred-done { display: block; margin-top: 4px; font-size: 12.5px; font-style: italic; color: var(--dim); }
+.layout-editor-block-list { flex-wrap: wrap; }
+.layout-editor-block-list > * { flex: 1 1 44%; }
+
+/* Molde do print do Yuri (2026-12-27): dado grande na faixa de
+   baixo, entre as minhas cartas e o painel verde, com nome,
+   número e "força do lançamento do dado" — igual ao desenho. */
+.bottom-dice {
+  flex: 0 0 clamp(92px, calc(var(--land-h, 720px) * .27), 196px);
+  display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: .3rem; min-width: 0; text-align: center;
+}
+.bottom-dice > div {
+  width: clamp(52px, calc(var(--land-h, 720px) * .17), 124px) !important;
+  height: clamp(52px, calc(var(--land-h, 720px) * .17), 124px) !important;
+  filter: drop-shadow(0 8px 16px rgba(0,0,0,.55));
+}
+.bottom-dice-waiting > div { opacity: .45; }
+.bottom-dice p { line-height: 1.15; max-width: 100%; }
+.bottom-dice strong {
+  display: block; font-family: var(--font-display); font-weight: 900;
+  font-size: clamp(.95rem, calc(var(--land-h, 720px) * .04), 1.5rem);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.bottom-dice span {
+  display: block; color: var(--dim);
+  font-size: clamp(.72rem, calc(var(--land-h, 720px) * .028), 1rem);
+}
+/* Cartas altas igual ao desenho: faixa de provas fininha e as
+   minhas cartas ocupando o resto da faixa de baixo. */
+.landscape-layout .bottom-main { justify-content: stretch; }
+.landscape-layout .proofs-strip {
+  min-height: clamp(30px, calc(var(--land-h) * .072), 54px);
+}
+.landscape-layout .my-cards {
+  flex: 1 1 auto; height: auto; max-height: none; min-height: 0;
+}
+.landscape-layout .my-card { max-width: none; justify-content: flex-start; padding-top: .55rem; }
+.landscape-layout .bottom-character {
+  flex-basis: clamp(72px, calc(var(--land-h) * .21), 148px);
+}
+/* Painel verde melhorado, mantendo o desenho: verde fundo com
+   brilho no topo, borda viva, carta creme grande no meio com
+   sombra e setas grandes dos lados. */
+.landscape-layout .card-full-panel {
+  background:
+    radial-gradient(120% 70% at 50% 0%, rgba(74,222,128,.28), transparent 60%),
+    linear-gradient(to bottom, #17653a, #0d4023 55%, #082b17);
+  border: 2px solid #2fbf71; border-radius: 1.1rem;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 10px 24px rgba(0,0,0,.45);
+  padding: .6rem .35rem;
+}
+.landscape-layout .card-full-body { justify-content: flex-start; }
+.landscape-layout .card-full-card { flex: 0 1 auto; }
+.landscape-layout .card-full-card {
+  border-radius: 1rem; padding: .9rem .8rem;
+  box-shadow: 0 12px 26px rgba(0,0,0,.5), inset 0 0 0 2px rgba(120,84,20,.35);
+}
+.landscape-layout .card-full-arrow {
+  color: #7be495; text-shadow: 0 2px 8px rgba(0,0,0,.7);
+  width: clamp(28px, calc(var(--land-h) * .085), 50px);
+}
+.landscape-layout .card-full-name {
+  font-size: clamp(1.15rem, calc(var(--land-h) * .052), 2.1rem);
+}

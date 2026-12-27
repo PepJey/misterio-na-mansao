@@ -891,7 +891,7 @@ function AppScreens({ horizontal, layout, savedLayout, onEditLayout }: S) {
       <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
         <SafeAreaTopScrim backgroundColor="var(--bg)" />
         <main className="home-main mx-auto max-w-md px-4 pb-safe-offset-10">
-          <div className="home-hero relative -mx-4 overflow-hidden">
+          <div data-lb="inicial:arte" className="home-hero relative -mx-4 overflow-hidden">
             <img src={mansaoImg} alt="Salão gótico da mansão à luz de velas, com escadaria e mesa de investigação" className="h-44 w-full object-cover" />
             <HorizontalButton horizontal={horizontal}
               className="horizontal-btn home-horizontal-btn absolute left-2 top-2 rounded-lg bg-[var(--accent)] px-3 py-1.5 font-display text-sm font-black text-[var(--on-accent)] shadow disabled:opacity-50" />
@@ -962,6 +962,7 @@ function AppScreens({ horizontal, layout, savedLayout, onEditLayout }: S) {
             </section>
           ) : (
           <section aria-label="Jogar" className="mt-3">
+            <div data-lb="inicial:formulario">
             <label className="block">
               <span className="font-display text-sm font-bold tracking-wider text-[var(--accent)]">SEU NOME</span>
               <input aria-label="Seu nome na mesa" value={name} onChange={(e) => setName(e.target.value)} {...FIELDS.createRoom.name}
@@ -972,6 +973,8 @@ function AppScreens({ horizontal, layout, savedLayout, onEditLayout }: S) {
               className="mt-3 w-full rounded-xl bg-[var(--accent)] px-4 py-3.5 font-display text-xl font-black text-[var(--on-accent)] disabled:opacity-60">
               {homeBusy ? "🏰 Criando a mesa…" : (layout.texts.create || DEFAULT_LAYOUT.texts.create)}
             </button>
+            </div>
+            <div data-lb="inicial:botoes">
 
             {homeError && (
               <p role="alert" className="mt-3 rounded-xl bg-[#3a1512] px-3 py-2.5 text-center text-[#f0b8b0]">{homeError}</p>
@@ -1028,6 +1031,7 @@ function AppScreens({ horizontal, layout, savedLayout, onEditLayout }: S) {
               className="mt-2 w-full text-center text-[14px] text-[var(--dim)] underline">
               Abrir a tela da mesa na TV neste aparelho
             </button>
+            </div>
           </section>
           )}
 
@@ -1360,7 +1364,7 @@ function Die({ value, rolling, size = 64 }: { value: number; rolling?: boolean; 
     </div>
   );
 }
-function DiceOverlay({ dice, onClose, onExit, player }: { dice: S; onClose: () => void; onExit?: () => void; player?: S }) {
+function DiceOverlay({ dice, onClose, onExit }: { dice: S; onClose: () => void; onExit?: () => void; player?: S }) {
   // Cena dos dados em 2 partes (Yuri): a tela escurece, animação
   // dos dados sendo jogados, os dois lado a lado com nome e
   // número; depois o perdedor some com animação e fica só quem
@@ -1401,7 +1405,7 @@ function DiceOverlay({ dice, onClose, onExit, player }: { dice: S; onClose: () =
       <div className="relative min-h-0 flex-1 overflow-y-auto">
         <div className="flex min-h-full flex-col items-center justify-center gap-4 py-3">
           {dice.kind === "confronto" && <ConfrontoActors actors={dice.actors} small />}
-          <span className="dice-scene-row flex flex-wrap items-end justify-center">
+          <span data-lb="dado:dados" className="dice-scene-row flex flex-wrap items-end justify-center">
             {dice.rolls.map((r: S, i: number) => {
               const winner = isWinner(r);
               const gone = stage === "vencedor" && !winner;
@@ -1424,7 +1428,7 @@ function DiceOverlay({ dice, onClose, onExit, player }: { dice: S; onClose: () =
             })}
           </span>
           {stage !== "jogando" && (
-            <span className="dice-result max-w-md text-center text-xl italic leading-snug text-[#efe3c8]">{dice.text}</span>
+            <span data-lb="dado:texto" className="dice-result max-w-md text-center text-xl italic leading-snug text-[#efe3c8]">{dice.text}</span>
           )}
           {stage === "vencedor" && proof && (
             proof.unlocked ? (
@@ -1456,7 +1460,7 @@ function DiceOverlay({ dice, onClose, onExit, player }: { dice: S; onClose: () =
         </div>
       </div>
       {/* OK pequeno só depois do resultado; sair discreto. */}
-      <div className="card-scene-actions shrink-0 pb-safe-offset-4">
+      <div data-lb="dado:acoes" className="card-scene-actions shrink-0 pb-safe-offset-4">
         {stage === "vencedor" && (
           <>
             <button type="button" aria-label="Fechar dados" onClick={onClose}
@@ -2289,7 +2293,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                 embaixo do mapa, carta inteira com setas à direita
                 embaixo. */}
             <div className={`game-grid ${tvMode && !(st.phase === "turnos" && st.turnStep === "destino" && myTurn) && st.phase !== "interrogacao" ? "game-grid-tv" : ""}`}>
-              <div className="area-board">
+              <div data-lb={st.phase === "interrogacao" ? undefined : "partida:board"} className="area-board">
                 {st.phase === "interrogacao" && (
                   <InterrogationScene st={st} doAct={doAct} busy={busy} myTurn={myTurn}
                     hideRoom={hideRoom} setHideRoom={setHideRoom}
@@ -2299,8 +2303,8 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                   <Board st={st} onMove={onMove} holdPawnAnim={!!(eventOpen || diceOpen || sceneOpen)} />
                 )}
               </div>
-              <div className="area-right">
-                <header className="game-topbar" aria-label="Botões da mesa">
+              <div data-lb={st.phase === "interrogacao" ? undefined : "partida:action"} className="area-right">
+                <header data-lb={st.phase === "interrogacao" ? undefined : "partida:header"} className="game-topbar" aria-label="Botões da mesa">
                   <HorizontalButton horizontal={horizontal}
                     className="horizontal-btn rounded-lg bg-[var(--accent)] px-3 py-1.5 font-display text-sm font-black text-[var(--on-accent)] disabled:opacity-50" />
                   <button type="button" onClick={onEditLayout} aria-label="Modo Desenvolvedor Visual"
@@ -2337,16 +2341,16 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                   hideRoom={hideRoom} setHideRoom={setHideRoom}
                   onOpenVoting={() => setVoteSceneOpen(true)}
                   credGiveAll={credGiveAll} setCredGiveAll={setCredGiveAll} />
-                {!tvMode && <PlayersStrip st={st} layout={layout} />}
+                {!tvMode && <PlayersStrip st={st} layout={layout} doAct={doAct} busy={busy} />}
                 {st.phase === "fim" && <Finale st={st} doAct={doAct} busy={busy} onBack={onBack} onExit={requestExit} onOpenChat={() => setDrawer("mesa")} />}
               </div>
-              <div className="area-bottom">
+              <div data-lb={st.phase === "interrogacao" ? undefined : "partida:bottom"} className="area-bottom">
                 <BottomStrip st={st} selIdx={Math.min(selCardIdx, Math.max(0, me.hand.length - 1))}
                   identityOpen={identityOpen} setIdentityOpen={setIdentityOpen}
                   showCharacter={!eventOpen && !diceOpen && !sceneOpen}
                   onSelect={(i: number) => { setSelCardIdx(i); setTargetId(""); setTarget2Id(""); }} />
               </div>
-              <div className="area-cardfull">
+              <div data-lb={st.phase === "interrogacao" ? undefined : "partida:cardfull"} className="area-cardfull">
                 <CardFullPanel st={st} selIdx={selCardIdx}
                   onSelect={(i: number) => { setSelCardIdx(i); setTargetId(""); setTarget2Id(""); }}
                   targetId={targetId} setTargetId={setTargetId}
@@ -2384,7 +2388,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
               <button type="button" aria-label="Fechar painel" onClick={() => setDrawer(null)} className="h-10 w-10 rounded-full border border-[var(--border)] text-xl">×</button>
             </div>
             {drawer === "menu" && (
-              <div className="drawer-menu grid grid-cols-2 gap-2">
+              <div data-lb="conversa:menu" className="drawer-menu grid grid-cols-2 gap-2">
                 <button type="button" onClick={() => setDrawer("mesa")}
                   className="rounded-xl bg-[var(--emerald)] px-3 py-3.5 font-display text-base font-black text-white">📖 Bate-papo da história</button>
                 <button type="button" onClick={() => setDrawer("biografia")}
@@ -2417,9 +2421,11 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
             )}
             {drawer === "mesa" && (
               <>
+                <div data-lb="conversa:conversa">
                 <ChatTabs st={st} mode="player" busy={busy}
                   onSendPlayer={(msg: S) => doAct("chat", { text: msg.text, replyToSeq: msg.replyToSeq })} />
                 <p className="drawer-chat-note mt-1 text-sm italic text-[var(--dim)]">Cada carta jogada vira uma cena aqui, com fala da personalidade e reação do alvo. Responda interpretando seu personagem — continua sendo um RPG. Quem assiste pela TV conversa na aba 👀.</p>
+                </div>
               </>
             )}
             {drawer === "biografia" && (
@@ -2472,8 +2478,8 @@ function Lobby({ st, code, doAct, busy, onTransmit, onInvite }: S) {
   };
   return (
     <section aria-label="Sala de espera" className="lobby-section">
-     <div className="lobby-col-main">
-      <div className="lobby-banner relative overflow-hidden rounded-2xl border border-[var(--border)]">
+     <div data-lb="sala:acoes" className="lobby-col-main">
+      <div data-lb="sala:codigo" className="lobby-banner relative overflow-hidden rounded-2xl border border-[var(--border)]">
         <MansionBoardArt slice rooms={st.roomDefs} className="h-24 w-full" />
         <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/45 text-center">
           <p className="font-display text-sm font-bold tracking-[.25em] text-[#efe3c8]">CÓDIGO DA MESA</p>
@@ -2546,7 +2552,7 @@ function Lobby({ st, code, doAct, busy, onTransmit, onInvite }: S) {
         </button>
       </div>
      </div>
-     <div className="lobby-col-side">
+     <div data-lb="sala:jogadores" className="lobby-col-side">
       <h2 className="lobby-players-title mt-4 font-display text-base font-bold tracking-wider text-[var(--accent)]">
         NA MESA ({count}/8) — mínimo 4
       </h2>
@@ -2581,7 +2587,7 @@ function Lobby({ st, code, doAct, busy, onTransmit, onInvite }: S) {
   );
 }
 
-function PlayersStrip({ st, layout }: S) {
+function PlayersStrip({ st, layout, doAct, busy }: S) {
   const prevCred = useRef<Record<string, number>>({});
   const [deltas, setDeltas] = useState<Record<string, number>>({});
   useEffect(() => {
@@ -2604,44 +2610,69 @@ function PlayersStrip({ st, layout }: S) {
   const detectiveP = st.players.find((p: S) => p.cred === null);
   const highest = suspects[0]?.cred;
   const lowest = suspects[suspects.length - 1]?.cred;
+  // Na interrogação os personagens ficam um do lado do outro, em
+  // fileira horizontal com rolagem lateral se não couberem (Yuri:
+  // "adicionar um scroll ou deixar um personagem do lado do outro"
+  // — as colunas altas e estreitas ocupavam metade da tela).
+  const interrogating = st.phase === "interrogacao";
   return (
     <section aria-label="Painel de credibilidade, do maior para o menor">
       <p className="mb-1 flex flex-wrap items-baseline gap-x-2 font-display text-[11px] font-bold tracking-[.18em] text-[var(--accent)]">
         {layout?.texts?.credTitle || DEFAULT_LAYOUT.texts.credTitle}
         <span className="font-body text-[12px] font-normal normal-case tracking-normal text-[#f0b8b0]">vermelho = risco de prisão no final</span>
+        {interrogating && <span className="cred-row-hint font-body text-[12px] font-normal normal-case tracking-normal text-[var(--dim)]">personagens lado a lado — arraste para o lado se não couberem →</span>}
       </p>
-      <ul className="cred-list">
+      <ul className={`cred-list ${interrogating ? "cred-row" : ""}`}
+        aria-label={interrogating ? "Personagens um do lado do outro, com foto, nome, personalidade e credibilidade" : undefined}>
         {detectiveP && (
           <li className="flex items-center gap-2 rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface)] px-2 py-1">
-            <PawnFigure color={detectiveP.color} letter={detectiveP.name.slice(0, 1).toUpperCase()} className="h-8 shrink-0" />
-            <span className="min-w-0 flex-1 leading-tight">
-              <span className="block truncate text-[14px] font-bold">{detectiveP.name}</span>
-              <span className="block truncate text-[12px] italic text-[var(--dim)]">🕵️ O Detetive · {st.rooms[detectiveP.room]}</span>
+            <span className="cred-photo relative shrink-0">
+              {interrogating
+                ? <CharacterFace player={detectiveP} mood="neutro" size={68} />
+                : <PawnFigure color={detectiveP.color} letter={detectiveP.name.slice(0, 1).toUpperCase()} className="h-8 shrink-0" />}
             </span>
-            <span aria-hidden className="text-lg">🎩</span>
+            <span className="min-w-0 flex-1 leading-tight">
+              <span className="cred-name block truncate text-[14px] font-bold">{detectiveP.name}</span>
+              <span className="cred-sub block truncate text-[12px] italic text-[var(--dim)]">🕵️ O Detetive · {st.rooms[detectiveP.room]}</span>
+            </span>
+            <span aria-hidden className="cred-det-hat text-lg">🎩</span>
           </li>
         )}
         {suspects.map((p: S, i: number) => {
           const isLowest = p.cred === lowest && suspects.length > 1;
           const isHighest = p.cred === highest && !isLowest;
           const delta = deltas[p.id];
+          // Na fileira da interrogação, quem ainda vai sentar é
+          // tocável para o Detetive escolher (Yuri: um do lado
+          // do outro, com scroll, tocável para interrogar).
+          const canPick = interrogating && !st.interrogation && st.me?.id === st.detectiveId
+            && (st.interrogationQueue ?? []).includes(p.id);
+          const alreadyDone = interrogating && (st.interrogatedIds ?? []).includes(p.id);
+          const Tag: S = canPick ? "button" : "li";
           return (
-            <li key={p.id}
+            <Tag key={p.id}
+              {...(canPick ? {
+                type: "button", disabled: busy,
+                "aria-label": `Interrogar ${p.name} pela fileira de credibilidade, ${p.personality}, credibilidade ${p.cred}`,
+                onClick: () => doAct("interrogate", { targetId: p.id }),
+              } : {})}
               className={`relative flex items-center gap-2 rounded-xl border-2 px-2 py-1 transition-all duration-500 ${isLowest ? "border-[#e0524a] bg-[#3a1512]" : isHighest ? "border-[var(--accent)] bg-[#241a08]" : "border-[var(--border)] bg-[var(--surface)]"} ${st.actorId === p.id ? "ring-2 ring-[#ffd94d]" : ""}`}>
-              <span className="w-5 shrink-0 text-center text-[11px] font-bold text-[var(--dim)]">{i + 1}º</span>
+              <span className="cred-rank w-5 shrink-0 text-center text-[11px] font-bold text-[var(--dim)]">{i + 1}º</span>
               {/* Lupinha da pista no ícone (Yuri): só aparece para
                   quem sabe — eu mesmo, ou quem viu no confronto.
                   TV e espectadores nunca veem. */}
-              <span className="relative shrink-0">
-                <PawnFigure color={p.color} letter={p.name.slice(0, 1).toUpperCase()} className="h-8" />
+              <span className="cred-photo relative shrink-0">
+                {interrogating
+                  ? <CharacterFace player={p} mood={isLowest ? "nervoso" : "neutro"} size={68} />
+                  : <PawnFigure color={p.color} letter={p.name.slice(0, 1).toUpperCase()} className="h-8" />}
                 {p.proofKnown && (
                   <span className="proof-known-badge" role="img"
                     aria-label={`${p.name} carrega uma prova (só você sabe)`} title="Carrega uma prova — só você sabe">🔎</span>
                 )}
               </span>
               <span className="min-w-0 flex-1 leading-tight">
-                <span className="block truncate text-[14px] font-bold">{p.name}</span>
-                <span className="block truncate text-[12px] italic text-[var(--dim)]">
+                <span className="cred-name block truncate text-[14px] font-bold">{p.name}</span>
+                <span className="cred-sub block truncate text-[12px] italic text-[var(--dim)]">
                   {personalityLabel(p)} · {isLowest ? "⚠️ risco de prisão" : st.rooms[p.room]}
                   {p.jailed ? " · ⛓" : ""}{p.silenced ? " · 🤐" : ""}
                 </span>
@@ -2651,11 +2682,13 @@ function PlayersStrip({ st, layout }: S) {
                   {delta > 0 ? `+${delta}` : delta}
                 </span>
               )}
-              <span className={`shrink-0 font-display text-[26px] font-black leading-none ${isLowest ? "text-[#ff8a80]" : isHighest ? "text-[#ffd94d]" : ""}`}
+              <span className={`cred-num shrink-0 font-display text-[26px] font-black leading-none ${isLowest ? "text-[#ff8a80]" : isHighest ? "text-[#ffd94d]" : ""}`}
                 aria-label={`credibilidade ${p.cred}`}>
                 {p.cred}
               </span>
-            </li>
+              {canPick && <span className="cred-pick" aria-hidden>🪑 Toque para interrogar</span>}
+              {alreadyDone && <span className="cred-done">✓ já interrogado</span>}
+            </Tag>
           );
         })}
       </ul>
@@ -2740,9 +2773,14 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
   const btnGhost = "rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-4 font-display text-lg font-bold disabled:opacity-40";
   const answerWith = (choice: string, extra: S = {}) =>
     doAct("interrogationAnswer", { choice, text: answer.trim() || undefined, ...extra });
+  // Fileira de personagens um do lado do outro, com rolagem
+  // lateral e setas quando não cabem todos (Yuri).
+  const queueRef = useRef<HTMLDivElement>(null);
+  const scrollQueue = (dir: number) =>
+    queueRef.current?.scrollBy({ left: dir * 480, behavior: "smooth" });
 
   return (
-    <section ref={sceneRef} aria-label="Cena de interrogação" className="interrogation-scene mt-3 scroll-mt-3 overflow-hidden rounded-3xl border-2 border-[#c9a227] bg-gradient-to-b from-[#1a1409] via-[#101a13] to-[#0b100d] shadow-[0_10px_36px_rgba(0,0,0,.55)]">
+    <section ref={sceneRef} aria-label="Cena de interrogação" className={`interrogation-scene mt-3 scroll-mt-3 overflow-hidden rounded-3xl border-2 border-[#c9a227] bg-gradient-to-b from-[#1a1409] via-[#101a13] to-[#0b100d] shadow-[0_10px_36px_rgba(0,0,0,.55)] ${!inter && !tv && me?.id === st.detectiveId ? "interrogation-choosing" : ""}`}>
       <div className="flex flex-wrap items-center gap-2 border-b border-[#c9a227]/40 px-3 py-2">
         <h2 className={`font-display font-black tracking-wide text-[#ffd94d] ${tv ? "text-3xl" : "text-lg"}`}>🕵️ SALA DE INTERROGAÇÃO</h2>
         <span className={`rounded-full bg-[#241a08] px-2.5 py-0.5 font-display font-bold text-[#efe3c8] ${tv ? "text-lg" : "text-sm"}`}>
@@ -2751,7 +2789,7 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
       </div>
 
       <div className={`flex gap-3 px-3 pt-3 ${tv ? "items-start" : ""}`}>
-        <div className="detective-portrait-wrap shrink-0 text-center">
+        <div data-lb="interrogacao:detetive" className="detective-portrait-wrap shrink-0 text-center">
           <DetectiveFigure color={det?.color} falseDetective={falseDet} className={tv ? "w-80" : "w-[196px]"} />
           {inter && aggression >= 2 && (
             <span aria-hidden className="detective-point">👉</span>
@@ -2769,7 +2807,7 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
 
         <div className="min-w-0 flex-1">
           {/* speech bubble: the Detective looking at the suspect, asking */}
-          <div className="relative rounded-2xl bg-[#f5ecd2] px-3.5 py-3 text-[#241a08] shadow-lg">
+          <div data-lb="interrogacao:balao" className="relative rounded-2xl bg-[#f5ecd2] px-3.5 py-3 text-[#241a08] shadow-lg">
             <span aria-hidden className="absolute -left-2 top-8 h-4 w-4 rotate-45 bg-[#f5ecd2]" />
             {inter && target ? (
               <>
@@ -2824,7 +2862,7 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
           )}
           <div className="flex flex-wrap justify-center gap-2.5">
             {inter.cards.map((c: S) => (
-              <div key={c.uid} className="layout-detective-card detective-green-card card-flip-in w-full max-w-sm p-3.5 text-center shadow-xl">
+              <div key={c.uid} data-lb="interrogacao:cartaVerde" className="layout-detective-card detective-green-card card-flip-in w-full max-w-sm p-3.5 text-center shadow-xl">
                 <p className="font-display text-[11px] font-black tracking-[.2em] text-[#7a5c14]">
                   🟩 CARTA VERDE DO BARALHO DO DETETIVE — VALENDO PARA {String(target?.name ?? "").toUpperCase()}{c.bonus ? " · CARTA EXTRA" : ""}
                 </p>
@@ -2845,7 +2883,7 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
           </p>
           <div className="mt-2 flex flex-wrap justify-center gap-2.5">
             {st.lastInterrogation.cards.map((c: S) => (
-              <div key={c.uid} className="layout-detective-card detective-green-card card-flip-in w-full max-w-sm p-3.5 text-center shadow-xl">
+              <div key={c.uid} data-lb="interrogacao:cartaVerde" className="layout-detective-card detective-green-card card-flip-in w-full max-w-sm p-3.5 text-center shadow-xl">
                 <p className="font-display text-[11px] font-black tracking-[.2em] text-[#7a5c14]">
                   🟩 CARTA VERDE DO BARALHO DO DETETIVE — VALEU PARA {String(st.lastInterrogation.answerName ?? "").toUpperCase()}{c.bonus ? " · CARTA EXTRA" : ""}
                 </p>
@@ -2858,32 +2896,49 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
         </div>
       )}
 
-      <div className="space-y-2.5 px-3 py-3">
+      <div data-lb="interrogacao:resposta" className="space-y-2.5 px-3 py-3">
         {!inter && !tv && me?.id === st.detectiveId && (
           <>
             <p className="text-[16px] leading-snug">
               🎩 Você interroga <strong>um por um</strong>. Toque em quem senta agora — ao interrogar,
               você puxa <strong>1 carta nova do topo do baralho embaralhado</strong> para esse jogador, sem escolher qual vem.
             </p>
-            <div className="grid gap-2">
-              {queue.map((p: S) => (
-                <button key={p.id} type="button" disabled={busy}
-                  aria-label={`Interrogar ${p.name}, ${p.personality}`}
-                  onClick={() => doAct("interrogate", { targetId: p.id })}
-                  className="flex items-center gap-2.5 rounded-2xl border-2 bg-[var(--surface)] px-3 py-2.5 text-left disabled:opacity-40"
-                  style={{ borderColor: p.color }}>
-                  <PawnFigure color={p.color} letter={p.name.slice(0, 1).toUpperCase()} className="h-10 shrink-0" />
-                  <span className="min-w-0 flex-1 leading-tight">
-                    <strong className="block truncate text-[17px]">Interrogar {p.name}</strong>
-                    <span className="block truncate text-[14px] italic text-[var(--dim)]">
-                      {personalityLabel(p)} · ⭐ {p.cred} · {st.rooms[p.room]}
-                      {p.interrogateNext ? " · pediu para ser interrogado" : ""}
+            <div className="interrogation-queue-wrap">
+              {queue.length > 3 && (
+                <button type="button" className="interrogation-queue-arrow"
+                  aria-label="Ver personagens anteriores da fileira"
+                  onClick={() => scrollQueue(-1)}>‹</button>
+              )}
+              <div ref={queueRef} className="interrogation-queue"
+                aria-label="Personagens para interrogar, um do lado do outro">
+                {queue.map((p: S) => (
+                  <button key={p.id} type="button" disabled={busy}
+                    aria-label={`Interrogar ${p.name}, ${p.personality}, credibilidade ${p.cred}`}
+                    onClick={() => doAct("interrogate", { targetId: p.id })}
+                    className="interrogation-queue-btn disabled:opacity-40"
+                    style={{ borderColor: p.color }}>
+                    <CharacterFace player={p} mood="neutro" size={68} />
+                    <span className="interrogation-queue-text">
+                      <strong>{p.name}</strong>
+                      <small className="queue-personality">{personalityLabel(p)}</small>
+                      <small className="queue-cred-room">
+                        <span className="queue-cred">⭐ {p.cred}</span> · {st.rooms[p.room]}
+                        {p.interrogateNext ? " · pediu para ser interrogado" : ""}
+                      </small>
+                      <span className="queue-cta" aria-hidden>🪑 Interrogar</span>
                     </span>
-                  </span>
-                  <span aria-hidden className="text-xl">🪑</span>
-                </button>
-              ))}
+                  </button>
+                ))}
+              </div>
+              {queue.length > 3 && (
+                <button type="button" className="interrogation-queue-arrow"
+                  aria-label="Ver mais personagens da fileira"
+                  onClick={() => scrollQueue(1)}>›</button>
+              )}
             </div>
+            {queue.length > 2 && (
+              <p className="interrogation-queue-hint">Personagens um do lado do outro — arraste para o lado{queue.length > 3 ? " ou toque nas setas" : ""} para ver todos →</p>
+            )}
           </>
         )}
         {!inter && (tv || me?.id !== st.detectiveId) && (
@@ -3145,7 +3200,7 @@ function IdentityStrip({ st, identityOpen, setIdentityOpen }: S) {
   return (
     <button type="button" aria-label={identityOpen ? "Esconder minha identidade" : "Ver minha identidade secreta"}
       onClick={() => setIdentityOpen(!identityOpen)}
-      className="layout-identity-card identity-strip w-full px-3 py-1.5 text-left">
+      data-lb="conversa:identidade" className="layout-identity-card identity-strip w-full px-3 py-1.5 text-left">
       <span className="block font-display text-[10px] font-bold tracking-[.2em] text-[var(--accent)]">SUA IDENTIDADE SECRETA {identityOpen ? "(toque para esconder)" : "(toque para ver — só você)"}</span>
       <span className="block truncate text-[15px] font-bold leading-tight">
         {identityOpen ? `${ROLE_LABEL[me.role] ?? me.role}${me.accomplice && me.role !== "assassino" ? " + 🤝 Cúmplice" : me.accomplice ? " (também Cúmplice)" : ""}` : "🎭 Identidade"}
@@ -3158,6 +3213,12 @@ function BottomStrip({ st, selIdx, onSelect, showCharacter, identityOpen, setIde
   const me = st.me;
   const discarding = st.phase === "descarte" && st.actorId === me.id;
   const myPlayer = st.players.find((x: S) => x.id === me.id);
+  // Dado grande da faixa de baixo (desenho do Yuri): último
+  // lançamento, nome e número, "força do lançamento do dado".
+  const diceRolls: S[] = st.lastDice?.rolls ?? [];
+  const diceRoll = diceRolls.length
+    ? diceRolls.reduce((a: S, b: S) => (b.value > a.value ? b : a))
+    : null;
   return (
     <section aria-label="Personagem, provas e minhas cartas" className="bottom-strip">
       <div className="bottom-character">
@@ -3209,6 +3270,14 @@ function BottomStrip({ st, selIdx, onSelect, showCharacter, identityOpen, setIde
             <p className="my-cards-empty">Mão vazia — você compra no fim da rodada.</p>
           )}
         </div>
+      </div>
+      <div className={`bottom-dice ${diceRoll ? "" : "bottom-dice-waiting"}`} role="status"
+        aria-label={diceRoll ? `Dado: ${diceRoll.name} tirou ${diceRoll.value}, força do lançamento do dado` : "Dado: aguardando o lançamento"}>
+        <Die value={diceRoll?.value ?? 5} size={110} />
+        <p>
+          <strong>{diceRoll ? `${diceRoll.name}: ${diceRoll.value}` : "Dado"}</strong>
+          <span>{diceRoll ? "força do lançamento do dado" : "aguardando lançamento"}</span>
+        </p>
       </div>
     </section>
   );
@@ -3457,7 +3526,7 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit }: S) {
     <div className="card-scene fixed inset-0 z-40" role="dialog" aria-modal="true"
       aria-label={`Evento: ${ev.name}. ${ev.text}`}>
       <div className="card-scene-center">
-        <div className="layout-event-card card-scene-card card-flip-in">
+        <div data-lb="evento:carta" className="layout-event-card card-scene-card card-flip-in">
           <p className="card-scene-kind">
             {ev.forVoting ? "🎩 Evento da votação" : `🎴 Evento · puxado por ${ev.byName}`}
           </p>
@@ -3486,7 +3555,7 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit }: S) {
           </div>
         </div>
         {/* O OK só aparece depois da explicação — pequeno. */}
-        <div className="card-scene-actions" aria-hidden={stage !== "ok"}>
+        <div data-lb="evento:botoes" className="card-scene-actions" aria-hidden={stage !== "ok"}>
           {stage === "ok" && (
             <>
               <button type="button" onClick={canAck ? onAck : onClose}
@@ -3534,7 +3603,7 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
       <main className={`tv-main mx-auto grid max-w-[1600px] gap-4 px-4 pb-6 pt-3 ${interrogating ? "tv-main-interrogating" : ""}`}>
-        <div className="tv-board-col">
+        <div data-lb="tv:mapa" className="tv-board-col">
           {st.phase === "lobby" ? (
             <div className="tv-lobby relative overflow-hidden rounded-2xl border border-[var(--border)]">
               <MansionBoardArt slice rooms={st.roomDefs} className="max-h-[80vh] w-full" />
@@ -3558,7 +3627,7 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
             <Board st={st} onMove={() => {}} tv holdPawnAnim={!!(eventOpen || diceOpen || sceneOpen)} />
           </div>
         )}
-        <aside className="tv-aside space-y-3">
+        <aside data-lb="tv:painel" className="tv-aside space-y-3">
           <header className="tv-header flex flex-wrap items-center gap-2">
             <span className="font-display text-xl font-black tracking-wide">📺 TELA DA MESA · {code}</span>
             <SceneAudioControls sceneAudio={sceneAudio} music={music} onExit={leave} />

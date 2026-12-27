@@ -41,6 +41,11 @@ export const DEFAULT_LAYOUT: S = {
     header: { x: 0, y: 0 }, board: { x: 0, y: 0 },
     action: { x: 0, y: 0 }, side: { x: 0, y: 0 },
   },
+  // Blocos de cada etapa, separados (Yuri: clicar com o mouse,
+  // arrastar para mover e puxar o canto para mudar o tamanho,
+  // separado por todas as etapas): posição x/y e tamanho sx/sy
+  // de cada bloco, por tela. Mexer numa etapa não mexe nas outras.
+  blocks: {},
   textScale: 1,
   buttonScale: 1,
   radius: 14,
@@ -110,6 +115,64 @@ const colorOr = (v: S, fallback: string) => (isColor(v) ? v : fallback);
 const textOr = (v: S, fallback: string, max = 60) =>
   typeof v === "string" ? v.slice(0, max) : fallback;
 
+// Blocos clicáveis de cada etapa do Modo Desenvolvedor Visual.
+// Cada bloco existe na prévia do editor (arrastar/redimensionar
+// com mouse ou dedo) e na tela de verdade do jogo (data-lb),
+// com posição e tamanho próprios, salvos no layout.
+export const LAYOUT_BLOCKS: Record<string, [string, string][]> = {
+  partida: [
+    ["header", "Cabeçalho e botões"], ["board", "Mapa"],
+    ["action", "Ação da vez e credibilidade"], ["bottom", "Provas e minhas cartas"],
+    ["cardfull", "Carta inteira"],
+  ],
+  inicial: [
+    ["arte", "Arte e título"], ["formulario", "Nome e criar mesa"],
+    ["botoes", "Código e botões"],
+  ],
+  sala: [
+    ["codigo", "Código da mesa"], ["acoes", "Links e iniciar"],
+    ["jogadores", "Quem está na mesa"],
+  ],
+  evento: [["carta", "Carta de Evento"], ["botoes", "Botões do Evento"]],
+  dado: [["dados", "Dados"], ["texto", "Texto do resultado"], ["acoes", "Botões do dado"]],
+  interrogacao: [
+    ["detetive", "Detetive"], ["balao", "Pergunta"],
+    ["cartaVerde", "Carta verde"], ["resposta", "Resposta e escolha"],
+  ],
+  votacao: [["fileira", "Jogadores e credibilidade"], ["painel", "Painel de voto"]],
+  conversa: [
+    ["conversa", "Bate-papo da história"], ["menu", "Menu da mesa"],
+    ["identidade", "Identidade secreta"],
+  ],
+  tv: [["mapa", "Mapa da TV"], ["painel", "Painel da TV"]],
+  casas: [["campo", "Campo de casas"]],
+  comodos: [["campo", "Campo de cômodos"]],
+};
+export const blockLabel = (screen: string, block: string) =>
+  LAYOUT_BLOCKS[screen]?.find(([id]) => id === block)?.[1] ?? block;
+const defaultBlock = () => ({ x: 0, y: 0, sx: 1, sy: 1 });
+function normalizeBlocks(raw: S, offsets: S): S {
+  const r = raw && typeof raw === "object" ? raw : {};
+  const out: S = {};
+  for (const [screen, blocks] of Object.entries(LAYOUT_BLOCKS)) {
+    out[screen] = {};
+    for (const [block] of blocks) {
+      const v = r[screen]?.[block] ?? {};
+      // Layout antigo guardava só deslocamentos da partida.
+      const old = screen === "partida" ? offsets?.[block === "action" ? "side" : block] : null;
+      out[screen][block] = {
+        x: clamp(Number(v.x ?? old?.x ?? 0), -500, 500),
+        y: clamp(Number(v.y ?? old?.y ?? 0), -400, 400),
+        sx: clamp(Number(v.sx ?? 1), 0.45, 1.9),
+        sy: clamp(Number(v.sy ?? 1), 0.45, 1.9),
+      };
+    }
+  }
+  return out;
+}
+export const layoutBlockValue = (cfg: S, screen: string, block: string): S =>
+  cfg?.blocks?.[screen]?.[block] ?? defaultBlock();
+
 function normalizeCard(raw: S, d: S): S {
   const r = raw && typeof raw === "object" ? raw : {};
   return {
@@ -170,6 +233,7 @@ export function normalizeLayout(raw: S): S {
       header: oneOffset(off.header), board: oneOffset(off.board),
       action: oneOffset(off.action), side: oneOffset(off.side),
     },
+    blocks: normalizeBlocks(r.blocks, off),
     textScale: clamp(Number(r.textScale ?? 1), 0.8, 1.35),
     buttonScale: clamp(Number(r.buttonScale ?? 1), 0.8, 1.5),
     radius: clamp(Number(r.radius ?? d.radius), 0, 30),
@@ -249,7 +313,7 @@ const luminance = (hex: string) => {
 // conversa, biografia, regras, menu e TV) lê daqui.
 export function layoutStyle(cfg: S): CSSProperties {
   const c = cfg.colors;
-  return {
+  const style: S = {
     "--bg": c.bg, "--surface": c.surface, "--surface2": c.surface2,
     "--text": c.text, "--dim": c.dim, "--border": c.border,
     "--accent": c.accent, "--emerald": c.emerald, "--blood": c.blood,
@@ -283,7 +347,19 @@ export function layoutStyle(cfg: S): CSSProperties {
     "--clue-color": cfg.house.clueColor, "--house-width": String(cfg.house.width), "--house-radius": `${cfg.house.radius}%`,
     "--pawn-outline": cfg.pawn.outline, "--pawn-outline-w": String(cfg.pawn.outlineWidth),
     "--board-border": cfg.board.border, "--board-radius": `${cfg.board.radius}px`, "--board-border-w": `${cfg.board.borderWidth}px`,
-  } as CSSProperties;
+  };
+  // Posição/tamanho de cada bloco de cada etapa: a tela de
+  // verdade (data-lb) e a prévia do editor leem daqui.
+  for (const [screen, blocks] of Object.entries(LAYOUT_BLOCKS)) {
+    for (const [block] of blocks) {
+      const v = layoutBlockValue(cfg, screen, block);
+      style[`--lb-${screen}-${block}-x`] = `${v.x}px`;
+      style[`--lb-${screen}-${block}-y`] = `${v.y}px`;
+      style[`--lb-${screen}-${block}-sx`] = String(v.sx);
+      style[`--lb-${screen}-${block}-sy`] = String(v.sy);
+    }
+  }
+  return style as CSSProperties;
 }
 
 export function layoutClasses(cfg: S): string {
@@ -295,11 +371,6 @@ export function layoutClasses(cfg: S): string {
   ].filter(Boolean).join(" ");
 }
 
-export function blockOffsetStyle(cfg: S, block: string): CSSProperties | undefined {
-  const o = cfg.offsets?.[block];
-  if (!o || (!o.x && !o.y)) return undefined;
-  return { transform: `translate(${o.x}px, ${o.y}px)` };
-}
 
 // ----------------------------------------------------------------
 // O editor em si. Prévia ao vivo de cada tela à esquerda (clicar,
@@ -321,10 +392,6 @@ const SCREENS = [
   { id: "conversa", label: "💬 Conversa/Menu" },
   { id: "tv", label: "📺 TV" },
 ] as const;
-
-const BLOCK_LABEL: Record<string, string> = {
-  header: "Cabeçalho e botões", board: "Mapa", action: "Ação da vez", side: "Credibilidade e mão",
-};
 
 export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
   const [screen, setScreen] = useState<string>("partida");
@@ -400,13 +467,15 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
     const cv = canvasRef.current;
     if (!cv) return { x: 0, y: 0 };
     const rect = cv.getBoundingClientRect();
-    const rotated = !!cv.closest(".forced-landscape-shell");
-    // Girado 90°: o x local desce na tela e o y local vai para a esquerda.
-    const lx = rotated ? e.clientY - rect.top : e.clientX - rect.left;
-    const ly = rotated ? rect.right - e.clientX : e.clientY - rect.top;
+    const rotated = (cv.closest(".stage") as HTMLElement | null)?.dataset.stagePortrait === "1";
+    // Palco girado 90° no telefone em pé: o x local desce na tela
+    // e o y local vai para a esquerda. Frações do retângulo visível
+    // valem em qualquer escala do palco.
     return {
-      x: clamp(lx / Math.max(cv.clientWidth, 1), 0, 1),
-      y: clamp(ly / Math.max(cv.clientHeight, 1), 0, 1),
+      x: clamp(rotated ? (e.clientY - rect.top) / Math.max(rect.height, 1)
+        : (e.clientX - rect.left) / Math.max(rect.width, 1), 0, 1),
+      y: clamp(rotated ? (rect.right - e.clientX) / Math.max(rect.width, 1)
+        : (e.clientY - rect.top) / Math.max(rect.height, 1), 0, 1),
     };
   };
   const brushDown = (e: ReactPointerEvent) => {
@@ -593,7 +662,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
   const houseDragDoneRef = useRef(0);
   const houseCellFromEvent = (e: ReactPointerEvent, el: HTMLElement) => {
     const rect = el.getBoundingClientRect();
-    const rotated = !!el.closest(".forced-landscape-shell");
+    const rotated = (el.closest(".stage") as HTMLElement | null)?.dataset.stagePortrait === "1";
     const lx = rotated ? e.clientY - rect.top : e.clientX - rect.left;
     const ly = rotated ? rect.right - e.clientX : e.clientY - rect.top;
     const w = rotated ? rect.height : rect.width;
@@ -657,6 +726,11 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
                   : `Quadrado vazio em ${roomLabel}, coluna ${c + 1}, linha ${r + 1}`}
               aria-pressed={selHouse === key}
               onClick={() => { if (Date.now() - houseDragDoneRef.current > 350) houseTap(c, r); }}
+              onKeyDown={(e) => {
+                const d: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+                const mv = d[e.key];
+                if (mv) { e.preventDefault(); moveSelectedHouse(mv[0], mv[1]); }
+              }}
               className={`house-editor-cell ${house ? (house.off ? "is-off" : "is-on") : soleira ? "is-soleira" : "is-empty"} ${selHouse === key ? "is-selected" : ""}`}>
               {house?.off ? "✕" : soleira && !house ? "↔" : houseTool === "adicionar" && !house ? "+" : ""}
             </button>
@@ -720,10 +794,26 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
       `${d.name} removido da casa: sai do desenho, das provas, do crime e do caminho. Toque em Salvar layout para valer no jogo.`);
   };
   const roomDragRef = useRef<S>(null);
+  const roomResizeRef = useRef<S>(null);
   const roomDragDoneRef = useRef(0);
   const previewComodos = (
     <div className="house-editor-board" style={{ aspectRatio: String(MAP_ASPECT) }}
+      onPointerMove={(e) => {
+        const rz = roomResizeRef.current;
+        if (!rz) return;
+        const cell = houseCellFromEvent(e, e.currentTarget as HTMLElement);
+        if (!cell) return;
+        resizeRoom(rz.room, {
+          w: Math.min(14, Math.max(2.5, Math.round((rz.w + cell.c - rz.c) * 10) / 10)),
+          h: Math.min(10, Math.max(2.5, Math.round((rz.h + cell.r - rz.r) * 10) / 10)),
+        });
+      }}
       onPointerUp={(e) => {
+        if (roomResizeRef.current) {
+          roomResizeRef.current = null;
+          roomDragDoneRef.current = Date.now();
+          return;
+        }
         const from = roomDragRef.current;
         roomDragRef.current = null;
         if (!from) return;
@@ -753,6 +843,18 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
             width: `${(d.w / 24) * 100}%`, height: `${(d.h / 15) * 100}%`,
           }}>
           <span className="room-editor-label">{d.removed ? `✕ ${d.name} (removido)` : d.name}</span>
+          {selRoom === i && !d.removed && (
+            <span className="layout-editor-handle" aria-hidden
+              title={`Arraste para mudar o tamanho de ${d.name}`}
+              style={{ touchAction: "none" }}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const board = (e.currentTarget as HTMLElement).closest(".house-editor-board") as HTMLElement;
+                const cell = board ? houseCellFromEvent(e, board) : null;
+                if (cell) roomResizeRef.current = { room: i, c: cell.c, r: cell.r, w: d.w, h: d.h };
+              }}>⤡</span>
+          )}
         </button>
       ))}
     </div>
@@ -804,33 +906,134 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
   const fs = (px: number) => Math.round(px * cfg.textScale);
   const btnPad = `${Math.round(7 * cfg.buttonScale)}px ${Math.round(12 * cfg.buttonScale)}px`;
 
-  const blockBox = (block: string, area: string, content: S, extra: S = {}) => (
-    <div key={block}
-      role="button" aria-label={`Bloco ${BLOCK_LABEL[block]}`}
-      tabIndex={0}
-      onClick={() => setSelected(block)}
-      className="layout-editor-block"
-      style={{
-        gridArea: area, position: "relative",
-        outline: selected === block ? "3px solid var(--accent)" : "1px dashed color-mix(in srgb, var(--accent) 45%, transparent)",
-        outlineOffset: 2, borderRadius: cfg.radius, minHeight: 0, minWidth: 0, overflow: "hidden",
-        ...extra,
-      }}>
-      <span className="layout-editor-chip">{BLOCK_LABEL[block]}</span>
-      {content}
-    </div>
-  );
+  // ---- Blocos de cada etapa: clicar seleciona, arrastar com o
+  // mouse (ou o dedo) move, puxar o canto ⤡ muda o tamanho.
+  // Separado por etapa: cada tela guarda os seus blocos.
+  const blockDragRef = useRef<S>(null);
+  const blockValue = (screenId: string, block: string) => layoutBlockValue(cfg, screenId, block);
+  const setBlock = (screenId: string, block: string, patch: S) => set({
+    blocks: {
+      ...cfg.blocks,
+      [screenId]: { ...cfg.blocks?.[screenId], [block]: { ...blockValue(screenId, block), ...patch } },
+    },
+  });
+  const startBlockDrag = (e: ReactPointerEvent, screenId: string, block: string, mode: "move" | "resize") => {
+    if (brushOn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setSelected(block);
+    if (screenId !== "casas" && screenId !== "comodos") setTab("blocos");
+    const el = (e.currentTarget as HTMLElement).closest(".layout-editor-block") as HTMLElement | null;
+    if (!el) return;
+    el.focus?.();
+    const rect = el.getBoundingClientRect();
+    const rotated = (el.closest(".stage") as HTMLElement | null)?.dataset.stagePortrait === "1"
+      || !!el.closest(".forced-landscape-shell");
+    const scale = (rotated ? rect.height / Math.max(el.offsetWidth, 1)
+      : rect.width / Math.max(el.offsetWidth, 1)) || 1;
+    blockDragRef.current = {
+      screen: screenId, block, mode,
+      startX: e.clientX, startY: e.clientY,
+      start: { ...blockValue(screenId, block) },
+      w: Math.max(el.offsetWidth, 1), h: Math.max(el.offsetHeight, 1),
+      rotated, scale, moved: false,
+    };
+    try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch { /* mouse sem captura: move/up no bloco */ }
+  };
+  const moveBlockDrag = (e: ReactPointerEvent) => {
+    const drag = blockDragRef.current;
+    if (!drag) return;
+    const rawX = e.clientX - drag.startX;
+    const rawY = e.clientY - drag.startY;
+    // Palco girado no telefone em pé: o x local desce na tela e
+    // o y local vai para a esquerda (mesma regra do pincel).
+    const dx = (drag.rotated ? rawY : rawX) / drag.scale;
+    const dy = (drag.rotated ? -rawX : rawY) / drag.scale;
+    if (Math.abs(dx) + Math.abs(dy) > 1) drag.moved = true;
+    if (drag.mode === "move") {
+      setBlock(drag.screen, drag.block, {
+        x: clamp(Math.round(drag.start.x + dx), -500, 500),
+        y: clamp(Math.round(drag.start.y + dy), -400, 400),
+      });
+    } else {
+      setBlock(drag.screen, drag.block, {
+        sx: clamp(drag.start.sx + dx / drag.w, 0.45, 1.9),
+        sy: clamp(drag.start.sy + dy / drag.h, 0.45, 1.9),
+      });
+    }
+  };
+  const endBlockDrag = () => {
+    const drag = blockDragRef.current;
+    blockDragRef.current = null;
+    if (drag?.moved) {
+      setMsg(drag.mode === "move"
+        ? `🧩 Bloco "${blockLabel(drag.screen, drag.block)}" movido nesta etapa. Toque em 💾 Salvar layout para valer no jogo.`
+        : `🧩 Tamanho do bloco "${blockLabel(drag.screen, drag.block)}" mudado nesta etapa. Toque em 💾 Salvar layout para valer no jogo.`);
+    }
+  };
+  const stageBlock = (screenId: string, block: string, content: S, extra: S = {}, opts: S = {}) => {
+    const label = blockLabel(screenId, block);
+    const isSel = screen === screenId && selected === block;
+    return (
+      <div key={`${screenId}-${block}`}
+        data-lb={`${screenId}:${block}`}
+        data-layout-block={`${screenId}:${block}`}
+        aria-label={`Bloco ${label}: clique para selecionar, arraste para mover, puxe o canto para mudar o tamanho`}
+        tabIndex={0}
+        onPointerDown={opts.dragVia === "chip" ? undefined : (e) => startBlockDrag(e, screenId, block, "move")}
+        onPointerMove={moveBlockDrag}
+        onPointerUp={endBlockDrag}
+        onPointerCancel={endBlockDrag}
+        onClick={(e) => { if (opts.dragVia !== "chip") e.stopPropagation(); }}
+        onKeyDown={(e) => {
+          const step = e.shiftKey ? 20 : 4;
+          const v = blockValue(screenId, block);
+          if (e.altKey && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+            e.preventDefault(); setSelected(block);
+            setBlock(screenId, block, { sx: clamp(v.sx + (e.key === "ArrowRight" ? 0.05 : -0.05), 0.45, 1.9) });
+          } else if (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+            e.preventDefault(); setSelected(block);
+            setBlock(screenId, block, { sy: clamp(v.sy + (e.key === "ArrowDown" ? 0.05 : -0.05), 0.45, 1.9) });
+          } else if (e.key.startsWith("Arrow")) {
+            e.preventDefault(); setSelected(block);
+            setBlock(screenId, block, {
+              x: clamp(v.x + (e.key === "ArrowRight" ? step : e.key === "ArrowLeft" ? -step : 0), -500, 500),
+              y: clamp(v.y + (e.key === "ArrowDown" ? step : e.key === "ArrowUp" ? -step : 0), -400, 400),
+            });
+          }
+        }}
+        className="layout-editor-block"
+        style={{
+          position: "relative",
+          outline: isSel ? "3px solid var(--accent)" : "1px dashed color-mix(in srgb, var(--accent) 45%, transparent)",
+          outlineOffset: 2, borderRadius: cfg.radius, minHeight: 0, minWidth: 0,
+          cursor: opts.dragVia === "chip" ? undefined : "grab",
+          touchAction: "none", zIndex: isSel ? 4 : 1,
+          ...extra,
+        }}>
+        <span className="layout-editor-chip"
+          style={opts.dragVia === "chip" ? { pointerEvents: "auto", cursor: "grab", touchAction: "none" } : undefined}
+          onPointerDown={opts.dragVia === "chip" ? (e) => startBlockDrag(e, screenId, block, "move") : undefined}>
+          {label}{opts.dragVia === "chip" ? " ✋" : ""}
+        </span>
+        {content}
+        <button type="button" className="layout-editor-handle"
+          aria-label={`Mudar o tamanho do bloco ${label}: arraste com o mouse`}
+          title={`Arraste para mudar o tamanho de ${label}`}
+          style={{ touchAction: "none" }}
+          onPointerDown={(e) => startBlockDrag(e, screenId, block, "resize")}
+          onPointerMove={moveBlockDrag}
+          onPointerUp={endBlockDrag}
+          onPointerCancel={endBlockDrag}
+          onClick={(e) => e.stopPropagation()}>
+          ⤡
+        </button>
+      </div>
+    );
+  };
+  const blockBox = (block: string, area: string, content: S, extra: S = {}) =>
+    stageBlock("partida", block, content, { gridArea: area, ...extra });
 
-  const miniCard = (name: string, text: string, kind = "[Ação/Resposta]") => (
-    <div className="layout-card" style={{
-      flex: 1, minWidth: 0, padding: 5, textAlign: "left",
-      transform: `scale(${(0.72 + cfg.handScale * 0.28) * cfg.card.scale})`, transformOrigin: "top left",
-    }}>
-      <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(10), lineHeight: 1.1 }}>{name}</p>
-      <p style={{ fontSize: fs(9), lineHeight: 1.12, marginTop: 2 }}>{text}</p>
-      <p style={{ fontSize: fs(8), fontWeight: 700, opacity: 0.7, marginTop: 3 }}>{kind}</p>
-    </div>
-  );
 
   const credRows = (
     <div style={{ display: "grid", gap: 4 }}>
@@ -851,11 +1054,24 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
     </div>
   );
 
+const dieMock = (value: number, size: number) => {
+    const pips: Record<number, number[]> = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+    return (
+      <div className="layout-die" style={{ width: size, height: size, display: "grid", gridTemplateColumns: "repeat(3,1fr)", gridTemplateRows: "repeat(3,1fr)", padding: size * 0.12 }}>
+        {Array.from({ length: 9 }, (_, i) => (
+          <span key={i} style={{ display: "grid", placeItems: "center" }}>
+            {(pips[value] ?? []).includes(i) && <span className="layout-die-pip" style={{ width: `${Math.round(78 * cfg.die.pipScale)}%`, height: `${Math.round(78 * cfg.die.pipScale)}%` }} />}
+          </span>
+        ))}
+      </div>
+    );
+  };
+
   const previewPartida = (
     <div style={{
       height: "100%", display: "grid", gap: 6, padding: 8,
-      gridTemplateColumns: "minmax(0,1.42fr) minmax(0,1fr)",
-      gridTemplateRows: "auto minmax(0,60fr) minmax(0,5fr) minmax(0,35fr)",
+      gridTemplateColumns: "minmax(0,76fr) minmax(0,24fr)",
+      gridTemplateRows: "auto minmax(0,43fr) minmax(0,22fr) minmax(0,35fr)",
       gridTemplateAreas: `"header header" "board right" "board cardfull" "bottom cardfull"`,
     }}>
       {blockBox("header", "header", (
@@ -883,7 +1099,8 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
           <div style={{ marginTop: 4 }}>{credRows}</div>
         </div>
       ))}
-      <div style={{ gridArea: "bottom", display: "flex", gap: 8, alignItems: "stretch", minHeight: 0 }}>
+      {stageBlock("partida", "bottom", (
+      <div style={{ display: "flex", gap: 8, alignItems: "stretch", minHeight: 0, height: "100%" }}>
         <span aria-hidden style={{ flex: "0 0 auto", width: 74, height: 74, alignSelf: "center", borderRadius: "50%", border: "3px solid var(--accent)", background: "radial-gradient(circle at 50% 35%, #2c2110, #120b05 78%)", display: "grid", placeItems: "center", fontSize: 34 }}>🎭</span>
         <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
           <p style={{ background: "linear-gradient(to right,#5c1611,#3d0f0c)", border: "2px solid #9e2b25", color: "#f6ddd6", borderRadius: 10, padding: "7px 10px", fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(11), letterSpacing: 2 }}>🔎 PROVAS</p>
@@ -896,8 +1113,17 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
             ))}
           </div>
         </div>
+        <div style={{ flex: "0 0 19%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 4, textAlign: "center" }}>
+          {dieMock(5, 96)}
+          <p style={{ lineHeight: 1.15 }}>
+            <strong style={{ display: "block", fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(16) }}>Yuri: 5</strong>
+            <span style={{ display: "block", color: "var(--dim)", fontSize: fs(11) }}>força do lançamento do dado</span>
+          </p>
+        </div>
       </div>
-      <div style={{ gridArea: "cardfull", display: "flex", alignItems: "center", gap: 4, background: "linear-gradient(to bottom,#14532d,#0b3520)", border: "2px solid #22c55e", borderRadius: 14, padding: 8, minHeight: 0 }}>
+      ), { gridArea: "bottom" })}
+      {stageBlock("partida", "cardfull", (
+      <div style={{ display: "flex", alignItems: "center", gap: 4, background: "radial-gradient(120% 70% at 50% 0%, rgba(74,222,128,.28), transparent 60%), linear-gradient(to bottom,#17653a,#0d4023 55%,#082b17)", border: "2px solid #2fbf71", borderRadius: 16, padding: 8, boxShadow: "inset 0 1px 0 rgba(255,255,255,.18), 0 10px 24px rgba(0,0,0,.45)", minHeight: 0, height: "100%" }}>
         <span aria-hidden style={{ color: "#4ade80", fontSize: 30, fontWeight: 900 }}>‹</span>
         <div className="layout-card" style={{ flex: 1, textAlign: "center", padding: "12px 10px", borderRadius: 12 }}>
           <p aria-hidden style={{ fontSize: fs(16) }}>⚔️🛡️</p>
@@ -906,12 +1132,14 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
         </div>
         <span aria-hidden style={{ color: "#4ade80", fontSize: 30, fontWeight: 900 }}>›</span>
       </div>
+      ), { gridArea: "cardfull" })}
     </div>
   );
 
   const previewInicial = (
     <div style={{ height: "100%", display: "grid", gridTemplateColumns: "1fr 1.1fr", gap: 10, padding: 10 }}>
-      <div style={{ position: "relative", borderRadius: cfg.radius, overflow: "hidden", minHeight: 140 }}>
+      {stageBlock("inicial", "arte", (
+      <div style={{ position: "relative", borderRadius: cfg.radius, overflow: "hidden", minHeight: 140, height: "100%" }}>
         <img src={images.mansao} alt="" draggable={false} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
         <div style={{ position: "absolute", insetInline: 0, bottom: 8, textAlign: "center", paddingInline: 8 }}>
           <p aria-hidden style={{ fontSize: fs(18) }}>🕯️</p>
@@ -919,12 +1147,19 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
           <p style={{ fontStyle: "italic", fontSize: fs(13), color: "var(--dim)" }}>{cfg.texts.subtitle}</p>
         </div>
       </div>
+      ))}
       <div style={{ alignSelf: "center", display: "grid", gap: 8 }}>
+        {stageBlock("inicial", "formulario", (
+        <div style={{ display: "grid", gap: 8 }}>
         <label style={{ display: "grid", gap: 3 }}>
           <span style={{ fontFamily: "var(--font-display)", fontSize: fs(11), letterSpacing: 2, color: "var(--accent)", fontWeight: 900 }}>SEU NOME</span>
           <span style={{ border: "1px solid var(--border)", background: "var(--surface)", borderRadius: cfg.radius, padding: "10px 12px", fontSize: fs(15) }}>Yuri</span>
         </label>
         <span style={{ textAlign: "center", background: "var(--accent)", color: "var(--on-accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(17) }}>{cfg.texts.create}</span>
+        </div>
+        ))}
+        {stageBlock("inicial", "botoes", (
+        <div style={{ display: "grid", gap: 8 }}>
         <div style={{ display: "flex", gap: 6 }}>
           <span style={{ flex: 1, textAlign: "center", border: "1px solid var(--border)", background: "var(--surface)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", letterSpacing: 3, fontSize: fs(13) }}>CÓDIGO</span>
           <span style={{ border: "1px solid var(--accent)", color: "var(--accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(13) }}>{cfg.texts.enter}</span>
@@ -934,6 +1169,8 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
             <span key={b} style={{ textAlign: "center", border: "1px solid var(--border)", background: "var(--surface)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 700, fontSize: fs(11) }}>{b}</span>
           ))}
         </div>
+        </div>
+        ))}
       </div>
     </div>
   );
@@ -941,6 +1178,8 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
   const previewSala = (
     <div style={{ height: "100%", display: "grid", gridTemplateColumns: "1.08fr .92fr", gap: 10, padding: 10 }}>
       <div style={{ display: "grid", gap: 7, alignContent: "start" }}>
+        {stageBlock("sala", "codigo", (
+        <div style={{ display: "grid", gap: 7 }}>
         <div style={{ position: "relative", borderRadius: cfg.radius, overflow: "hidden", height: 92 }}>
           <MansionBoardArt slice rooms={cfg.rooms} style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />
           <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,.45)", display: "grid", placeItems: "center", textAlign: "center" }}>
@@ -951,6 +1190,10 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
           </div>
         </div>
         <p style={{ textAlign: "center", fontSize: fs(14) }}><strong>2 na mesa</strong> — faltam 2 para começar (mínimo 4)</p>
+        </div>
+        ))}
+        {stageBlock("sala", "acoes", (
+        <div style={{ display: "grid", gap: 7 }}>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
           <span style={{ textAlign: "center", background: "var(--accent)", color: "var(--on-accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(13) }}>🔗 Copiar link da sala</span>
           <span style={{ textAlign: "center", border: "1px solid var(--emerald)", color: "#7fc8a4", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(13) }}>💬 WhatsApp</span>
@@ -961,7 +1204,10 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
           <span style={{ textAlign: "center", background: "var(--accent)", color: "var(--on-accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12) }}>▶️ Iniciar</span>
           <span style={{ textAlign: "center", border: "2px solid var(--accent)", color: "var(--accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12) }}>🤖 Completar</span>
         </div>
+        </div>
+        ))}
       </div>
+      {stageBlock("sala", "jogadores", (
       <div>
         <p style={{ fontFamily: "var(--font-display)", fontSize: fs(11), letterSpacing: 2, color: "var(--accent)", fontWeight: 900 }}>NA MESA (2/8)</p>
         <div style={{ display: "grid", gap: 6, marginTop: 6 }}>
@@ -973,12 +1219,14 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
           ))}
         </div>
       </div>
+      ))}
     </div>
   );
 
   const previewEvento = (
     <div style={{ height: "100%", display: "grid", placeItems: "center", padding: 12, background: "radial-gradient(ellipse at center, #101a13, #040605 78%)" }}>
       <div style={{ width: "min(400px, 92%)", textAlign: "center" }}>
+        {stageBlock("evento", "carta", (
         <div className="layout-event-card" style={{ padding: "20px 22px" }}>
           <p style={{ fontFamily: "var(--font-display)", fontSize: fs(10), letterSpacing: 3, fontWeight: 700, opacity: 0.75 }}>🎴 EVENTO · PUXADO POR RAFAEL</p>
           <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(30), lineHeight: 1.08, marginTop: 6 }}>Voto de Confiança</p>
@@ -989,39 +1237,42 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
             Antes: −1 de Credibilidade · −1 de Credibilidade
           </p>
         </div>
+        ))}
+        {stageBlock("evento", "botoes", (
         <div style={{ display: "flex", gap: 14, marginTop: 14, alignItems: "center", justifyContent: "center" }}>
           <span style={{ background: "var(--accent)", color: "var(--on-accent)", borderRadius: 999, padding: "8px 22px", fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(13) }}>OK — todos viram</span>
           <span style={{ color: "var(--dim)", fontSize: fs(12), textDecoration: "underline" }}>sair</span>
         </div>
+        ))}
       </div>
     </div>
   );
 
-  const dieMock = (value: number, size: number) => {
-    const pips: Record<number, number[]> = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
-    return (
-      <div className="layout-die" style={{ width: size, height: size, display: "grid", gridTemplateColumns: "repeat(3,1fr)", gridTemplateRows: "repeat(3,1fr)", padding: size * 0.12 }}>
-        {Array.from({ length: 9 }, (_, i) => (
-          <span key={i} style={{ display: "grid", placeItems: "center" }}>
-            {(pips[value] ?? []).includes(i) && <span className="layout-die-pip" style={{ width: `${Math.round(78 * cfg.die.pipScale)}%`, height: `${Math.round(78 * cfg.die.pipScale)}%` }} />}
-          </span>
-        ))}
-      </div>
-    );
-  };
 
   const previewDado = (
     <div style={{ height: "100%", display: "grid", placeItems: "center", padding: 12, textAlign: "center",
       background: `color-mix(in srgb, ${cfg.die.sceneBg} ${cfg.die.sceneOpacity}%, transparent)` }}>
       <div>
+        {stageBlock("dado", "dados", (
+        <div>
         <p style={{ fontFamily: "var(--font-display)", fontSize: fs(12), letterSpacing: 3, color: "var(--accent)", fontWeight: 900 }}>🎲 DADOS DA MESA</p>
         <div style={{ display: "flex", gap: cfg.die.gap, justifyContent: "center", marginTop: 14,
           transform: `translate(${cfg.die.x}px, ${cfg.die.y}px)` }}>
           <div>{dieMock(5, Math.round(92 * cfg.die.size))}<p style={{ marginTop: 6, fontSize: fs(14) }}>Yuri: 5</p></div>
           <div>{dieMock(2, Math.round(92 * cfg.die.size))}<p style={{ marginTop: 6, fontSize: fs(14) }}>Helena: 2</p></div>
         </div>
+        </div>
+        ))}
+        {stageBlock("dado", "texto", (
+        <div>
         <p style={{ fontStyle: "italic", fontSize: fs(15), marginTop: 12 }}>Yuri tirou o maior dado e começa a rodada.</p>
+        </div>
+        ))}
+        {stageBlock("dado", "acoes", (
+        <div>
         <span style={{ display: "inline-block", marginTop: 12, background: "var(--accent)", color: "var(--on-accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(14) }}>OK</span>
+        </div>
+        ))}
       </div>
     </div>
   );
@@ -1031,34 +1282,54 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
       <div style={{ border: "2px solid var(--event-border)", borderRadius: cfg.radius + 6, background: "linear-gradient(var(--event-bg1), var(--event-bg2))", padding: 10, height: "100%", overflow: "hidden" }}>
         <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(16), color: "var(--house-color)" }}>🕵️ SALA DE INTERROGAÇÃO</p>
         <div style={{ display: "flex", gap: 12, marginTop: 8 }}>
+          {stageBlock("interrogacao", "detetive", (
           <div style={{ textAlign: "center", flexShrink: 0 }}>
             <img src={images.detetive} alt="" draggable={false} style={{ width: 104, height: 130, objectFit: "cover", borderRadius: cfg.radius }} />
             <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(13), marginTop: 4 }}>Yuri</p>
             <p style={{ fontSize: fs(11), color: "var(--dim)" }}>🕵️ O Detetive</p>
           </div>
+          ), { flexShrink: 0 })}
           <div style={{ flex: 1, minWidth: 0 }}>
+            {stageBlock("interrogacao", "balao", (
             <div style={{ background: "var(--card-bg1)", color: "var(--card-text)", borderRadius: cfg.card.radius, padding: "10px 12px" }}>
               <p style={{ fontFamily: "var(--font-display)", fontSize: fs(10), letterSpacing: 2, fontWeight: 900, opacity: 0.75 }}>OLHANDO PARA HELENA · A VIÚVA ELEGANTE</p>
               <p style={{ fontWeight: 600, fontSize: fs(16), lineHeight: 1.25, marginTop: 3 }}>“Onde você estava quando a luz apagou na Biblioteca?”</p>
             </div>
+            ))}
+            {stageBlock("interrogacao", "cartaVerde", (
             <div className="layout-detective-card" style={{ marginTop: 10, padding: "10px 14px", textAlign: "center" }}>
               <p style={{ fontFamily: "var(--font-display)", fontSize: fs(10), letterSpacing: 2, fontWeight: 900, opacity: 0.75 }}>🟩 CARTA VERDE DO BARALHO DO DETETIVE — VALENDO</p>
               <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(20) }}>Pergunta Direta</p>
               <p style={{ fontSize: fs(13) }}>Responda sem rodeio ou perca 1 de credibilidade.</p>
             </div>
+            ))}
           </div>
         </div>
+        {stageBlock("interrogacao", "resposta", (
+        <div style={{ marginTop: 10, borderTop: "1px solid var(--border)", paddingTop: 8 }}>
+          <p style={{ fontSize: fs(13), fontWeight: 700 }}>🎩 Toque em quem senta agora — personagens um do lado do outro:</p>
+          <div style={{ display: "flex", gap: 6, marginTop: 6, overflow: "hidden" }}>
+            {["Helena ⭐2", "Rafael ⭐4", "Big3 ⭐6"].map((n) => (
+              <span key={n} style={{ flex: 1, textAlign: "center", border: "2px solid var(--accent)", background: "var(--surface)", borderRadius: cfg.radius, padding: "7px 4px", fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12) }}>🪑 {n}</span>
+            ))}
+          </div>
+          <p style={{ marginTop: 7, border: "1px solid var(--border)", background: "var(--bg)", borderRadius: cfg.radius, padding: "8px 11px", fontSize: fs(13), color: "var(--dim)" }}>Sua resposta ao Detetive…</p>
+        </div>
+        ))}
       </div>
     </div>
   );
 
   const previewVotacao = (
     <div style={{ height: "100%", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, padding: 12 }}>
+      {stageBlock("votacao", "fileira", (
       <div>
         <p style={{ fontFamily: "var(--font-display)", fontSize: fs(11), letterSpacing: 2, color: "var(--accent)", fontWeight: 900 }}>{cfg.texts.credTitle}</p>
         <div style={{ marginTop: 6 }}>{credRows}</div>
         <p style={{ fontSize: fs(12), color: "#f0b8b0", marginTop: 8 }}>Vermelho = risco de prisão no final.</p>
       </div>
+      ))}
+      {stageBlock("votacao", "painel", (
       <div style={{ border: "1px solid var(--accent)", background: "var(--surface)", borderRadius: cfg.radius, padding: 12, alignSelf: "start" }}>
         <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, color: "var(--accent)", fontSize: fs(14) }}>🗳️ VOTAÇÃO FINAL — TELA GRANDE</p>
         <p style={{ border: "1px solid var(--border)", background: "var(--bg)", borderRadius: cfg.radius, padding: "9px 11px", fontSize: fs(14), marginTop: 8 }}>Todos enfileirados, Detetive de costas — clique num jogador para votar</p>
@@ -1066,11 +1337,13 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
         <span style={{ display: "block", textAlign: "center", marginTop: 9, background: "var(--accent)", color: "var(--on-accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(15) }}>Votar</span>
         <p style={{ fontStyle: "italic", fontSize: fs(12), color: "var(--dim)", marginTop: 7 }}>A mesa vota livre, mas o Detetive prende quem tiver menos credibilidade.</p>
       </div>
+      ), { alignSelf: "start" })}
     </div>
   );
 
   const previewConversa = (
     <div style={{ height: "100%", display: "grid", gridTemplateColumns: "1.15fr .85fr", gap: 12, padding: 12 }}>
+      {stageBlock("conversa", "conversa", (
       <div>
         <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(15) }}>💬 Conversa da mesa</p>
         <div style={{ display: "grid", gap: 6, marginTop: 7 }}>
@@ -1086,7 +1359,10 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
           <p style={{ fontSize: fs(13), color: "var(--dim)" }}>❓ <strong>Como jogar:</strong> um é o Detetive, um é o Assassino secreto…</p>
         </div>
       </div>
+      ))}
       <div>
+        {stageBlock("conversa", "menu", (
+        <div>
         <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(15) }}>☰ Menu da mesa</p>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginTop: 7 }}>
           {["💬 Conversa", "📖 Biografia", "❓ Como jogar", "📺 TV", "✉️ Convidar", "🛠️ Modo Desenvolvedor Visual"].map((b) => (
@@ -1098,21 +1374,28 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
             }}>{b}</span>
           ))}
         </div>
+        </div>
+        ))}
+        {stageBlock("conversa", "identidade", (
         <div className="layout-identity-card" style={{ marginTop: 10, padding: "9px 12px" }}>
           <p style={{ fontFamily: "var(--font-display)", fontSize: fs(10), letterSpacing: 2, color: "var(--accent)", fontWeight: 900 }}>SUA IDENTIDADE SECRETA</p>
           <p style={{ fontSize: fs(15), fontWeight: 700 }}>🎭 Carta virada — só você vê</p>
         </div>
+        ))}
       </div>
     </div>
   );
 
   const previewTv = (
     <div style={{ height: "100%", display: "grid", gridTemplateColumns: "1.15fr .85fr", gap: 10, padding: 10 }}>
-      <div style={{ position: "relative", borderRadius: "var(--board-radius)", overflow: "hidden", border: "2px solid var(--board-border)", minHeight: 140 }}>
+      {stageBlock("tv", "mapa", (
+      <div style={{ position: "relative", borderRadius: "var(--board-radius)", overflow: "hidden", border: "2px solid var(--board-border)", minHeight: 140, height: "100%" }}>
         <MansionBoardArt slice rooms={cfg.rooms} style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />
         <span aria-hidden style={{ position: "absolute", left: "44%", top: "38%", fontSize: Math.round(30 * cfg.pawnScale) }}>♟️</span>
         <span aria-hidden style={{ position: "absolute", left: "62%", top: "58%", fontSize: Math.round(30 * cfg.pawnScale) }}>♟️</span>
       </div>
+      ))}
+      {stageBlock("tv", "painel", (
       <div>
         <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(16) }}>📺 Tela da mesa · SD22V</p>
         <p style={{ background: "var(--surface)", borderRadius: cfg.radius, padding: "8px 11px", fontSize: fs(14), marginTop: 7 }}>
@@ -1125,14 +1408,16 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
         </div>
         <p style={{ fontStyle: "italic", fontSize: fs(12), color: "var(--dim)", marginTop: 7 }}>Cartas e identidades ficam só no celular de cada jogador.</p>
       </div>
+      ))}
     </div>
   );
 
   const previews: Record<string, S> = {
     partida: previewPartida, inicial: previewInicial, sala: previewSala,
     evento: previewEvento, dado: previewDado, interrogacao: previewInterrogacao,
-    votacao: previewVotacao, conversa: previewConversa, tv: previewTv, casas: previewCasas,
-    comodos: previewComodos,
+    votacao: previewVotacao, conversa: previewConversa, tv: previewTv,
+    casas: stageBlock("casas", "campo", previewCasas, { height: "100%" }, { dragVia: "chip" }),
+    comodos: stageBlock("comodos", "campo", previewComodos, { height: "100%" }, { dragVia: "chip" }),
   };
 
   const slider = (label: string, value: number, min: number, max: number, step: number,
@@ -1188,7 +1473,12 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
       <div className="layout-editor-screens" role="tablist" aria-label="Tela da prévia">
         {SCREENS.map((s) => (
           <button key={s.id} type="button" role="tab" aria-selected={screen === s.id}
-            onClick={() => { setScreen(s.id); if (s.id === "casas" || s.id === "comodos") setTab(s.id); }}
+            onClick={() => {
+              setScreen(s.id);
+              setSelected(LAYOUT_BLOCKS[s.id]?.[0]?.[0] ?? "board");
+              if (s.id === "casas" || s.id === "comodos") setTab(s.id);
+              else if (tab === "casas" || tab === "comodos") setTab("blocos");
+            }}
             className={`layout-editor-screen-btn ${screen === s.id ? "is-on" : ""}`}>{s.label}</button>
         ))}
       </div>
@@ -1242,10 +1532,63 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
           {tab === "blocos" && (
             <div>
               <p className="layout-editor-note">
+                <strong>Etapa: {SCREENS.find((x) => x.id === screen)?.label}.</strong>{" "}
+                Clique num bloco na prévia para selecionar, <strong>arraste com o mouse para mover</strong> e
+                <strong> puxe o canto ⤡ para mudar o tamanho</strong>. Cada etapa guarda os seus blocos:
+                mexer aqui não mexe nas outras etapas. Depois toque em <strong>💾 Salvar layout</strong>.
+              </p>
+              <div className="layout-editor-toggle-row layout-editor-block-list" role="group"
+                aria-label={`Blocos da etapa ${SCREENS.find((x) => x.id === screen)?.label}`}>
+                {(LAYOUT_BLOCKS[screen] ?? []).map(([id, label]) => (
+                  <button key={id} type="button" aria-pressed={selected === id}
+                    onClick={() => setSelected(id)}
+                    className={`layout-editor-screen-btn ${selected === id ? "is-on" : ""}`}>
+                    🧩 {label}
+                  </button>
+                ))}
+              </div>
+              {(() => {
+                const v = blockValue(screen, selected);
+                const label = blockLabel(screen, selected);
+                return (
+                  <fieldset className="layout-editor-group">
+                    <legend>Bloco selecionado: {label}</legend>
+                    {slider(`Posição de ${label}: para os lados`, v.x, -500, 500, 2,
+                      (n) => setBlock(screen, selected, { x: n }), (n) => `${Math.round(n)}px`)}
+                    {slider(`Posição de ${label}: para cima/baixo`, v.y, -400, 400, 2,
+                      (n) => setBlock(screen, selected, { y: n }), (n) => `${Math.round(n)}px`)}
+                    {slider(`Largura de ${label}`, v.sx, 0.45, 1.9, 0.01,
+                      (n) => setBlock(screen, selected, { sx: n }), (n) => `${Math.round(n * 100)}%`)}
+                    {slider(`Altura de ${label}`, v.sy, 0.45, 1.9, 0.01,
+                      (n) => setBlock(screen, selected, { sy: n }), (n) => `${Math.round(n * 100)}%`)}
+                    <div className="layout-editor-toggle-row">
+                      <button type="button" className="layout-editor-btn layout-editor-btn-ghost"
+                        aria-label={`Voltar o bloco ${label} ao lugar e tamanho padrão`}
+                        onClick={() => {
+                          setBlock(screen, selected, { x: 0, y: 0, sx: 1, sy: 1 });
+                          setMsg(`🧩 Bloco "${label}" de volta ao padrão nesta etapa. Toque em 💾 Salvar layout para valer no jogo.`);
+                        }}>
+                        ↩️ Bloco no padrão
+                      </button>
+                      <button type="button" className="layout-editor-btn layout-editor-btn-ghost"
+                        aria-label="Voltar todos os blocos desta etapa ao padrão"
+                        onClick={() => {
+                          const reset: S = {};
+                          for (const [id] of LAYOUT_BLOCKS[screen] ?? []) reset[id] = { x: 0, y: 0, sx: 1, sy: 1 };
+                          set({ blocks: { ...cfg.blocks, [screen]: reset } });
+                          setMsg("🧩 Blocos desta etapa de volta ao padrão. Toque em 💾 Salvar layout para valer no jogo.");
+                        }}>
+                        ↩️ Etapa no padrão
+                      </button>
+                    </div>
+                  </fieldset>
+                );
+              })()}
+              <p className="layout-editor-note">
                 A disposição da partida é uma só, a do desenho: mapa em cima à esquerda,
                 credibilidade à direita, provas e cartas embaixo, carta inteira no painel
                 verde — igual no PC, no telefone e na TV, só escalando para caber.
-                Aqui você ajusta texto, botões e cantos.
+                Aqui embaixo você ajusta texto, botões e cantos de tudo.
               </p>
               {slider("Tamanho do texto", cfg.textScale, 0.8, 1.35, 0.01, (v) => set({ textScale: v }), (v) => `${Math.round(v * 100)}%`)}
               {slider("Tamanho dos botões", cfg.buttonScale, 0.8, 1.5, 0.01, (v) => set({ buttonScale: v }), (v) => `${Math.round(v * 100)}%`)}

@@ -954,7 +954,7 @@ export function VotingScene({ st, me, doAct, busy, tv, embedded, onClose }: S) {
           )}
         </header>
 
-        <div className="voting-lineup" role="group" aria-label="Jogadores enfileirados para votar">
+        <div data-lb="votacao:fileira" className="voting-lineup" role="group" aria-label="Jogadores enfileirados para votar">
           {suspects.map((p: S, i: number) => {
             const img = characterImg(p.personality);
             const isLowest = p.cred === lowest;
@@ -987,7 +987,7 @@ export function VotingScene({ st, me, doAct, busy, tv, embedded, onClose }: S) {
           })}
         </div>
 
-        <div className="voting-scene-foot">
+        <div data-lb="votacao:painel" className="voting-scene-foot">
           <p className="voting-scene-status" role="status">{status}</p>
           {Object.keys(st.votes ?? {}).length > 0 && (
             <ul className="voting-votes" aria-label="Votos dados e os porquês">
