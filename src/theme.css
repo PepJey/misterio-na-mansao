@@ -1595,7 +1595,8 @@ html, body { overflow-x: clip; }
 /* Direita em cima: discussão, ação, credibilidade de todos e
    identidade — cabendo inteira, linhas legíveis, sem espremer. */
 .landscape-layout .area-right {
-  overflow: hidden; display: flex; flex-direction: column;
+  overflow-y: auto; overflow-x: hidden; scrollbar-width: thin;
+  display: flex; flex-direction: column;
   gap: clamp(.22rem, calc(var(--land-h) * .012), .45rem);
   padding: 0;
 }
