@@ -34,16 +34,16 @@
   --space-border: var(--border);
   --space-accent: var(--accent);
 }
-@media (prefers-color-scheme: light) {
-  :root {
-    --bg: #10160f; --surface: #18241b; --surface2: #1f2f23;
-    --text: #f3e9d2; --dim: #c2b294; --border: #46543c;
-  }
-}
-
 
 @layer base {
   button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2.25rem; }
+  /* Sem aumento automático de fonte do Chrome Android: o bloqueio
+     precisa estar na RAIZ (html) — só no palco ele é ignorado e o
+     telefone normal infla os textos, incha a coluna direita e
+     espreme as cartas da mão até virar "E... mi..." (print do
+     Yuri, 27/12). No modo computador não inflava: daí as "duas
+     versões". Com none na raiz, telefone normal = PC. */
+  html { font-size: 16px; -webkit-text-size-adjust: none; text-size-adjust: none; }
   html, body { background: var(--bg); }
   body { font-family: var(--font-body); }
   /* Tela cheia (botão horizontal): fundo do jogo, nunca preto puro,
@@ -115,253 +115,33 @@
   .tile-blink, .clue-pulse, .door-pulse, .minimap-blink, .minimap-dot-pulse { animation: none; }
 }
 
-
-
-/* ---- Partida organizada: telefone deitado (paisagem) ----
-   Yuri: "tá muito bagunçado, muita informação... jogar com o telefone
-   na horizontal, mais organizado."
-   Deitado: mapa grande de um lado, ação + credibilidade + mão do
-   outro, tudo numa tela só, sem repetir painel nem mapa.
-   Em pé: coluna única limpa + aviso simples para virar o telefone
-   (sem travar quem não virar). */
-.rotate-hint { display: none; }
-@media (orientation: portrait) and (max-width: 640px) {
-  .rotate-hint { display: flex; }
-}
-
-
-/* Botão 🔄 Mudar para horizontal / Voltar ao normal: rótulo inteiro
-   quando cabe, curto no telefone em pé e deitado (cabeçalho numa
-   linha só); o aviso de virar mostra sempre o rótulo inteiro. */
-.horizontal-btn { white-space: nowrap; }
-.horizontal-label-short { display: none; }
-@media (max-width: 560px) {
-  .horizontal-label-full { display: none; }
-  .horizontal-label-short { display: inline; }
-}
-
-
-@media (orientation: landscape) and (max-height: 620px) {
-  .horizontal-label-full { display: none; }
-  .horizontal-label-short { display: inline; }
-  .horizontal-btn { padding-inline: 0.625rem; }
-}
-
-
+/* ================================================================
+   SÓ VERSÃO PC (Yuri, 27/12: "excluir essa versão do Android e
+   deixa só a de pc" + "ao abrir no telefone não precisar colocar
+   modo PC nas configurações do Chrome — versão PC direto no modo
+   normal do telefone").
+   Não existe versão Android/telefone: as regras separadas de
+   telefone (casca girada própria, modo compacto, rótulos curtos,
+   aviso de virar) foram apagadas. Resta UM desenho, o do PC
+   (.pc-layout, palco fixo 1280x720), que a casca escala como uma
+   peça só para caber em qualquer tela — no telefone em modo
+   normal do Chrome, sem ativar modo computador. --pc-h é sempre
+   a altura do palco: 720px.
+   ================================================================ */
 .cred-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.375rem; }
 /* Mesa na TV: sem mapa nem painel no telefone — ação de um lado,
    só a minha mão do outro. */
 .game-grid-tv { grid-template-areas: "right" "bottom" "cardfull"; }
 .game-grid-tv .area-board { display: none; }
-/* Telefone deitado: uma tela só, sem rolar a página. */
-@media (orientation: landscape) and (max-height: 620px) {
-  .rotate-hint { display: none; }
-  /* Mini mapa e legenda longa somem deitado: o mapa já está grande. */
-  .board-minimap, .board-legend { display: none; }
-}
-
-
-
-/* ---- Já em horizontal desde o início (Yuri) ----
-   Tela inicial deitada: capa de um lado, nome/criar/entrar do
-   outro, tudo numa tela só. Sala de espera deitada: mais larga,
-   botões e código menores, jogadores em duas colunas — sem
-   rolagem longa. Em pé, nada muda. */
-@media (orientation: landscape) and (max-height: 620px) {
-  .home-hint { display: none; }
-  .home-main {
-    max-width: none;
-    height: 100dvh;
-    display: grid;
-    grid-template-columns: minmax(0, 0.9fr) minmax(340px, 1.1fr);
-    column-gap: 1rem;
-    padding-inline: 1rem;
-    padding-bottom: 0.75rem;
-    align-items: stretch;
-  }
-  .home-hero { margin-inline: 0; border-radius: 1rem; min-height: 0; }
-  .home-hero > img { height: 100%; }
-  .home-main > form, .home-main > section {
-    min-height: 0;
-    overflow-y: auto;
-    align-self: center;
-    width: 100%;
-    max-width: 30rem;
-    margin-inline: auto;
-    padding-block: 0.5rem;
-  }
-  .lobby-banner > img { height: 4.25rem; }
-  .lobby-code { font-size: 2.5rem; line-height: 1.1; }
-  .lobby-section button, .lobby-section a { padding-block: 0.65rem; }
-  .lobby-players {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.5rem;
-  }
-  .lobby-players > li { margin-top: 0 !important; }
-}
-
-
-
-/* Botão horizontal da tela inicial: rótulo curto sempre, no canto,
-   sem cobrir o título da mansão. */
-.home-horizontal-btn .horizontal-label-full { display: none; }
-.home-horizontal-btn .horizontal-label-short { display: inline; }
-
-/* ---- Travado deitado na tela (Yuri) ----
-   "Deixe o jogo já na horizontal sem que o celular precise mexer"
-   + "Deixe travado": com o telefone em pé, a casca do jogo gira
-   90° e o layout horizontal aparece deitado na tela, pronto para
-   segurar o telefone deitado. Mexer o celular não muda nada: em
-   pé fica o giro, virado de verdade assume o layout deitado
-   normal na mesma posição — nunca volta para vertical sozinho.
-   Só o botão "Voltar ao normal" desfaz, e só nesta abertura.
-   Dentro da casca, largura local = altura da tela em pé (100dvh)
-   e altura local = largura da tela em pé (100dvw); por isso as
-   alturas abaixo usam dvw onde o layout deitado usa dvh. */
-html.forced-landscape-active, html.forced-landscape-active body {
-  overflow: hidden;
-  height: 100%;
-}
-.forced-landscape-shell {
-  /* Dentro da área segura: a borda esquerda local é o topo da tela
-     (cabeçalho do app) e a direita local é o rodapé (barra do
-     celular) — nenhum botão fica embaixo da barra. */
-  /* Medido em px pelo jogo (--vp-w/--vp-h, janela real com a barra
-     do navegador): enche a tela exata, sem metade preta. dvh/dvw
-     ficam só de reserva. */
-  /* Sem descontar env(safe-area-*): no Chrome do telefone isso
-     encolhia a casca e sobrava uma faixa preta (print do Yuri no
-     telefone). Só as barras do Muse (--header-height /
-     --bottom-padding, zero no link oficial) saem da conta. */
-  --forced-w: var(--vp-h, 100dvh);
-  --forced-h: var(--vp-w, 100dvw);
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: var(--forced-w);
-  height: var(--forced-h);
-  transform-origin: top left;
-  transform: rotate(90deg) translateY(-100%);
-  /* Nada de arrastar o jogo todo para lá e para cá (Yuri): a casca
-     não rola; cada tela cabe nela e só painel interno rola. */
-  overflow: hidden;
-  overscroll-behavior: none;
-  background: var(--bg);
-}
-/* Já deitado: nada de aviso para virar, rótulos inteiros (a largura
-   de verdade é a altura do telefone), código/Menu visíveis. */
-.forced-landscape-shell .rotate-hint,
-.forced-landscape-shell .home-hint { display: none !important; }
-.forced-landscape-shell .horizontal-label-full { display: inline; }
-.forced-landscape-shell .horizontal-label-short { display: none; }
-.forced-landscape-shell .home-horizontal-btn .horizontal-label-full { display: none; }
-.forced-landscape-shell .home-horizontal-btn .horizontal-label-short { display: inline; }
-@media (max-width: 480px) {
-  .hide-narrow { display: none; }
-}
-
-
-.forced-landscape-shell .hide-narrow { display: inline; }
-/* Alturas de tela cheia dentro do giro: a altura local é a largura
-   do telefone em pé. */
-.forced-landscape-shell .min-h-screen { min-height: var(--forced-h); }
-.forced-landscape-shell [class*="max-h-["] { max-height: calc(var(--forced-h) * 0.94) !important; }
-.forced-landscape-shell .board-minimap,
-.forced-landscape-shell .board-legend { display: none; }
-/* Tela inicial deitada dentro do giro: capa de um lado, nome /
-   criar / entrar do outro, uma tela só. */
-.forced-landscape-shell .home-main {
-  max-width: none;
-  height: var(--forced-h);
-  display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(340px, 1.1fr);
-  column-gap: 1rem;
-  padding-inline: 1rem;
-  padding-bottom: 0.75rem;
-  align-items: stretch;
-}
-.forced-landscape-shell .home-hero {
-  margin-inline: 0;
-  border-radius: 1rem;
-  min-height: 0;
-}
-.forced-landscape-shell .home-hero > img { height: 100%; }
-.forced-landscape-shell .home-main > form,
-.forced-landscape-shell .home-main > section {
-  min-height: 0;
-  max-height: 100%;
-  overflow-y: auto;
-  align-self: center;
-  width: 100%;
-  max-width: 30rem;
-  margin-inline: auto;
-  padding-block: 0.5rem;
-}
-.forced-landscape-shell .lobby-banner > img { height: 3rem; }
-.forced-landscape-shell .lobby-code { font-size: 1.8rem; line-height: 1.1; }
-.forced-landscape-shell .lobby-section > * { margin-top: 0.45rem; }
-.forced-landscape-shell .lobby-section > p { font-size: 15px; }
-.forced-landscape-shell .lobby-section button,
-.forced-landscape-shell .lobby-section a {
-  padding-block: 0.5rem;
-  font-size: 15px;
-}
-.forced-landscape-shell .lobby-players > li { padding-block: 0.35rem; }
-.forced-landscape-shell .lobby-players svg { height: 2rem; }
-.forced-landscape-shell .lobby-players {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.5rem;
-}
-.forced-landscape-shell .lobby-players > li { margin-top: 0 !important; }
-
-/* Sala de espera deitada: tudo numa tela só, sem botão fora da
-   tela nem rolagem escondida no giro. */
-.lobby-host-actions { }
-@media (orientation: landscape) and (max-height: 620px) {
-  .lobby-banner > img { height: 2.4rem; }
-  .lobby-code { font-size: 1.7rem; line-height: 1.05; }
-  .lobby-section > * { margin-top: 0.4rem; }
-  .lobby-section > p { font-size: 15px; }
-  .lobby-section button, .lobby-section a { padding-block: 0.45rem; font-size: 15px; }
-  .lobby-host-actions {
-    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem;
-  }
-  .lobby-host-actions > * { margin-top: 0 !important; }
-  .lobby-players-title { display: none; }
-  .lobby-players > li { padding-block: 0.3rem; }
-  .lobby-players svg { height: 1.7rem; }
-}
-
-.forced-landscape-shell .lobby-banner > img { height: 2.4rem; }
-.forced-landscape-shell .lobby-host-actions {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem;
-}
-.forced-landscape-shell .lobby-host-actions > * { margin-top: 0 !important; }
-.forced-landscape-shell .lobby-players-title { display: none; }
-
-/* ================================================================
-   Horizontal no jogo TODO (Yuri, com print da sala cortada):
-   "aplique o horizontal no jogo todo, tem parte que não estão" +
-   "eu consigo andar pra lá e pra cá".
-   Toda tela desenhada deitada e cabendo na tela: inicial, sala de
-   espera, partida, Evento, dado, interrogação, votação, conversa,
-   biografia, regras, menu e TV. Nada arrasta para os lados; a
-   rolagem só existe dentro do painel que precisa dela.
-   .landscape-layout = jogo deitado (girado na tela, telefone
-   virado ou tela larga). .landscape-compact = deitado com pouca
-   altura (telefone). --land-h = altura útil deitada. */
-:root { --land-h: 100vh; --land-h: 100dvh; }
+:root { --pc-h: 720px; }
 html, body { overflow-x: clip; }
-.forced-landscape-shell { --land-h: var(--forced-h); }
-.landscape-layout .min-h-screen { min-height: var(--land-h); }
-.landscape-layout .rotate-hint, .landscape-layout .home-hint { display: none !important; }
+
+.pc-layout .min-h-screen { min-height: var(--pc-h); }
 
 /* ---- Tela inicial deitada: capa | nome/criar/entrar ---- */
-.landscape-layout .home-main {
+.pc-layout .home-main {
   max-width: 64rem;
-  height: var(--land-h);
+  height: var(--pc-h);
   display: grid;
   grid-template-columns: minmax(0, 0.95fr) minmax(320px, 1.05fr);
   column-gap: 1rem;
@@ -369,10 +149,10 @@ html, body { overflow-x: clip; }
   padding-bottom: 0.75rem;
   align-items: stretch;
 }
-.landscape-layout .home-hero { margin-inline: 0; border-radius: 1rem; min-height: 0; }
-.landscape-layout .home-hero > img { height: 100%; }
-.landscape-layout .home-main > form,
-.landscape-layout .home-main > section {
+.pc-layout .home-hero { margin-inline: 0; border-radius: 1rem; min-height: 0; }
+.pc-layout .home-hero > img { height: 100%; }
+.pc-layout .home-main > form,
+.pc-layout .home-main > section {
   min-height: 0;
   max-height: 100%;
   overflow-y: auto;
@@ -383,65 +163,65 @@ html, body { overflow-x: clip; }
   margin-inline: auto;
   padding-block: 0.5rem;
 }
-.landscape-layout .lobby-section {
+.pc-layout .lobby-section {
   flex: 1;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
   column-gap: 0.875rem;
 }
-.landscape-layout .lobby-col-main,
-.landscape-layout .lobby-col-side {
+.pc-layout .lobby-col-main,
+.pc-layout .lobby-col-side {
   min-height: 0;
   min-width: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-right: 2px;
 }
-.landscape-layout .lobby-col-side { display: flex; flex-direction: column; }
-.landscape-layout .lobby-players { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.landscape-layout .lobby-banner > img { height: 5.5rem; }
-.landscape-layout .lobby-code { font-size: 2.6rem; line-height: 1.05; }
-.landscape-layout .lobby-players {
+.pc-layout .lobby-col-side { display: flex; flex-direction: column; }
+.pc-layout .lobby-players { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.pc-layout .lobby-banner > img { height: 5.5rem; }
+.pc-layout .lobby-code { font-size: 2.6rem; line-height: 1.05; }
+.pc-layout .lobby-players {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 0.375rem;
 }
-.landscape-layout .lobby-players > li { margin-top: 0 !important; }
-.landscape-layout .board-minimap, .landscape-layout .board-legend { display: none; }
+.pc-layout .lobby-players > li { margin-top: 0 !important; }
+.pc-layout .board-minimap, .pc-layout .board-legend { display: none; }
 
 /* ---- Painéis deitados: Evento, dado, carta, conversa,
    biografia, regras, menu, convite, TV, voz, sair ---- */
-.landscape-layout [class*="max-h-["] {
-  max-height: calc(var(--land-h) * 0.96) !important;
+.pc-layout [class*="max-h-["] {
+  max-height: calc(var(--pc-h) * 0.96) !important;
   max-width: min(46rem, 100%);
   margin-inline: auto;
   border-radius: 1.25rem;
   overscroll-behavior: contain;
 }
-.landscape-layout .drawer-panel {
-  height: calc(var(--land-h) * 0.96);
+.pc-layout .drawer-panel {
+  height: calc(var(--pc-h) * 0.96);
   max-width: min(54rem, 100%);
 }
-.landscape-layout .drawer-menu {
+.pc-layout .drawer-menu {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   align-content: start;
 }
-.landscape-layout .overlay-footer { flex-direction: row; justify-content: center; }
-.landscape-layout .overlay-footer > button { flex: 1 1 0; max-width: 20rem; }
+.pc-layout .overlay-footer { flex-direction: row; justify-content: center; }
+.pc-layout .overlay-footer > button { flex: 1 1 0; max-width: 20rem; }
 
 /* ---- TV deitada: mapa | mesa pública, uma tela só ---- */
-.landscape-layout .tv-main {
-  height: var(--land-h);
+.pc-layout .tv-main {
+  height: var(--pc-h);
   grid-template-columns: minmax(0, 1.15fr) minmax(300px, 0.85fr);
   gap: 0.75rem;
   padding: 0.5rem 0.75rem;
 }
-.landscape-layout .tv-board-col {
+.pc-layout .tv-board-col {
   min-height: 0;
   min-width: 0;
   display: flex;
@@ -449,90 +229,21 @@ html, body { overflow-x: clip; }
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.landscape-layout .tv-lobby { flex: 1; min-height: 0; }
-.landscape-layout .tv-lobby > img { height: 100%; max-height: none; }
-.landscape-layout .tv-aside {
+.pc-layout .tv-lobby { flex: 1; min-height: 0; }
+.pc-layout .tv-lobby > img { height: 100%; max-height: none; }
+.pc-layout .tv-aside {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-right: 2px;
 }
 
-/* ---- Deitado com pouca altura (telefone): tudo compacto ---- */
-.landscape-compact .home-hero h1 { font-size: 1.55rem; }
-.landscape-compact .home-main > form,
-.landscape-compact .home-main > section { font-size: 15px; }
-.landscape-compact .home-main button { padding-block: 0.55rem; }
-.landscape-compact .home-main input { padding-block: 0.55rem; }
-
-.landscape-compact .lobby-banner > img { height: 3rem; }
-.landscape-compact .lobby-code { font-size: 1.7rem; }
-.landscape-compact .lobby-status { margin-top: 0.35rem; font-size: 15px; }
-.landscape-compact .lobby-section button,
-.landscape-compact .lobby-section a {
-  padding-block: 0.45rem;
-  font-size: 15px;
-}
-.landscape-compact .lobby-link-actions,
-.landscape-compact .lobby-tv-btn,
-.landscape-compact .lobby-host-actions,
-.landscape-compact .lobby-more-actions { margin-top: 0.4rem; }
-.landscape-compact .lobby-host-actions {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.4rem;
-}
-.landscape-compact .lobby-host-actions > * { margin-top: 0 !important; }
-.landscape-compact .lobby-host-actions button { font-size: 13.5px; line-height: 1.15; padding-inline: 0.35rem; }
-.landscape-compact .lobby-players-title { margin-top: 0; font-size: 13px; }
-.landscape-compact .lobby-players { margin-top: 0.35rem; }
-.landscape-compact .lobby-players > li { padding-block: 0.3rem; padding-inline: 0.5rem; }
-.landscape-compact .lobby-players svg { height: 1.7rem; }
-.landscape-compact .lobby-players span { font-size: 15px; }
-.landscape-compact .lobby-note { margin-top: 0.35rem; font-size: 13px; }
-.landscape-compact .interrogation-scene { margin-top: 0; }
-.landscape-compact .interrogation-scene svg { max-width: 92px; height: auto; }
-.landscape-compact .interrogation-scene h2 { font-size: 1rem; }
-.landscape-compact .interrogation-scene button { padding-block: 0.55rem; font-size: 15px; }
-
-.landscape-compact .drawer-menu { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.landscape-compact .drawer-menu button { padding-block: 0.6rem; font-size: 14.5px; }
-.landscape-compact [role="dialog"] .text-6xl { font-size: 2.1rem; line-height: 1.05; }
-.landscape-compact [role="dialog"] .text-8xl { font-size: 2.6rem; line-height: 1.05; }
-.landscape-compact .card-sheet-card { max-width: 20rem; padding: 0.75rem; }
-.landscape-compact .card-sheet-card h3 { font-size: 1.3rem; }
-.landscape-compact .overlay-footer { padding-bottom: 0.5rem; }
-.landscape-compact .overlay-footer > button { padding-block: 0.6rem; font-size: 16px; }
-
-.landscape-compact .tv-aside { font-size: 15px; }
-.landscape-compact .tv-aside .text-2xl { font-size: 1.05rem; line-height: 1.3; }
-.landscape-compact .tv-aside .text-xl { font-size: 1rem; line-height: 1.3; }
-.landscape-compact .tv-aside .text-lg { font-size: 0.95rem; line-height: 1.3; }
-.landscape-compact .tv-aside svg { height: 2rem; }
-.landscape-compact .tv-aside > * { margin-top: 0.5rem; }
-.landscape-compact .tv-lobby .text-8xl { font-size: 2.6rem; line-height: 1.05; }
-.landscape-compact .tv-lobby .text-2xl { font-size: 1.05rem; }
-.landscape-compact .tv-lobby .text-xl { font-size: 0.95rem; }
-.landscape-layout .interrogation-scene {
+.pc-layout .interrogation-scene {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.landscape-compact .interrogation-scene > div:last-child .grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-.landscape-compact .interrogation-scene > div:last-child .grid button {
-  padding-inline: 0.4rem;
-  font-size: 13.5px;
-}
-/* Cena compacta: retrato menor, sem o baralho decorativo e
-   pergunta menor — botões de interrogar na mesma tela. */
-.landscape-compact .interrogation-scene img { max-height: 104px; }
-.landscape-compact .interrogation-scene [aria-label^="Baralho do Detetive"] { display: none; }
-.landscape-compact .interrogation-scene .text-\[19px\] { font-size: 16px; }
-.landscape-compact .tv-header { flex-wrap: wrap; gap: 0.4rem; }
-.landscape-compact .tv-header > * { flex-shrink: 0; }
 
 /* ================================================================
    Editor visual (Yuri): toda a parte visual editável — blocos,
@@ -543,13 +254,13 @@ html, body { overflow-x: clip; }
    ================================================================ */
 .layout-root { font-family: var(--font-body); }
 .layout-root .font-display { font-family: var(--font-display); }
-.landscape-layout .home-main {
+.pc-layout .home-main {
   grid-template-columns: minmax(0, var(--layout-map-fr, 0.95fr)) minmax(320px, 1.05fr);
 }
-.landscape-layout .lobby-section {
+.pc-layout .lobby-section {
   grid-template-columns: minmax(0, var(--layout-map-fr, 1.08fr)) minmax(0, 1fr);
 }
-.landscape-layout .tv-main {
+.pc-layout .tv-main {
   grid-template-columns: minmax(0, var(--layout-map-fr, 1.15fr)) minmax(300px, 1fr);
 }
 
@@ -714,11 +425,7 @@ html, body { overflow-x: clip; }
   padding: 0.5rem 0.7rem; font-size: 1rem;
 }
 .layout-editor-brush button:disabled { opacity: 0.4; }
-.landscape-compact .layout-editor-brush { padding: 0.3rem 0.5rem; gap: 0.35rem; }
-.landscape-compact .layout-editor-brush-label { display: none; }
-.landscape-compact .layout-editor-swatch { width: 28px; height: 28px; }
-.landscape-compact .layout-editor-brush-note { min-width: 130px; padding: 0.35rem 0.55rem; }
-.landscape-compact .layout-editor-brush-width input[type="range"] { width: 80px; }
+
 .layout-editor-body {
   flex: 1; min-height: 0; display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
@@ -792,35 +499,17 @@ html, body { overflow-x: clip; }
   user-select: none; -webkit-user-select: none;
 }
 .layout-editor-block { user-select: none; -webkit-user-select: none; }
-/* Telefone em pé sem giro (Voltar ao normal): prévia em cima,
-   controles embaixo rolando — nada cortado. */
-@media (orientation: portrait) and (max-width: 760px) {
-  .layout-editor-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 46%) minmax(0, 54%); }
-  .layout-editor-controls { border-left: none; border-top: 1px solid var(--border); }
-  .layout-editor-hint { display: none; }
-}
-
 /* No mapa o peão já escala pela largura da casa (figW); o transform
    vale nas listas (sala, credibilidade, TV, ficha). */
 .board-frame .pawn-figure { transform: none; }
-/* Editor cabendo na tela deitada do telefone: corpo com altura
-   definida (prévia enche), cabeçalho numa linha só, controles
-   mais estreitos para a prévia respirar. */
+/* Editor: corpo com altura definida (prévia enche o palco). */
 .layout-editor-body { grid-template-rows: minmax(0, 1fr); }
-.landscape-compact .layout-editor-header { flex-wrap: nowrap; padding: 0.35rem 0.5rem; }
-.landscape-compact .layout-editor-header h2 { font-size: 1rem; }
-.landscape-compact .layout-editor-hint { display: none; }
-.landscape-compact .layout-editor-btn { padding: 0.42rem 0.6rem; font-size: 0.82rem; }
-.landscape-compact .layout-editor-screens { padding: 0.3rem 0.5rem; }
-.landscape-compact .layout-editor-screen-btn { padding: 0.3rem 0.6rem; font-size: 0.8rem; }
-.landscape-compact .layout-editor-body {
-  grid-template-columns: minmax(0, 1fr) minmax(262px, 312px);
-}
+
 .hand-card-btn { min-height: 118px; display: flex; flex-direction: column; }
 .cred-list > li { padding-block: 0.22rem; }
 
 /* Conversa/Menu como painel lateral, sem cobrir o campo. */
-.landscape-layout .drawer-panel {
+.pc-layout .drawer-panel {
   position: fixed; right: 0; top: 0; bottom: 0;
   width: min(430px, 46%);
   height: auto; max-height: none;
@@ -828,7 +517,6 @@ html, body { overflow-x: clip; }
   border-left: 2px solid var(--accent); border-top: none;
   box-shadow: -18px 0 44px rgba(0,0,0,.55);
 }
-.forced-landscape-shell .drawer-panel { height: var(--forced-h); }
 
 /* Títulos grandes animados nas fontes. */
 .animated-title-word { display: inline-block; white-space: nowrap; }
@@ -847,12 +535,12 @@ html, body { overflow-x: clip; }
 }
 @keyframes scene-darken { from { opacity: 0; } to { opacity: 1; } }
 .scene-overlay-title {
-  font-size: clamp(2.4rem, 11vw, 6.5rem);
+  font-size: clamp(2.4rem, 140.8px, 6.5rem);
   text-shadow: 0 4px 0 rgba(0,0,0,.55), 0 0 44px rgba(201,162,39,.35);
   margin-top: .4rem;
 }
 .scene-overlay-subtitle {
-  font-size: clamp(1.3rem, 5.5vw, 3rem);
+  font-size: clamp(1.3rem, 70.4px, 3rem);
   margin-top: .5rem;
   text-shadow: 0 3px 0 rgba(0,0,0,.55);
 }
@@ -891,7 +579,7 @@ html, body { overflow-x: clip; }
 .character-corner {
   position: fixed; left: 8px; bottom: calc(var(--bottom-padding, 0px) + 8px);
   z-index: 35; display: flex; flex-direction: column; align-items: flex-start;
-  gap: 4px; max-width: min(300px, 62vw); pointer-events: none;
+  gap: 4px; max-width: min(300px, 793.6px); pointer-events: none;
 }
 .character-corner > * { pointer-events: auto; }
 .character-bubble {
@@ -944,8 +632,6 @@ html, body { overflow-x: clip; }
   50% { transform: rotate(2.4deg); }
 }
 .character-nail { animation: character-shake .22s ease-in-out infinite; transform-origin: 58px 66px; }
-.landscape-compact .character-bubble { font-size: 13px; padding: 4px 8px; }
-.landscape-compact .character-face { width: 56px; height: 56px; }
 
 /* Chat jogadores / quem está assistindo. */
 .chat-tabs { display: flex; flex-direction: column; min-height: 0; flex: 1; }
@@ -959,9 +645,9 @@ html, body { overflow-x: clip; }
 .chat-tabs-list {
   min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain;
   display: flex; flex-direction: column; gap: 8px; padding-right: 2px;
-  max-height: 46dvh;
+  max-height: 331.2px;
 }
-.landscape-layout .chat-tabs-list { max-height: none; }
+.pc-layout .chat-tabs-list { max-height: none; }
 
 /* Interrogação expandida: detetive grande, dedo apontando,
    frases uma por uma, carta verde valendo. */
@@ -1002,19 +688,17 @@ html, body { overflow-x: clip; }
 .detective-green-card {
   box-shadow: 0 0 34px rgba(46,125,91,.55), 0 12px 28px rgba(0,0,0,.5);
 }
-.landscape-compact .interrogation-scene img { max-height: none; }
-.landscape-layout .interrogation-scene .detective-portrait-wrap img {
-  max-height: calc(var(--land-h) * 0.52); width: auto; aspect-ratio: 4/5;
+
+.pc-layout .interrogation-scene .detective-portrait-wrap img {
+  max-height: calc(var(--pc-h) * 0.52); width: auto; aspect-ratio: 4/5;
 }
-.landscape-compact .detective-phrase { font-size: 16px; }
-.landscape-compact .detective-point { font-size: 38px; right: -24px; }
 
 /* TV de mesa: mapa ~57%, lugares dos jogadores, faixa do mapa
    na interrogação (detetive | mapa | mesa). */
-.landscape-layout .tv-main {
+.pc-layout .tv-main {
   grid-template-columns: minmax(0, var(--layout-map-fr, 1.33fr)) minmax(320px, 1fr);
 }
-.landscape-layout .tv-main-interrogating {
+.pc-layout .tv-main-interrogating {
   grid-template-columns: minmax(0, 1.25fr) minmax(150px, .5fr) minmax(320px, 1fr);
 }
 .tv-map-strip {
@@ -1035,9 +719,6 @@ html, body { overflow-x: clip; }
 .tv-seat .text-\[12px\] { color: #4a3a10; }
 .tv-seat-turn { outline: 3px solid #ffd94d; outline-offset: 2px; animation: character-bob 1.6s ease-in-out infinite; }
 .tv-event-card { box-shadow: 0 0 44px rgba(201,162,39,.3); }
-.landscape-compact .tv-seat { padding: 4px 2px; }
-.landscape-compact .tv-seat svg { height: 1.8rem; }
-.landscape-compact .tv-aside .chat-tabs-list { max-height: 30dvh; }
 
 @media (prefers-reduced-motion: reduce) {
   .animated-title-letter, .scene-overlay, .scene-overlay-btn,
@@ -1049,35 +730,13 @@ html, body { overflow-x: clip; }
 }
 
 .event-scene-kicker { letter-spacing: .18em; overflow-wrap: anywhere; }
-.landscape-compact .hand-hint { display: none; }
-.landscape-compact .personality-strip { display: none; }
+
 .dice-scene-kicker, .scene-kicker, .event-scene-kicker {
-  max-width: 92vw; text-align: center; overflow-wrap: anywhere;
-}
-.landscape-compact .character-bubble { font-size: 13.5px; padding: 5px 9px; }
-.forced-landscape-shell .drawer-panel { right: var(--bottom-padding, 0px); }
-.forced-landscape-shell .overlay-footer {
-  padding-right: calc(1rem + var(--bottom-padding, 0px));
-  padding-left: calc(1rem + var(--header-height, 0px));
+  max-width: 1177.6px; text-align: center; overflow-wrap: anywhere;
 }
 
 /* Sala de espera no telefone: tudo numa tela só, sem botão cortado
    nem metade preta (captura da prova no celular em pé). */
-.landscape-compact .lobby-banner > svg { height: 62px; width: 100%; }
-.landscape-compact .lobby-status { margin-top: 0.3rem; font-size: 15px; }
-.landscape-compact .lobby-link-actions,
-.landscape-compact .lobby-tv-btn,
-.landscape-compact .lobby-host-actions,
-.landscape-compact .lobby-more-actions { margin-top: 0.4rem; }
-.landscape-compact .lobby-section button,
-.landscape-compact .lobby-section a {
-  min-height: 42px;
-  padding-block: 0.42rem;
-  font-size: 14.5px;
-  line-height: 1.15;
-}
-.landscape-compact .lobby-host-actions button { font-size: 13px; padding-inline: 0.3rem; }
-.landscape-compact .lobby-players > li { padding-block: 0.35rem; }
 
 /* ================================================================
    Cena da carta limpa (Yuri, print do Apagão no telefone):
@@ -1111,7 +770,7 @@ html, body { overflow-x: clip; }
 }
 .card-scene-name {
   font-family: var(--font-display); font-weight: 900;
-  font-size: clamp(1.9rem, 7vw, 2.7rem); line-height: 1.08;
+  font-size: clamp(1.9rem, 89.6px, 2.7rem); line-height: 1.08;
   margin-top: .45rem; text-wrap: balance;
 }
 .card-scene-explain {
@@ -1149,19 +808,7 @@ html, body { overflow-x: clip; }
 }
 /* Telefone deitado: carta proporcional à altura útil, bem
    enquadrada no centro, OK pequeno embaixo — nada gigante. */
-.landscape-compact .card-scene-center { gap: .55rem; padding: .6rem 1rem; }
-.landscape-compact .card-scene-card {
-  width: min(30rem, 72%);
-  max-height: calc(var(--land-h) * 0.78);
-  padding: calc(var(--land-h) * 0.045) 1.6rem;
-  overflow-y: auto; overscroll-behavior: contain;
-}
-.landscape-compact .card-scene-name {
-  font-size: clamp(1.5rem, calc(var(--land-h) * 0.085), 2.3rem);
-}
-.landscape-compact .card-scene-explain { margin-top: .55rem; min-height: 3.9em; }
-.landscape-compact .card-scene-text { font-size: 1.02rem; }
-.landscape-compact .card-scene-actions { min-height: 48px; }
+
 /* Carta jogada limpa na tela (Yuri) e, no rebate, as duas lado
    a lado — mesmo no telefone em pé elas ficam uma ao lado da
    outra, só encolhem. */
@@ -1171,33 +818,19 @@ html, body { overflow-x: clip; }
   display: flex; align-items: stretch; justify-content: center;
   gap: .9rem;
 }
-.scene-cards .scene-played-card { width: min(25rem, 92vw); }
+.scene-cards .scene-played-card { width: min(25rem, 1177.6px); }
 .scene-cards-dupla .scene-played-card {
-  width: min(20rem, 43vw);
+  width: min(20rem, 550.4px);
   padding: 1.15rem 1rem;
 }
-.scene-cards-dupla .card-scene-name { font-size: clamp(1.2rem, 4.6vw, 2rem); }
+.scene-cards-dupla .card-scene-name { font-size: clamp(1.2rem, 58.9px, 2rem); }
 .scene-cards-dupla .card-scene-text { font-size: 1rem; }
 .scene-vs {
   align-self: center; flex: none;
   font-size: 1.5rem; line-height: 1;
   filter: drop-shadow(0 2px 6px rgba(0,0,0,.7));
 }
-.landscape-compact .scene-cards-dupla .scene-played-card {
-  width: min(24rem, 42%);
-  max-height: calc(var(--land-h) * 0.72);
-  padding: calc(var(--land-h) * 0.035) 1.1rem;
-}
-.landscape-compact .scene-cards .scene-played-card {
-  max-height: calc(var(--land-h) * 0.72);
-}
-.landscape-compact .card-scene .confronto-holo { height: calc(var(--land-h) * 0.25); }
-.landscape-compact .card-scene-center:has(.confronto-actors) .scene-played-card {
-  max-height: calc(var(--land-h) * 0.5);
-}
-.landscape-compact .card-scene-center:has(.confronto-actors) .card-scene-explain {
-  min-height: 0; margin-top: .35rem;
-}
+
 /* Fundo das outras cenas também fechado: nada vaza de trás. */
 .dice-scene {
   background: radial-gradient(ellipse at center, rgba(16,26,19,.97), rgba(4,6,5,.99) 78%);
@@ -1210,7 +843,6 @@ html, body { overflow-x: clip; }
   .card-scene, .card-scene-ok, .card-scene-exit { animation: none; }
   .card-scene-explain { transition: none; }
 }
-
 
 /* ================================================================
    Layout idêntico ao desenho anotado do Yuri ("quero exatamente
@@ -1351,7 +983,7 @@ html, body { overflow-x: clip; }
 .card-full-kind { font-size: 1.3rem; line-height: 1; }
 .card-full-name {
   font-family: var(--font-display); font-weight: 900;
-  font-size: clamp(1.25rem, 3.2vw, 1.7rem); line-height: 1.1; margin-top: .3rem;
+  font-size: clamp(1.25rem, 41px, 1.7rem); line-height: 1.1; margin-top: .3rem;
   text-wrap: balance;
 }
 .card-full-text { margin-top: .45rem; font-size: 1rem; line-height: 1.35; text-wrap: balance; }
@@ -1415,7 +1047,7 @@ html, body { overflow-x: clip; }
   min-width: 0; min-height: 0; padding: 0; margin: 0;
   border: 1px solid rgba(255, 232, 190, .16);
   background: transparent; color: #ffd94d;
-  font-size: clamp(9px, 1.6vw, 15px); font-weight: 900; line-height: 1;
+  font-size: clamp(9px, 20.5px, 15px); font-weight: 900; line-height: 1;
   display: grid; place-items: center; cursor: pointer;
 }
 .house-editor-cell.is-on {
@@ -1439,13 +1071,13 @@ html, body { overflow-x: clip; }
   position: absolute; z-index: 4; pointer-events: none;
   transform: translate(-50%, -50%); white-space: nowrap;
   font-family: var(--font-display); font-weight: 900;
-  font-size: clamp(8px, 1.35vw, 13px); letter-spacing: .08em;
+  font-size: clamp(8px, 17.3px, 13px); letter-spacing: .08em;
   text-transform: uppercase; color: #f3e5c3;
   background: rgba(18, 11, 5, .82); border: 1px solid rgba(201, 162, 39, .65);
   border-radius: 6px; padding: 1px 6px;
 }
-.landscape-layout .board-legend,
-.landscape-layout .board-minimap { display: none; }
+.pc-layout .board-legend,
+.pc-layout .board-minimap { display: none; }
 .character-corner-inline .character-bubble { left: 55%; }
 .layout-editor-toggle-row.house-tools { flex-wrap: wrap; }
 .layout-editor-toggle-row.house-tools > * { flex: 1 1 44%; }
@@ -1454,10 +1086,6 @@ html, body { overflow-x: clip; }
    dois aparelhos. */
 .layout-editor-preview { grid-column: 1; grid-row: 1; }
 .layout-editor-controls { grid-column: 2; grid-row: 1; }
-@media (max-width: 760px) {
-  .layout-editor-preview { grid-column: 1; grid-row: 1; }
-  .layout-editor-controls { grid-column: 1; grid-row: 2; }
-}
 
 .character-corner-inline .character-bubble {
   font-size: 12.5px; padding: .35rem .55rem; max-width: 175px; line-height: 1.2;
@@ -1477,32 +1105,28 @@ html, body { overflow-x: clip; }
    embaixo, faixa vermelha de provas, cartas curtas em fileira
    embaixo e painel verde à direita embaixo com a carta inteira
    legível e setas. Os tamanhos são frações da altura útil
-   (--land-h), então a mesma disposição só escala para caber —
+   (--pc-h), então a mesma disposição só escala para caber —
    sem versão separada de telefone. Nada por cima do mapa além
    dos controles pequenos de câmera no canto.
    ================================================================ */
-.landscape-layout .game-main {
-  height: var(--land-h); max-width: none;
+.pc-layout .game-main {
+  height: var(--pc-h); max-width: none;
   display: flex; flex-direction: column;
   padding: .3rem .45rem .4rem;
 }
-.forced-landscape-shell .game-main {
-  height: var(--forced-h);
-  padding-left: calc(.45rem + var(--header-height, 0px));
-  padding-right: calc(.45rem + var(--bottom-padding, 0px));
-}
+
 /* Cabeçalho fininho, igual nos dois: o desenho manda na tela. */
-.landscape-layout .game-header {
+.pc-layout .game-header {
   flex: 0 0 auto; flex-wrap: nowrap; gap: .35rem; padding-block: .18rem;
 }
-.landscape-layout .game-header button {
-  min-height: clamp(28px, calc(var(--land-h) * .082), 40px);
+.pc-layout .game-header button {
+  min-height: clamp(28px, calc(var(--pc-h) * .082), 40px);
   padding: .18rem .55rem;
-  font-size: clamp(12px, calc(var(--land-h) * .034), 15px);
+  font-size: clamp(12px, calc(var(--pc-h) * .034), 15px);
   white-space: nowrap;
 }
-.landscape-layout .round-chip {
-  font-size: clamp(11.5px, calc(var(--land-h) * .032), 14px);
+.pc-layout .round-chip {
+  font-size: clamp(11.5px, calc(var(--pc-h) * .032), 14px);
   white-space: nowrap;
 }
 /* A grade do desenho, uma só (molde medido no print do
@@ -1512,15 +1136,7 @@ html, body { overflow-x: clip; }
    15% x 29%, personagem no canto 7%): esquerda 76% /
    direita 24%; linhas 43/22/35 — mapa 65% da altura útil,
    credibilidade 43%, painel verde 57%, faixa de baixo 35%. */
-.landscape-layout .game-grid,
-.landscape-layout.layout-map-right .game-grid,
-.landscape-layout.layout-action-bottom .game-grid,
-.landscape-layout.layout-map-right.layout-action-bottom .game-grid,
-.forced-landscape-shell .game-grid,
-.landscape-compact .game-grid,
-.landscape-compact.layout-map-right .game-grid,
-.landscape-compact.layout-action-bottom .game-grid,
-.landscape-compact:not(.layout-action-bottom) .game-grid {
+.pc-layout .game-grid,.pc-layout.layout-map-right .game-grid,.pc-layout.layout-action-bottom .game-grid,.pc-layout.layout-map-right.layout-action-bottom .game-grid {
   flex: 1; min-height: 0; width: 100%;
   display: grid;
   grid-template-columns: minmax(0, 76fr) minmax(248px, 24fr);
@@ -1531,14 +1147,14 @@ html, body { overflow-x: clip; }
     "bottom cardfull";
   column-gap: .5rem; row-gap: .4rem;
 }
-.landscape-layout .area-board,
-.landscape-layout .area-right,
-.landscape-layout .area-bottom,
-.landscape-layout .area-cardfull { min-width: 0; min-height: 0; }
-.landscape-layout .area-board { position: relative; z-index: 1; overflow: hidden; display: flex; flex-direction: column; }
-.landscape-layout .area-bottom { position: relative; z-index: 5; }
-.landscape-layout .board-section { flex: 1; min-height: 0; height: 100%; }
-.landscape-layout .board-frame {
+.pc-layout .area-board,
+.pc-layout .area-right,
+.pc-layout .area-bottom,
+.pc-layout .area-cardfull { min-width: 0; min-height: 0; }
+.pc-layout .area-board { position: relative; z-index: 1; overflow: hidden; display: flex; flex-direction: column; }
+.pc-layout .area-bottom { position: relative; z-index: 5; }
+.pc-layout .board-section { flex: 1; min-height: 0; height: 100%; }
+.pc-layout .board-frame {
   flex: 1 1 auto; min-height: 0; max-height: 100%; width: 100% !important;
   aspect-ratio: auto !important; margin: 0; border-radius: .8rem;
 }
@@ -1551,348 +1167,337 @@ html, body { overflow-x: clip; }
 .board-plane { filter: drop-shadow(0 10px 26px rgba(0,0,0,.65)); }
 /* Controles de câmera pequenos no canto do mapa, nada gigante
    por cima: Focar/Seguir embaixo à direita, +/−/⌂ em cima. */
-.landscape-layout .board-controls {
+.pc-layout .board-controls {
   position: absolute; right: .4rem; left: auto; bottom: .4rem; top: auto;
   z-index: 15; margin: 0; gap: .35rem; max-width: 70%;
   height: fit-content; align-items: center;
 }
-.landscape-layout .board-controls button {
+.pc-layout .board-controls button {
   flex: 0 1 auto;
-  min-height: clamp(28px, calc(var(--land-h) * .08), 40px);
+  min-height: clamp(28px, calc(var(--pc-h) * .08), 40px);
   padding: .22rem .65rem;
-  font-size: clamp(12px, calc(var(--land-h) * .033), 15px);
+  font-size: clamp(12px, calc(var(--pc-h) * .033), 15px);
   opacity: .95; box-shadow: 0 4px 14px rgba(0,0,0,.55);
 }
-.landscape-layout .board-zoom-btns { top: .4rem; right: .4rem; gap: .3rem; }
-.landscape-layout .board-zoom-btns button {
-  width: clamp(28px, calc(var(--land-h) * .078), 40px);
-  height: clamp(28px, calc(var(--land-h) * .078), 40px);
-  font-size: clamp(14px, calc(var(--land-h) * .04), 19px);
+.pc-layout .board-zoom-btns { top: .4rem; right: .4rem; gap: .3rem; }
+.pc-layout .board-zoom-btns button {
+  width: clamp(28px, calc(var(--pc-h) * .078), 40px);
+  height: clamp(28px, calc(var(--pc-h) * .078), 40px);
+  font-size: clamp(14px, calc(var(--pc-h) * .04), 19px);
   opacity: .92;
 }
-.landscape-layout .cam-banner {
-  font-size: clamp(11px, calc(var(--land-h) * .03), 13.5px);
+.pc-layout .cam-banner {
+  font-size: clamp(11px, calc(var(--pc-h) * .03), 13.5px);
   padding: .28rem .65rem; max-width: 62%;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.landscape-layout .board-legend,
-.landscape-layout .board-minimap { display: none; }
+.pc-layout .board-legend,
+.pc-layout .board-minimap { display: none; }
 /* Aviso de andar / confirmar movimento: pílula compacta embaixo
    do mapa, sem cobrir os cômodos. */
-.landscape-layout .board-section > p[role="status"],
-.landscape-layout .board-section > div.mt-2 {
+.pc-layout .board-section > p[role="status"],
+.pc-layout .board-section > div.mt-2 {
   position: absolute; left: .4rem; right: auto; bottom: .4rem; z-index: 16;
   margin: 0; max-width: 66%;
   padding: .35rem .6rem;
-  font-size: clamp(12.5px, calc(var(--land-h) * .034), 15.5px);
+  font-size: clamp(12.5px, calc(var(--pc-h) * .034), 15.5px);
   line-height: 1.2;
 }
-.landscape-layout .board-section > div.mt-2 button {
-  min-height: clamp(30px, calc(var(--land-h) * .085), 42px);
+.pc-layout .board-section > div.mt-2 button {
+  min-height: clamp(30px, calc(var(--pc-h) * .085), 42px);
   padding: .3rem .7rem; white-space: nowrap;
 }
 
 /* Direita em cima: discussão, ação, credibilidade de todos e
    identidade — cabendo inteira, linhas legíveis, sem espremer. */
-.landscape-layout .area-right {
+.pc-layout .area-right {
   overflow-y: auto; overflow-x: hidden; scrollbar-width: thin;
   display: flex; flex-direction: column;
-  gap: clamp(.22rem, calc(var(--land-h) * .012), .45rem);
+  gap: clamp(.22rem, calc(var(--pc-h) * .012), .45rem);
   padding: 0;
 }
-.landscape-layout .area-right > * { margin-top: 0 !important; flex-shrink: 0; min-height: 0; }
-.landscape-layout .area-right > div:first-of-type { padding: .32rem .6rem; border-radius: .8rem; }
-.landscape-layout .area-right > div:first-of-type .font-display { display: none; }
-.landscape-layout .area-right p[role="status"] {
-  font-size: clamp(13.5px, calc(var(--land-h) * .038), 18px); line-height: 1.18;
+.pc-layout .area-right > * { margin-top: 0 !important; flex-shrink: 0; min-height: 0; }
+.pc-layout .area-right > div:first-of-type { padding: .32rem .6rem; border-radius: .8rem; }
+.pc-layout .area-right > div:first-of-type .font-display { display: none; }
+.pc-layout .area-right p[role="status"] {
+  font-size: clamp(13.5px, calc(var(--pc-h) * .038), 18px); line-height: 1.18;
 }
-.landscape-layout .area-right .secret-notice {
+.pc-layout .area-right .secret-notice {
   padding: .28rem .55rem;
-  font-size: clamp(12px, calc(var(--land-h) * .032), 14.5px); line-height: 1.2;
+  font-size: clamp(12px, calc(var(--pc-h) * .032), 14.5px); line-height: 1.2;
 }
-.landscape-layout .area-right .secret-notice p {
+.pc-layout .area-right .secret-notice p {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.landscape-layout .area-right section[aria-label="Suas ações"] { margin-top: 0; }
-.landscape-layout .area-right section[aria-label="Suas ações"] button {
-  min-height: clamp(34px, calc(var(--land-h) * .095), 52px);
+.pc-layout .area-right section[aria-label="Suas ações"] { margin-top: 0; }
+.pc-layout .area-right section[aria-label="Suas ações"] button {
+  min-height: clamp(34px, calc(var(--pc-h) * .095), 52px);
   padding-block: .35rem; padding-inline: .6rem;
-  font-size: clamp(13.5px, calc(var(--land-h) * .037), 17px); line-height: 1.15;
+  font-size: clamp(13.5px, calc(var(--pc-h) * .037), 17px); line-height: 1.15;
 }
 /* Pausa de intervenção e encontro cabendo na coluna direita
    deitada, com o botão de passar/rolar visível. */
-.landscape-layout .intervention-panel,
-.landscape-layout .encounter-panel {
+.pc-layout .intervention-panel,
+.pc-layout .encounter-panel {
   padding: .45rem .6rem; border-radius: .8rem;
 }
-.landscape-layout .intervention-panel > * + *,
-.landscape-layout .encounter-panel > * + * { margin-top: .3rem; }
-.landscape-layout .intervention-panel p,
-.landscape-layout .encounter-panel p {
-  font-size: clamp(12px, calc(var(--land-h) * .033), 15px); line-height: 1.16;
+.pc-layout .intervention-panel > * + *,
+.pc-layout .encounter-panel > * + * { margin-top: .3rem; }
+.pc-layout .intervention-panel p,
+.pc-layout .encounter-panel p {
+  font-size: clamp(12px, calc(var(--pc-h) * .033), 15px); line-height: 1.16;
 }
-.landscape-layout .intervention-panel .italic {
+.pc-layout .intervention-panel .italic {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.landscape-layout .intervention-panel .pause-hint { display: none; }
-.landscape-layout .intervention-panel .pause-waiting {
-  font-size: clamp(10.5px, calc(var(--land-h) * .029), 13px);
+.pc-layout .intervention-panel .pause-hint { display: none; }
+.pc-layout .intervention-panel .pause-waiting {
+  font-size: clamp(10.5px, calc(var(--pc-h) * .029), 13px);
 }
-.landscape-layout .intervention-panel > p:first-child {
-  font-size: clamp(10px, calc(var(--land-h) * .027), 12.5px);
+.pc-layout .intervention-panel > p:first-child {
+  font-size: clamp(10px, calc(var(--pc-h) * .027), 12.5px);
 }
 
-.landscape-layout .area-right > section[aria-label^="Painel de credibilidade"] {
+.pc-layout .area-right > section[aria-label^="Painel de credibilidade"] {
   flex: 1 1 auto; min-height: 0; overflow: hidden;
   display: flex; flex-direction: column;
 }
-.landscape-layout .area-right section[aria-label^="Painel de credibilidade"] > p {
+.pc-layout .area-right section[aria-label^="Painel de credibilidade"] > p {
   display: flex; margin-bottom: .18rem;
-  font-size: clamp(9.5px, calc(var(--land-h) * .026), 12px);
+  font-size: clamp(9.5px, calc(var(--pc-h) * .026), 12px);
   letter-spacing: .14em; white-space: nowrap; overflow: hidden;
 }
-.landscape-layout .area-right section[aria-label^="Painel de credibilidade"] > p > span { display: none; }
-.landscape-layout .area-right .cred-list {
+.pc-layout .area-right section[aria-label^="Painel de credibilidade"] > p > span { display: none; }
+.pc-layout .area-right .cred-list {
   flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none;
   display: flex; flex-direction: column; gap: .22rem;
 }
-.landscape-layout .area-right .cred-list::-webkit-scrollbar { display: none; }
-.landscape-layout .area-right .cred-list > li {
-  flex: 1 1 0; min-height: clamp(24px, calc(var(--land-h) * .066), 44px);
+.pc-layout .area-right .cred-list::-webkit-scrollbar { display: none; }
+.pc-layout .area-right .cred-list > li {
+  flex: 1 1 0; min-height: clamp(24px, calc(var(--pc-h) * .066), 44px);
   padding-block: .1rem; padding-inline: .5rem; border-radius: .6rem;
   line-height: 1.12;
 }
-.landscape-layout .area-right .cred-list svg {
-  height: clamp(18px, calc(var(--land-h) * .052), 32px);
+.pc-layout .area-right .cred-list svg {
+  height: clamp(18px, calc(var(--pc-h) * .052), 32px);
 }
-.landscape-layout .area-right .cred-list .text-\[14px\] {
-  font-size: clamp(13px, calc(var(--land-h) * .036), 16.5px); line-height: 1.12;
+.pc-layout .area-right .cred-list .text-\[14px\] {
+  font-size: clamp(13px, calc(var(--pc-h) * .036), 16.5px); line-height: 1.12;
 }
-.landscape-layout .area-right .cred-list .text-\[12px\] {
+.pc-layout .area-right .cred-list .text-\[12px\] {
   display: block;
-  font-size: clamp(10.5px, calc(var(--land-h) * .029), 13.5px); line-height: 1.12;
+  font-size: clamp(10.5px, calc(var(--pc-h) * .029), 13.5px); line-height: 1.12;
 }
-.landscape-layout .area-right .cred-list .text-\[26px\] {
-  font-size: clamp(19px, calc(var(--land-h) * .055), 30px);
+.pc-layout .area-right .cred-list .text-\[26px\] {
+  font-size: clamp(19px, calc(var(--pc-h) * .055), 30px);
 }
-.landscape-layout .identity-strip {
+.pc-layout .identity-strip {
   flex-shrink: 0; padding-block: .28rem; border-radius: .7rem;
 }
-.landscape-layout .identity-strip > span:first-child { display: none; }
-.landscape-layout .identity-strip .text-\[15px\] {
-  font-size: clamp(13px, calc(var(--land-h) * .036), 16.5px);
+.pc-layout .identity-strip > span:first-child { display: none; }
+.pc-layout .identity-strip .text-\[15px\] {
+  font-size: clamp(13px, calc(var(--pc-h) * .036), 16.5px);
 }
 
 /* Embaixo do mapa: personagem redondo no canto (nome inteiro,
    sem corte), faixa vermelha de provas e cartas curtas. */
-.landscape-layout .bottom-strip { height: 100%; gap: .5rem; align-items: stretch; }
-.landscape-layout .bottom-character {
-  flex: 0 0 clamp(78px, calc(var(--land-h) * .24), 170px);
+.pc-layout .bottom-strip { height: 100%; gap: .5rem; align-items: stretch; }
+.pc-layout .bottom-character {
+  flex: 0 0 clamp(78px, calc(var(--pc-h) * .24), 170px);
   justify-content: center; gap: .12rem; overflow: visible;
 }
-.landscape-layout .character-corner-inline .character-face {
-  width: clamp(58px, calc(var(--land-h) * .165), 132px);
-  height: clamp(58px, calc(var(--land-h) * .165), 132px);
+.pc-layout .character-corner-inline .character-face {
+  width: clamp(58px, calc(var(--pc-h) * .165), 132px);
+  height: clamp(58px, calc(var(--pc-h) * .165), 132px);
 }
-.landscape-layout .bottom-character-name { max-width: 100%; }
-.landscape-layout .bottom-character-name strong {
-  font-size: clamp(.82rem, calc(var(--land-h) * .034), 1.2rem);
+.pc-layout .bottom-character-name { max-width: 100%; }
+.pc-layout .bottom-character-name strong {
+  font-size: clamp(.82rem, calc(var(--pc-h) * .034), 1.2rem);
 }
-.landscape-layout .bottom-character-name span {
+.pc-layout .bottom-character-name span {
   display: block;
-  font-size: clamp(.68rem, calc(var(--land-h) * .027), .95rem);
+  font-size: clamp(.68rem, calc(var(--pc-h) * .027), .95rem);
 }
 /* Balão do personagem ao lado dele, na faixa de baixo — nunca
    por cima do mapa. */
-.landscape-layout .character-corner-inline .character-bubble {
+.pc-layout .character-corner-inline .character-bubble {
   left: calc(100% + 6px); bottom: auto; top: 0;
-  max-width: clamp(150px, calc(var(--land-h) * .5), 250px);
-  font-size: clamp(12px, calc(var(--land-h) * .033), 15px);
+  max-width: clamp(150px, calc(var(--pc-h) * .5), 250px);
+  font-size: clamp(12px, calc(var(--pc-h) * .033), 15px);
   padding: .35rem .55rem; line-height: 1.2;
 }
-.landscape-layout .bottom-main { justify-content: center; gap: .4rem; }
-.landscape-layout .proofs-strip {
+.pc-layout .bottom-main { justify-content: center; gap: .4rem; }
+.pc-layout .proofs-strip {
   flex: 0 0 auto;
-  min-height: clamp(34px, calc(var(--land-h) * .095), 72px);
+  min-height: clamp(34px, calc(var(--pc-h) * .095), 72px);
   padding: .3rem .65rem;
 }
-.landscape-layout .proofs-strip-label {
-  font-size: clamp(.8rem, calc(var(--land-h) * .033), 1.1rem);
+.pc-layout .proofs-strip-label {
+  font-size: clamp(.8rem, calc(var(--pc-h) * .033), 1.1rem);
 }
-.landscape-layout .proof-chip {
-  font-size: clamp(.82rem, calc(var(--land-h) * .033), 1.05rem);
+.pc-layout .proof-chip {
+  font-size: clamp(.82rem, calc(var(--pc-h) * .033), 1.05rem);
 }
-.landscape-layout .my-cards {
+.pc-layout .my-cards {
   flex: 0 1 auto;
-  height: clamp(58px, calc(var(--land-h) * .165), 150px);
-  max-height: clamp(58px, calc(var(--land-h) * .165), 150px);
+  height: clamp(58px, calc(var(--pc-h) * .165), 150px);
+  max-height: clamp(58px, calc(var(--pc-h) * .165), 150px);
   min-height: 0;
 }
-.landscape-layout .my-card {
-  flex: 1 1 0; max-width: clamp(150px, calc(var(--land-h) * .52), 300px);
+.pc-layout .my-card {
+  flex: 1 1 0; max-width: clamp(150px, calc(var(--pc-h) * .52), 300px);
   min-height: 0; padding: .4rem .55rem; justify-content: center;
 }
-.landscape-layout .my-card-name {
-  font-size: clamp(.9rem, calc(var(--land-h) * .037), 1.35rem);
+.pc-layout .my-card-name {
+  font-size: clamp(.9rem, calc(var(--pc-h) * .037), 1.35rem);
 }
-.landscape-layout .my-card-kind {
-  font-size: clamp(.76rem, calc(var(--land-h) * .03), 1.05rem);
+.pc-layout .my-card-kind {
+  font-size: clamp(.76rem, calc(var(--pc-h) * .03), 1.05rem);
 }
 
 /* Direita embaixo: painel verde, carta inteira legível, setas. */
-.landscape-layout .card-full-panel { height: 100%; padding: .45rem .3rem; }
-.landscape-layout .card-full-arrow {
-  width: clamp(26px, calc(var(--land-h) * .075), 44px);
-  font-size: clamp(1.7rem, calc(var(--land-h) * .07), 2.6rem);
+.pc-layout .card-full-panel { height: 100%; padding: .45rem .3rem; }
+.pc-layout .card-full-arrow {
+  width: clamp(26px, calc(var(--pc-h) * .075), 44px);
+  font-size: clamp(1.7rem, calc(var(--pc-h) * .07), 2.6rem);
 }
-.landscape-layout .card-full-body { overflow-y: auto; scrollbar-width: none; gap: .35rem; }
-.landscape-layout .card-full-body::-webkit-scrollbar { display: none; }
-.landscape-layout .card-full-card {
+.pc-layout .card-full-body { overflow-y: auto; scrollbar-width: none; gap: .35rem; }
+.pc-layout .card-full-body::-webkit-scrollbar { display: none; }
+.pc-layout .card-full-card {
   padding: .5rem .7rem; overflow: hidden; justify-content: center;
 }
-.landscape-layout .card-full-kind {
-  display: block; font-size: clamp(.9rem, calc(var(--land-h) * .036), 1.3rem);
+.pc-layout .card-full-kind {
+  display: block; font-size: clamp(.9rem, calc(var(--pc-h) * .036), 1.3rem);
   line-height: 1;
 }
-.landscape-layout .card-full-name {
-  font-size: clamp(1.05rem, calc(var(--land-h) * .045), 1.9rem);
+.pc-layout .card-full-name {
+  font-size: clamp(1.05rem, calc(var(--pc-h) * .045), 1.9rem);
   margin-top: .18rem;
 }
-.landscape-layout .card-full-text {
-  font-size: clamp(.9rem, calc(var(--land-h) * .036), 1.28rem);
+.pc-layout .card-full-text {
+  font-size: clamp(.9rem, calc(var(--pc-h) * .036), 1.28rem);
   line-height: 1.26; margin-top: .35rem;
 }
-.landscape-layout .card-full-tag {
+.pc-layout .card-full-tag {
   display: block;
-  font-size: clamp(.7rem, calc(var(--land-h) * .028), .95rem);
+  font-size: clamp(.7rem, calc(var(--pc-h) * .028), .95rem);
   margin-top: .35rem;
 }
-.landscape-layout .card-full-use {
-  min-height: clamp(36px, calc(var(--land-h) * .1), 54px);
-  font-size: clamp(.88rem, calc(var(--land-h) * .036), 1.15rem);
+.pc-layout .card-full-use {
+  min-height: clamp(36px, calc(var(--pc-h) * .1), 54px);
+  font-size: clamp(.88rem, calc(var(--pc-h) * .036), 1.15rem);
 }
-.landscape-layout .card-full-hint {
-  font-size: clamp(.78rem, calc(var(--land-h) * .03), 1rem);
+.pc-layout .card-full-hint {
+  font-size: clamp(.78rem, calc(var(--pc-h) * .03), 1rem);
 }
 
 /* Mesa na TV / telefone só com mão e peão: mesma grade única,
    mapa escondido e a direita ocupando o topo inteiro. */
-.landscape-layout .game-grid-tv {
+.pc-layout .game-grid-tv {
   grid-template-areas:
     "right right"
     "bottom cardfull"
     "bottom cardfull";
 }
-.landscape-layout .game-grid-tv .area-board { display: none; }
+.pc-layout .game-grid-tv .area-board { display: none; }
 /* Interrogação expandida ocupa a área do mapa, mesma grade. */
-.landscape-layout .area-board:has(.interrogation-scene) { overflow: hidden; }
-.landscape-layout .area-board:has(.interrogation-scene) .board-section { display: none; }
-.landscape-layout .interrogation-scene {
+.pc-layout .area-board:has(.interrogation-scene) { overflow: hidden; }
+.pc-layout .area-board:has(.interrogation-scene) .board-section { display: none; }
+.pc-layout .interrogation-scene {
   flex: 1; min-height: 0; height: 100%; margin-top: 0;
   overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none;
 }
-.landscape-layout .interrogation-scene::-webkit-scrollbar { display: none; }
+.pc-layout .interrogation-scene::-webkit-scrollbar { display: none; }
 
 /* Casca girada: respiro interno das barras do app (nada fica
    embaixo da barra do celular), mesma regra em toda tela. */
-.forced-landscape-shell .home-main,
-.forced-landscape-shell .tv-main {
-  padding-left: calc(.5rem + var(--header-height, 0px));
-  padding-right: calc(.5rem + var(--bottom-padding, 0px));
-}
-.forced-landscape-shell .drawer-panel { right: var(--bottom-padding, 0px); }
-.forced-landscape-shell .overlay-footer {
-  padding-right: calc(1rem + var(--bottom-padding, 0px));
-  padding-left: calc(1rem + var(--header-height, 0px));
-}
 
 /* Botões da mesa na coluna direita, em cima da discussão — o
    mapa começa no topo, como no desenho. */
-.landscape-layout .game-topbar {
+.pc-layout .game-topbar {
   display: flex; align-items: center; gap: .35rem; flex-wrap: nowrap;
 }
-.landscape-layout .game-topbar button {
-  min-height: clamp(28px, calc(var(--land-h) * .082), 40px);
+.pc-layout .game-topbar button {
+  min-height: clamp(28px, calc(var(--pc-h) * .082), 40px);
   padding: .18rem .55rem; white-space: nowrap;
-  font-size: clamp(12px, calc(var(--land-h) * .034), 15px);
+  font-size: clamp(12px, calc(var(--pc-h) * .034), 15px);
 }
-.landscape-layout .game-topbar .horizontal-label-full { display: none; }
-.landscape-layout .game-topbar .horizontal-label-short { display: inline; }
-.landscape-layout .area-right > .instruction-box { padding: .32rem .6rem; border-radius: .8rem; }
-.landscape-layout .area-right > .instruction-box .font-display {
+
+.pc-layout .area-right > .instruction-box { padding: .32rem .6rem; border-radius: .8rem; }
+.pc-layout .area-right > .instruction-box .font-display {
   display: block;
-  font-size: clamp(9.5px, calc(var(--land-h) * .026), 12px);
+  font-size: clamp(9.5px, calc(var(--pc-h) * .026), 12px);
   letter-spacing: .14em; white-space: nowrap; overflow: hidden;
 }
 /* Direita ganha altura: discussão + credibilidade inteiras. */
-.landscape-layout .game-grid {
+.pc-layout .game-grid {
   grid-template-rows: minmax(0, 43fr) minmax(0, 22fr) minmax(0, 35fr);
 }
-.landscape-layout .game-grid-tv {
+.pc-layout .game-grid-tv {
   grid-template-rows: minmax(0, 43fr) minmax(0, 22fr) minmax(0, 35fr);
 }
-.landscape-layout .area-right .cred-list > li {
-  min-height: clamp(22px, calc(var(--land-h) * .06), 44px);
+.pc-layout .area-right .cred-list > li {
+  min-height: clamp(22px, calc(var(--pc-h) * .06), 44px);
 }
 
 /* Identidade junto do personagem, embaixo do nome: a coluna
    direita fica só discussão + credibilidade inteiras. */
-.landscape-layout .bottom-character .identity-strip {
+.pc-layout .bottom-character .identity-strip {
   width: 100%; padding: .22rem .4rem; border-radius: .6rem; text-align: center;
 }
-.landscape-layout .bottom-character .identity-strip .text-\[15px\] {
-  font-size: clamp(11.5px, calc(var(--land-h) * .031), 14.5px);
+.pc-layout .bottom-character .identity-strip .text-\[15px\] {
+  font-size: clamp(11.5px, calc(var(--pc-h) * .031), 14.5px);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.landscape-layout .game-topbar button { flex: 0 0 auto; }
-.landscape-layout .game-topbar .flex-1 { flex: 1 1 0; min-width: 0; }
-.landscape-layout .area-right .cred-list { container-type: size; }
-.landscape-layout .area-right .cred-list > li {
-  min-height: clamp(20px, calc(var(--land-h) * .055), 44px);
+.pc-layout .game-topbar button { flex: 0 0 auto; }
+.pc-layout .game-topbar .flex-1 { flex: 1 1 0; min-width: 0; }
+.pc-layout .area-right .cred-list { container-type: size; }
+.pc-layout .area-right .cred-list > li {
+  min-height: clamp(20px, calc(var(--pc-h) * .055), 44px);
 }
 @container (max-height: 104px) {
-  .landscape-layout .area-right .cred-list .text-\[12px\] { display: none; }
-  .landscape-layout .area-right .cred-list svg { height: 16px; }
+  .pc-layout .area-right .cred-list .text-\[12px\] { display: none; }
+  .pc-layout .area-right .cred-list svg { height: 16px; }
 }
 
 /* Comparação lado a lado com o desenho: nome do cômodo sem
    sobrepor o vizinho, credibilidade inteira sem corte e balão
    do personagem sem cobrir as provas. */
 .room-label { letter-spacing: .04em !important; padding-inline: .35rem !important; }
-.landscape-layout .area-right { gap: .3rem; }
-.landscape-layout .area-right p[role="status"] {
-  font-size: clamp(13.5px, calc(var(--land-h) * .036), 17px);
+.pc-layout .area-right { gap: .3rem; }
+.pc-layout .area-right p[role="status"] {
+  font-size: clamp(13.5px, calc(var(--pc-h) * .036), 17px);
 }
-.landscape-layout .area-right section[aria-label="Suas ações"] button {
-  min-height: clamp(32px, calc(var(--land-h) * .088), 50px);
+.pc-layout .area-right section[aria-label="Suas ações"] button {
+  min-height: clamp(32px, calc(var(--pc-h) * .088), 50px);
 }
-.landscape-layout .area-right section[aria-label^="Painel de credibilidade"] > p {
+.pc-layout .area-right section[aria-label^="Painel de credibilidade"] > p {
   margin-bottom: .1rem;
 }
-.landscape-layout .area-right .cred-list { gap: .18rem; }
-.landscape-layout .area-right .cred-list > li {
-  min-height: clamp(20px, calc(var(--land-h) * .052), 44px);
+.pc-layout .area-right .cred-list { gap: .18rem; }
+.pc-layout .area-right .cred-list > li {
+  min-height: clamp(20px, calc(var(--pc-h) * .052), 44px);
 }
-.landscape-layout .character-corner-inline .character-bubble {
+.pc-layout .character-corner-inline .character-bubble {
   top: auto; bottom: 0;
-  max-width: clamp(140px, calc(var(--land-h) * .44), 240px);
-  font-size: clamp(11.5px, calc(var(--land-h) * .031), 14.5px);
+  max-width: clamp(140px, calc(var(--pc-h) * .44), 240px);
+  font-size: clamp(11.5px, calc(var(--pc-h) * .031), 14.5px);
 }
 
 /* Painel verde no telefone: carta inteira sem cortar o nome;
    credibilidade no PC sem linhas gigantes vazias. */
-.landscape-layout .card-full-panel { container-type: size; }
-.landscape-layout .card-full-card { justify-content: safe center; }
+.pc-layout .card-full-panel { container-type: size; }
+.pc-layout .card-full-card { justify-content: safe center; }
 @container (max-height: 170px) {
-  .landscape-layout .card-full-kind { display: none; }
-  .landscape-layout .card-full-tag { display: none; }
-  .landscape-layout .card-full-hint { display: none; }
+  .pc-layout .card-full-kind { display: none; }
+  .pc-layout .card-full-tag { display: none; }
+  .pc-layout .card-full-hint { display: none; }
 }
-.landscape-layout .area-right .cred-list { justify-content: space-between; }
-.landscape-layout .area-right .cred-list > li { max-height: 76px; }
-.landscape-layout .character-corner-inline .character-bubble {
+.pc-layout .area-right .cred-list { justify-content: space-between; }
+.pc-layout .area-right .cred-list > li { max-height: 76px; }
+.pc-layout .character-corner-inline .character-bubble {
   left: calc(100% - 14px); bottom: 42%;
-  max-width: clamp(128px, calc(var(--land-h) * .4), 230px);
+  max-width: clamp(128px, calc(var(--pc-h) * .4), 230px);
 }
 
 /* ================================================================
@@ -1902,7 +1507,7 @@ html, body { overflow-x: clip; }
    ================================================================ */
 .house-editor-board {
   position: absolute; inset: 0; margin: auto; min-height: 0;
-  width: min(100%, 66dvw);
+  width: min(100%, 844.8px);
 }
 .room-editor-piece {
   position: absolute; z-index: 3; padding: 0; margin: 0;
@@ -1918,7 +1523,7 @@ html, body { overflow-x: clip; }
 .room-editor-label {
   margin-top: 3px; pointer-events: none; white-space: nowrap;
   font-family: var(--font-display); font-weight: 900;
-  font-size: clamp(8px, 1.35vw, 13px); letter-spacing: .06em;
+  font-size: clamp(8px, 17.3px, 13px); letter-spacing: .06em;
   text-transform: uppercase; color: #f3e5c3;
   background: rgba(18, 11, 5, .82); border: 1px solid rgba(201, 162, 39, .65);
   border-radius: 6px; padding: 1px 6px;
@@ -1932,38 +1537,12 @@ html, body { overflow-x: clip; }
 }
 .room-editor-removed-btn { opacity: .65; text-decoration: line-through; }
 
-/* Editor no telefone com o jogo girado na tela: a janela continua
-   em pé para as media queries, mas o desenho local é deitado.
-   Sem isto, as regras de tela estreita empilham prévia e controles
-   na mesma coluna, a linha dos controles toma a altura toda e a
-   prévia (casas/cômodos) colapsa para zero — folha preta. Dentro
-   da casca girada vale a mesma disposição do PC/telefone virado:
-   prévia à esquerda, controles à direita, uma linha só. */
-.forced-landscape-shell .layout-editor-body {
-  grid-template-columns: minmax(0, 1fr) minmax(262px, 312px);
-  grid-template-rows: minmax(0, 1fr);
-}
-.forced-landscape-shell .layout-editor-preview { grid-column: 1; grid-row: 1; }
-.forced-landscape-shell .layout-editor-controls {
-  grid-column: 2; grid-row: 1;
-  border-left: 1px solid var(--border); border-top: none;
-}
-/* Telefone em pé sem giro (Voltar ao normal): prévia em cima com
-   altura garantida, controles embaixo rolando. */
-@media (orientation: portrait) and (max-width: 760px) {
-  .layout-editor-body {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 46%) minmax(0, 54%);
-  }
-  .layout-editor-preview { grid-column: 1; grid-row: 1; }
-  .layout-editor-controls { grid-column: 1; grid-row: 2; }
-}
 /* Folha dos editores de casas/cômodos: altura pela proporção da
    arte (nunca estica), largura cabendo na prévia e na altura
    deitada — igual no PC, no telefone e na TV. */
 .house-editor-board {
   height: auto;
-  width: min(100%, calc(var(--land-h) * 1.45));
+  width: min(100%, calc(var(--pc-h) * 1.45));
 }
 
 /* ================================================================
@@ -1992,7 +1571,7 @@ html, body { overflow-x: clip; }
    de cada jogador. */
 .confronto-holo {
   position: relative; display: block;
-  width: min(11.5rem, 36vw); aspect-ratio: 3 / 4;
+  width: min(11.5rem, 460.8px); aspect-ratio: 3 / 4;
   border: 1px solid color-mix(in srgb, var(--holo, #7fd8e8) 75%, transparent);
   border-radius: 1.1rem; overflow: hidden;
   background: linear-gradient(180deg, rgba(127,216,232,.16), rgba(127,216,232,.04));
@@ -2059,7 +1638,7 @@ html, body { overflow-x: clip; }
 }
 .confronto-actor figcaption strong {
   font-family: var(--font-display); font-weight: 900;
-  font-size: clamp(1.05rem, 4.4vw, 1.5rem);
+  font-size: clamp(1.05rem, 56.3px, 1.5rem);
   text-shadow: 0 2px 8px rgba(0,0,0,.8);
 }
 .confronto-actor figcaption small {
@@ -2081,17 +1660,10 @@ html, body { overflow-x: clip; }
   from { opacity: 0; transform: scale(.4) rotate(-14deg); }
   to { opacity: 1; transform: none; }
 }
-.confronto-actors-small .confronto-holo { width: min(7.5rem, 30vw); border-radius: .9rem; }
+.confronto-actors-small .confronto-holo { width: min(7.5rem, 384px); border-radius: .9rem; }
 .confronto-actors-small .confronto-actor figcaption strong { font-size: 1rem; }
 .confronto-actors-small .confronto-actor figcaption small { font-size: .8rem; }
 .confronto-actors-small .confronto-vs { font-size: 1.4rem; }
-.landscape-compact .confronto-holo {
-  width: auto; height: calc(var(--land-h) * 0.34); aspect-ratio: 3 / 4;
-}
-.landscape-compact .confronto-actors-small .confronto-holo {
-  height: calc(var(--land-h) * 0.26);
-}
-.landscape-compact .card-scene-center { overflow-y: auto; justify-content: flex-start; }
 
 /* Retrato redondo reagindo no canto, com a expressão do momento. */
 .character-portrait {
@@ -2139,10 +1711,10 @@ html, body { overflow-x: clip; }
 .card-scene-target {
   margin-top: .35rem;
   font-family: var(--font-display); font-weight: 900;
-  font-size: clamp(1.05rem, 4.5vw, 1.45rem); line-height: 1.15;
+  font-size: clamp(1.05rem, 57.6px, 1.45rem); line-height: 1.15;
   color: var(--accent); text-wrap: balance;
 }
-.scene-cards-dupla .card-scene-target { font-size: clamp(.95rem, 3.8vw, 1.2rem); }
+.scene-cards-dupla .card-scene-target { font-size: clamp(.95rem, 48.6px, 1.2rem); }
 
 /* ================================================================
    Votação final na tela grande (Yuri): arte do salão com o
@@ -2155,7 +1727,7 @@ html, body { overflow-x: clip; }
   animation: scene-darken .4s ease-out both;
 }
 .voting-scene-embedded {
-  position: relative; height: 100%; min-height: min(78vh, 52rem);
+  position: relative; height: 100%; min-height: min(561.6px, 52rem);
   border-radius: 1rem; border: 1px solid var(--border);
 }
 .voting-scene-bg {
@@ -2170,7 +1742,7 @@ html, body { overflow-x: clip; }
 .voting-scene-inner {
   position: relative; height: 100%; min-height: 0;
   display: flex; flex-direction: column;
-  padding: .8rem 1rem calc(.8rem + env(safe-area-inset-bottom, 0px));
+  padding: .8rem 1rem;
   gap: .5rem;
 }
 .voting-scene-head {
@@ -2183,9 +1755,9 @@ html, body { overflow-x: clip; }
 }
 .voting-scene-title {
   font-weight: 900; line-height: 1.02;
-  font-size: clamp(1.7rem, 6vw, 3.2rem); color: #f5ecd2;
+  font-size: clamp(1.7rem, 76.8px, 3.2rem); color: #f5ecd2;
 }
-.voting-scene-sub { font-size: clamp(.95rem, 2.6vw, 1.2rem); font-style: italic; color: #efe3c8; }
+.voting-scene-sub { font-size: clamp(.95rem, 33.3px, 1.2rem); font-style: italic; color: #efe3c8; }
 .voting-scene-close {
   flex: none; margin-left: auto; min-height: 44px;
   padding: .5rem .9rem; border-radius: 9999px;
@@ -2195,10 +1767,10 @@ html, body { overflow-x: clip; }
 /* Fileira no palco sem tapar o Detetive: ele fica de costas em
    primeiro plano, olhando para os jogadores enfileirados. */
 .voting-lineup {
-  flex: none; height: min(56dvh, 33rem); min-height: 0;
+  flex: none; height: min(403.2px, 33rem); min-height: 0;
   display: flex; align-items: flex-end; justify-content: center;
-  gap: clamp(.35rem, 1.4vw, 1rem);
-  padding: 0 clamp(0rem, 4vw, 4rem);
+  gap: clamp(.35rem, 17.9px, 1rem);
+  padding: 0 clamp(0rem, 51.2px, 4rem);
 }
 .voting-suspect {
   flex: 1 1 0; min-width: 0; max-width: 12rem; height: 100%;
@@ -2254,20 +1826,20 @@ html, body { overflow-x: clip; }
 }
 .voting-suspect-plate strong {
   font-family: var(--font-display); font-weight: 900;
-  font-size: clamp(.92rem, 2.6vw, 1.25rem);
+  font-size: clamp(.92rem, 33.3px, 1.25rem);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .voting-suspect-plate small {
-  font-style: italic; color: #d8c9a3; font-size: clamp(.68rem, 1.9vw, .85rem);
+  font-style: italic; color: #d8c9a3; font-size: clamp(.68rem, 24.3px, .85rem);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.voting-suspect-cred { font-family: var(--font-display); font-weight: 900; font-size: clamp(.95rem, 2.6vw, 1.3rem); }
+.voting-suspect-cred { font-family: var(--font-display); font-weight: 900; font-size: clamp(.95rem, 33.3px, 1.3rem); }
 .voting-scene-foot {
   flex: none; margin-top: auto; border-radius: 1rem; padding: .65rem .85rem;
   background: rgba(8,10,8,.9); border: 1px solid rgba(201,162,39,.4);
   box-shadow: 0 16px 40px rgba(0,0,0,.6);
 }
-.voting-scene-status { font-size: clamp(1rem, 2.8vw, 1.3rem); font-weight: 700; line-height: 1.25; }
+.voting-scene-status { font-size: clamp(1rem, 35.8px, 1.3rem); font-weight: 700; line-height: 1.25; }
 .voting-votes {
   display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .45rem;
   max-height: 5.2rem; overflow-y: auto; overscroll-behavior: contain;
@@ -2293,26 +1865,9 @@ html, body { overflow-x: clip; }
 .voting-scene-btn-arrest { margin-top: .55rem; width: 100%; background: #9e2b25; color: #fff; }
 .voting-scene-rule { margin-top: .5rem; font-size: .92rem; font-style: italic; color: #d8c9a3; line-height: 1.3; }
 /* Telefone em pé: fileira em duas linhas, ninguém some. */
-@media (orientation: portrait) and (max-width: 700px) {
-  .voting-lineup { flex-wrap: wrap; align-content: flex-end; padding: 0; }
-  .voting-suspect { flex: 1 1 29%; max-width: 33%; height: auto; }
-  .voting-suspect-frame { flex: none; aspect-ratio: 3 / 3.6; }
-  .voting-scene-vote { flex-direction: column; }
-  .voting-scene-vote .voting-scene-btn { width: 100%; }
-}
 /* Telefone deitado (altura curta): título e rodapé enxutos,
    fileira manda na tela. */
-.landscape-compact .voting-scene-inner { padding: .45rem .8rem; gap: .35rem; }
-.landscape-compact .voting-scene-title { font-size: clamp(1.3rem, calc(var(--land-h) * 0.075), 2.2rem); }
-.landscape-compact .voting-scene-sub { font-size: .92rem; }
-.landscape-compact .voting-scene-foot { padding: .45rem .7rem; }
-.landscape-compact .voting-scene-status { font-size: 1rem; }
-.landscape-compact .voting-scene-rule { display: none; }
-.landscape-compact .voting-votes { max-height: 3.4rem; }
-.landscape-compact .voting-lineup { height: calc(var(--land-h) * 0.52); }
-@media (orientation: portrait) and (max-width: 700px) {
-  .voting-lineup { height: auto; flex: 1 1 auto; }
-}
+
 @media (prefers-reduced-motion: reduce) {
   .voting-scene, .voting-suspect { animation: none; }
   .voting-suspect { transition: none; }
@@ -2408,7 +1963,7 @@ html, body { overflow-x: clip; }
   color: var(--text); font-size: 19px; line-height: 1;
 }
 .card-scene-story {
-  width: min(560px, 94vw); margin-top: 10px; text-align: left;
+  width: min(560px, 1203.2px); margin-top: 10px; text-align: left;
   border: 1.5px solid var(--accent); border-radius: 16px;
   background: rgba(20,16,10,.94); color: #f5ecd2;
   padding: 10px 14px; font-size: 16px; line-height: 1.4;
@@ -2434,30 +1989,335 @@ html, body { overflow-x: clip; }
   color: #f5ecd2; padding: 7px 10px; font-size: 15px; font-weight: 700;
 }
 /* Telefone deitado: cena enxuta, retrato menor, nada corta. */
-.landscape-compact .story-scene { padding: 8px 10px; }
-.landscape-compact .story-scene-title { font-size: 17px; }
-.landscape-compact .story-scene-text { font-size: 15.5px; margin-top: 6px; }
-.landscape-compact .story-quotes { font-size: 14.5px; margin-top: 6px; }
-.landscape-compact .story-person-img { width: 34px; height: 34px; }
-.landscape-compact .story-action { min-height: 36px; padding: 5px 10px; font-size: 12.5px; }
-.landscape-compact .card-scene-story { font-size: 14.5px; padding: 8px 11px; margin-top: 7px; }
+
 @media (prefers-reduced-motion: reduce) {
   .story-scene { animation: none; }
 }
 /* Bate-papo deitado: a lista de cenas manda na altura — cabeçalho,
    abas, progresso, campo e voltar enxutos, nada espreme a história. */
-.landscape-compact .drawer-panel { padding: .6rem .7rem; }
-.landscape-compact .drawer-chat-note { display: none; }
-.landscape-compact .chat-tabs-head { margin-bottom: 4px; }
-.landscape-compact .chat-tab { padding: 5px 8px; font-size: 12.5px; }
-.landscape-compact .story-progress {
-  display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  padding: 5px 9px; margin-bottom: 5px; font-size: 12.5px;
+
+/* ================================================================
+   PALCO FIXO 1280x720 (Yuri: "no modo computador fica certinho,
+   no modo telefone fica essa coisa espremida" — regra única de
+   verdade: mesmo layout do PC escalando no telefone, sem modo
+   telefone separado espremendo).
+   O jogo é desenhado UMA vez em 1280x720 (.stage). A casca só
+   escala o palco como unidade única para caber na tela e gira
+   90° no telefone em pé. Dentro do palco --pc-h vale sempre
+   720px e nenhuma regra muda por tamanho de tela: media queries
+   e unidades vw/vh/dvh da janela real são neutralizadas abaixo
+   com os valores que elas teriam num palco de 1280x720.
+   ================================================================ */
+.stage-viewport {
+  position: fixed; inset: 0; overflow: hidden;
+  background: #07090c;
 }
-.landscape-compact .story-progress strong { margin-right: 8px; }
-.landscape-compact .chat-tabs > .mt-3 { margin-top: .4rem; }
-.landscape-compact .drawer-panel > .mt-3 { margin-top: .4rem; }
-.landscape-compact .chat-tabs-list { gap: 6px; }
+.stage {
+  --pc-h: 720px;
+  position: absolute; left: 0; top: 0;
+  width: 1280px; height: 720px;
+  overflow: hidden;
+  transform-origin: 0 0;
+  background: var(--bg); color: var(--text);
+  font-family: var(--font-body);
+}
+.stage .min-h-screen { min-height: 720px; height: 720px; overflow: hidden; }
+/* Rótulos inteiros sempre, como no PC. */
+
+/* Editor visual: prévia à esquerda, controles à direita, sempre. */
+.stage .layout-editor-body {
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+  grid-template-rows: minmax(0, 1fr);
+}
+.stage .layout-editor-preview { grid-column: 1; grid-row: 1; }
+.stage .layout-editor-controls {
+  grid-column: 2; grid-row: 1;
+  border-left: 1px solid var(--border); border-top: none;
+}
+.stage .layout-editor-hint { display: block; }
+/* Votação: fileira numa linha só, como no PC. */
+.stage .voting-lineup {
+  flex-wrap: nowrap; align-content: normal;
+  height: 403px; gap: 1rem; padding: 0 4rem;
+}
+.stage .voting-suspect { flex: 1 1 0; max-width: 12rem; height: 100%; }
+.stage .voting-suspect-frame { flex: 1; aspect-ratio: auto; }
+.stage .voting-scene-vote { flex-direction: row; }
+.stage .voting-scene-vote .voting-scene-btn { width: auto; }
+.stage .voting-scene-title { font-size: 3.2rem; }
+.stage .voting-scene-sub { font-size: 1.2rem; }
+.stage .voting-suspect-name { font-size: 1.25rem; }
+.stage .voting-suspect-cred { font-size: 1.3rem; }
+.stage .voting-scene-status { font-size: 1.3rem; }
+.stage .voting-scene-embedded { min-height: 0; }
+/* Unidades da janela real viram medidas do palco (1280 de largura). */
+.stage .scene-overlay-title { font-size: 6.5rem; }
+.stage .scene-overlay-subtitle { font-size: 3rem; }
+.stage .character-corner { max-width: 300px; }
+.stage .card-scene-name { font-size: 2.7rem; }
+.stage .scene-cards .scene-played-card { width: 25rem; }
+.stage .scene-cards-dupla .scene-played-card { width: 20rem; }
+.stage .scene-cards-dupla .card-scene-name { font-size: 2rem; }
+.stage .scene-cards-dupla .card-scene-text { font-size: 1.2rem; }
+.stage .card-full-name { font-size: 1.7rem; }
+.stage .house-editor-board { width: min(100%, 1044px); }
+.stage .house-editor-cell { font-size: 15px; }
+.stage .house-editor-room, .stage .room-editor-label { font-size: 13px; }
+.stage .confronto-actor figcaption strong { font-size: 1.5rem; }
+.stage .confronto-holo { width: 11.5rem; }
+.stage .confronto-actors-small .confronto-holo { width: 7.5rem; }
+.stage .card-scene-story { width: 560px; }
+.stage .dice-scene-kicker, .stage .scene-kicker, .stage .event-scene-kicker { max-width: 1178px; }
+
+/* ================================================================
+   Sala de Interrogação dentro do palco: detetive grande animado
+   (aponta desde a rodada 1, bate na mesa na reta final/carta
+   dura), frases uma por uma no balão, carta verde valendo e a
+   RESPOSTA presa no rodapé da cena — visível e tocável sempre,
+   sem rolagem escondida (Yuri não conseguiu responder).
+   ================================================================ */
+.interrogation-scene {
+  display: flex; flex-direction: column;
+  height: 100%; min-height: 0; margin-top: 0;
+  overflow: hidden;
+  border: 2px solid #c9a227; border-radius: 24px;
+  background: linear-gradient(to bottom, #1a1409, #101a13 55%, #0b100d);
+  box-shadow: 0 10px 36px rgba(0,0,0,.55);
+}
+.interrogation-head {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 8px 12px; border-bottom: 1px solid rgba(201,162,39,.4);
+}
+.interrogation-head h2 {
+  font-family: var(--font-display); font-weight: 900; letter-spacing: .04em;
+  font-size: 20px; color: #ffd94d; margin: 0;
+}
+.interrogation-tv .interrogation-head h2 { font-size: 32px; }
+.interrogation-chip {
+  border-radius: 9999px; background: #241a08; color: #efe3c8;
+  padding: 3px 10px; font-family: var(--font-display); font-weight: 700; font-size: 13px;
+}
+.interrogation-aggro-chip { background: #2c1714; color: #f0b8b0; }
+.interrogation-body {
+  flex: 1; min-height: 0; display: flex; gap: 14px; padding: 12px 12px 8px;
+}
+.detective-portrait-wrap {
+  position: relative; flex: none; text-align: center;
+  display: flex; flex-direction: column; align-items: center; min-height: 0;
+}
+.detective-portrait { width: 196px; }
+.interrogation-tv .detective-portrait { width: 320px; }
+.pc-layout .interrogation-scene .detective-portrait-wrap img {
+  max-height: none; width: 100%; aspect-ratio: 4/5;
+}
+.detective-name {
+  margin-top: 6px; font-family: var(--font-display); font-weight: 900;
+  font-size: 16px; line-height: 1.15;
+}
+.detective-role { font-size: 13px; line-height: 1.2; color: var(--dim); max-width: 210px; }
+/* Animação do detetive por agressividade: inclina e aponta sempre;
+   na reta final treme batendo na mesa. */
+.detective-aggro-1 .detective-portrait { animation: detective-lean 2.2s ease-in-out infinite alternate; }
+.detective-aggro-2 .detective-portrait { animation: detective-lean 1.1s ease-in-out infinite alternate; }
+.detective-aggro-3 .detective-portrait { animation: detective-slam .5s ease-in-out infinite; }
+@keyframes detective-lean {
+  from { transform: rotate(-1.2deg) translateY(0); }
+  to { transform: rotate(1.6deg) translateY(4px) scale(1.03); }
+}
+@keyframes detective-slam {
+  0%, 100% { transform: rotate(0deg) translateY(0); }
+  30% { transform: rotate(2.4deg) translateY(7px) scale(1.05); }
+  55% { transform: rotate(-1.6deg) translateY(-2px); }
+}
+.detective-point {
+  position: absolute; right: -30px; top: 32%; font-size: 52px; z-index: 6;
+  filter: drop-shadow(0 4px 6px rgba(0,0,0,.6)); pointer-events: none;
+  animation: detective-point .9s ease-in-out infinite alternate;
+}
+.detective-aggro-2 .detective-point { animation-duration: .5s; font-size: 58px; }
+.detective-aggro-3 .detective-point { animation-duration: .32s; font-size: 64px; }
+.detective-bang {
+  position: absolute; right: -14px; bottom: 22%; font-size: 44px; z-index: 6;
+  pointer-events: none; animation: detective-bang .8s ease-in-out infinite;
+}
+.detective-aggro-3 .detective-bang { animation-duration: .45s; font-size: 54px; }
+.interrogation-side {
+  flex: 1; min-width: 0; min-height: 0;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.interrogation-bubble {
+  position: relative; flex: none;
+  border-radius: 16px; background: #f5ecd2; color: #241a08;
+  padding: 12px 14px; box-shadow: 0 10px 24px rgba(0,0,0,.45);
+}
+.interrogation-bubble-tail {
+  position: absolute; left: -8px; top: 32px; width: 16px; height: 16px;
+  transform: rotate(45deg); background: #f5ecd2;
+}
+.interrogation-bubble-kicker {
+  font-family: var(--font-display); font-size: 11px; font-weight: 900;
+  letter-spacing: .2em; color: #7a5c14; margin: 0;
+}
+.interrogation-tv .interrogation-bubble-kicker { font-size: 16px; }
+.interrogation-target {
+  flex: none; display: flex; align-items: center; gap: 10px;
+  border: 1px solid var(--border); border-radius: 16px;
+  background: var(--surface); padding: 8px 12px;
+}
+.interrogation-target p { margin: 0; font-size: 16px; line-height: 1.25; min-width: 0; }
+.interrogation-target p span, .interrogation-target p em { display: block; color: var(--dim); }
+.interrogation-last { flex: none; margin: 0; font-size: 15px; font-style: italic; color: var(--dim); }
+.interrogation-green { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.interrogation-reshuffled {
+  margin: 0 0 8px; text-align: center; font-size: 15px; font-style: italic; color: #ffd94d;
+}
+.interrogation-green-card {
+  max-width: 560px; margin: 0 auto 8px; padding: 12px 16px; text-align: center;
+}
+.interrogation-green-kicker {
+  font-family: var(--font-display); font-size: 11px; font-weight: 900;
+  letter-spacing: .18em; color: #7a5c14; margin: 0;
+}
+.interrogation-green-card h3 {
+  font-family: var(--font-display); font-weight: 900; font-size: 26px;
+  line-height: 1.15; margin: 4px 0 0;
+}
+.interrogation-green-card p { font-size: 16px; line-height: 1.35; margin: 4px 0 0; }
+.interrogation-actions {
+  flex: none; border-top: 1px solid rgba(201,162,39,.4);
+  padding: 10px 12px 12px; background: rgba(0,0,0,.35);
+}
+.interrogation-action-text { margin: 0 0 8px; font-size: 17px; line-height: 1.35; }
+.interrogation-tv .interrogation-action-text { font-size: 24px; }
+.interrogation-answer-input {
+  width: 100%; box-sizing: border-box; border-radius: 12px;
+  border: 1px solid var(--border); background: var(--bg); color: var(--text);
+  padding: 10px 12px; font-size: 17px; margin-bottom: 8px; resize: none;
+}
+.interrogation-silenced {
+  margin: 0 0 8px; border-radius: 12px; background: #2c1714; color: #f0b8b0;
+  padding: 10px 12px; font-size: 16px;
+}
+.interrogation-btns { display: grid; grid-template-columns: 1fr; gap: 8px; }
+.interrogation-btns-3 { grid-template-columns: 1fr 1fr 1fr; }
+.interrogation-btn {
+  min-height: 52px; border-radius: 14px; padding: 10px 12px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  font-family: var(--font-display); font-size: 16px; font-weight: 900; line-height: 1.2;
+  cursor: pointer;
+}
+.interrogation-btn:disabled { opacity: .4; }
+.interrogation-btn-deliver { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.interrogation-hide { display: flex; flex-direction: column; gap: 6px; }
+.interrogation-hide select {
+  min-height: 40px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text); padding: 6px 10px; font-size: 15px;
+}
+.interrogation-hide .interrogation-btn { flex: 1; }
+.interrogation-queue { display: flex; flex-wrap: wrap; gap: 8px; }
+.interrogation-queue-btn {
+  flex: 1 1 220px; display: flex; align-items: center; gap: 10px;
+  border: 2px solid var(--border); border-radius: 16px; background: var(--surface);
+  color: var(--text); padding: 10px 12px; text-align: left; cursor: pointer;
+}
+.interrogation-queue-btn:disabled { opacity: .4; }
+.interrogation-queue-btn span { min-width: 0; flex: 1; line-height: 1.25; }
+.interrogation-queue-btn strong { display: block; font-size: 17px; }
+.interrogation-queue-btn small { display: block; font-size: 14px; font-style: italic; color: var(--dim); }
+@media (prefers-reduced-motion: reduce) {
+  .detective-aggro-1 .detective-portrait,
+  .detective-aggro-2 .detective-portrait,
+  .detective-aggro-3 .detective-portrait { animation: none; }
+}
+
+/* Hierarquia visual no palco único (Yuri): o mais importante e
+   mais usado é o maior e mais claro — ação da vez e mapa mandam;
+   cartas e provas claras; secundário (editor, menu, sair) discreto. */
+.stage .instruction-box {
+  border-radius: 16px; padding: 10px 14px;
+  border: 2px solid var(--border); background: var(--surface);
+}
+.stage .instruction-mine {
+  border: 3px solid var(--accent); background: #2b1f08;
+  box-shadow: 0 0 0 2px rgba(201,162,39,.35), 0 8px 24px rgba(0,0,0,.5);
+}
+.stage .instruction-box .font-display {
+  display: block; font-size: 12px; letter-spacing: .16em; color: var(--accent);
+}
+.stage .instruction-box p[role="status"] {
+  font-size: 21px; font-weight: 900; line-height: 1.2; margin-top: 2px;
+}
+.stage .instruction-waiting p[role="status"] { font-size: 18px; font-weight: 700; color: var(--dim); }
+.stage .area-right section[aria-label="Suas ações"] button {
+  min-height: 56px; font-size: 18px; font-weight: 900; border-radius: 14px;
+}
+.stage .game-topbar button {
+  min-height: 34px; font-size: 13px; opacity: .72;
+}
+.stage .game-topbar button:hover, .stage .game-topbar button:focus-visible { opacity: 1; }
+.stage .game-topbar button[aria-label^="Abrir o bate-papo"] { opacity: 1; font-size: 14px; }
+.stage .proofs-strip { min-height: 52px; border-width: 3px; }
+.stage .proofs-strip-label { font-size: 17px; }
+.stage .proof-chip { font-size: 16px; font-weight: 900; padding: 5px 12px; }
+.stage .proofs-strip-empty { font-size: 15px; }
+.stage .my-card-name {
+  font-size: 17px; white-space: normal; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+.stage .my-card-kind { font-size: 13.5px; white-space: normal; }
+.stage .card-full-use { min-height: 54px; font-size: 18px; font-weight: 900; }
+.stage .area-right .cred-list .text-\[26px\] { font-size: 28px; }
+
+/* Visão de foco (Yuri fica perdido): onde estou e quem está perto
+   sempre escritos no mapa, mini-mapa de referência com o retângulo
+   do que a câmera mostra, VOCÊ sobre o peão e volta fácil ao todo. */
+.board-focus-chip {
+  position: absolute; left: 8px; top: 8px; z-index: 40; pointer-events: none;
+  max-width: 72%; border-radius: 9999px; border: 2px solid #c9a227;
+  background: rgba(18,11,5,.92); color: #f3e5c3;
+  padding: 6px 14px; font-size: 15px; font-weight: 700; line-height: 1.25;
+  box-shadow: 0 6px 18px rgba(0,0,0,.55);
+}
+.board-focus-chip strong { color: #ffd94d; }
+.board-focus-reach { color: #7be495; font-weight: 900; }
+.stage .board-minimap {
+  display: block !important; width: 190px;
+  border: 2px solid #c9a227; border-radius: 10px;
+}
+.board-minimap-view {
+  position: absolute; z-index: 5; pointer-events: none;
+  border: 2px solid #ffd94d; border-radius: 4px;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.7), inset 0 0 12px rgba(255,217,77,.25);
+}
+.board-you-label {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  white-space: nowrap; font-family: var(--font-display); font-weight: 900;
+  letter-spacing: .08em; color: #1a1405; background: #ffd94d;
+  border-radius: 9999px; padding: 1px 6px; line-height: 1.25;
+  box-shadow: 0 2px 8px rgba(0,0,0,.7); pointer-events: none;
+}
+.board-home-btn {
+  min-height: 40px; border-radius: 9999px; border: 2px solid #c9a227;
+  background: rgba(0,0,0,.78); color: #ffd94d; padding: 6px 12px;
+  font-family: var(--font-display); font-size: 14px; font-weight: 900;
+  white-space: nowrap;
+}
+
+/* Interrogação manda na tela (hierarquia): a cena ocupa a coluna
+   do mapa inteira, de cima a baixo — detetive grande, frases,
+   carta verde e resposta sem espremer. A mão some só nesta fase
+   (não há intervenção na investigação) e volta depois. */
+.stage .game-grid-interrogating {
+  grid-template-areas:
+    "board right"
+    "board cardfull"
+    "board cardfull";
+}
+.stage .game-grid-interrogating .area-bottom { display: none; }
+.stage .detective-portrait { flex: none; width: 230px; }
+.stage .interrogation-tv .detective-portrait { width: 320px; }
+.stage .detective-portrait-wrap { justify-content: flex-start; }
+.stage .board-zoom-btns .board-home-btn { width: auto; height: auto; }
 
 /* ================================================================
    Personagens um do lado do outro (Yuri, print da interrogação:
@@ -2516,13 +2376,7 @@ html, body { overflow-x: clip; }
 }
 /* Escolhendo quem senta, o retrato encolhe um pouco para a
    fileira caber inteira no rodapé da cena, sem corte. */
-.interrogation-choosing .detective-portrait-wrap { width: 168px; }
-.landscape-compact .interrogation-choosing .detective-portrait-wrap img { max-height: 84px; }
-.landscape-compact .interrogation-choosing .detective-green-card { padding: 8px 10px; }
-.landscape-compact .interrogation-choosing .detective-green-card h3 { font-size: 19px; }
-.landscape-compact .interrogation-choosing .detective-green-card p { font-size: 14px; }
-.landscape-compact .interrogation-queue-btn { padding: 10px 12px; font-size: 16px; }
-.landscape-compact .interrogation-queue-arrow { padding: 0; font-size: 38px; }
+.stage .interrogation-choosing .detective-portrait { width: 188px; }
 
 /* Credibilidade lado a lado na interrogação. */
 .cred-list.cred-row {
@@ -2536,7 +2390,7 @@ html, body { overflow-x: clip; }
 .cred-list.cred-row::-webkit-scrollbar { height: 8px; display: block; }
 .cred-list.cred-row::-webkit-scrollbar-track { background: rgba(255,255,255,.08); border-radius: 999px; }
 .cred-list.cred-row::-webkit-scrollbar-thumb { background: #c9a227; border-radius: 999px; }
-.landscape-layout .area-right .cred-list.cred-row > li,
+.pc-layout .area-right .cred-list.cred-row > li,
 .cred-list.cred-row > li {
   flex: 0 0 124px; max-height: none; min-height: 0;
   flex-direction: column; align-items: center; justify-content: flex-start;
@@ -2547,17 +2401,17 @@ html, body { overflow-x: clip; }
 .cred-list.cred-row > li > .cred-photo { width: auto; }
 .cred-list.cred-row .cred-det-hat { display: none; }
 .cred-list.cred-row .cred-rank { width: auto; font-size: 12px; }
-.landscape-layout .area-right .cred-list.cred-row .cred-name,
+.pc-layout .area-right .cred-list.cred-row .cred-name,
 .cred-list.cred-row .cred-name {
   display: block; font-size: 17px; line-height: 1.15;
   white-space: normal; overflow: visible; text-overflow: clip;
 }
-.landscape-layout .area-right .cred-list.cred-row .cred-sub,
+.pc-layout .area-right .cred-list.cred-row .cred-sub,
 .cred-list.cred-row .cred-sub {
   display: block; font-size: 13.5px; line-height: 1.2;
   white-space: normal; overflow: visible; text-overflow: clip;
 }
-.landscape-layout .area-right .cred-list.cred-row .cred-num,
+.pc-layout .area-right .cred-list.cred-row .cred-num,
 .cred-list.cred-row .cred-num {
   display: block; margin-top: auto; padding-top: 4px; font-size: 34px;
 }
@@ -2603,6 +2457,28 @@ html, body { overflow-x: clip; }
 [data-lb="comodos:campo"] { --lb-x: var(--lb-comodos-campo-x, 0px); --lb-y: var(--lb-comodos-campo-y, 0px); --lb-sx: var(--lb-comodos-campo-sx, 1); --lb-sy: var(--lb-comodos-campo-sy, 1); }
 
 [data-lb="dado:acoes"] { --lb-x: var(--lb-dado-acoes-x, 0px); --lb-y: var(--lb-dado-acoes-y, 0px); --lb-sx: var(--lb-dado-acoes-sx, 1); --lb-sy: var(--lb-dado-acoes-sy, 1); }
+[data-lb="partida:credibilidade"] { --lb-x: var(--lb-partida-credibilidade-x, 0px); --lb-y: var(--lb-partida-credibilidade-y, 0px); --lb-sx: var(--lb-partida-credibilidade-sx, 1); --lb-sy: var(--lb-partida-credibilidade-sy, 1); }
+[data-lb="partida:personagem"] { --lb-x: var(--lb-partida-personagem-x, 0px); --lb-y: var(--lb-partida-personagem-y, 0px); --lb-sx: var(--lb-partida-personagem-sx, 1); --lb-sy: var(--lb-partida-personagem-sy, 1); }
+[data-lb="partida:frente"] { --lb-x: var(--lb-partida-frente-x, 0px); --lb-y: var(--lb-partida-frente-y, 0px); --lb-sx: var(--lb-partida-frente-sx, 1); --lb-sy: var(--lb-partida-frente-sy, 1); }
+[data-lb="cena:titulo"] { --lb-x: var(--lb-cena-titulo-x, 0px); --lb-y: var(--lb-cena-titulo-y, 0px); --lb-sx: var(--lb-cena-titulo-sx, 1); --lb-sy: var(--lb-cena-titulo-sy, 1); }
+[data-lb="cena:atores"] { --lb-x: var(--lb-cena-atores-x, 0px); --lb-y: var(--lb-cena-atores-y, 0px); --lb-sx: var(--lb-cena-atores-sx, 1); --lb-sy: var(--lb-cena-atores-sy, 1); }
+[data-lb="cena:carta"] { --lb-x: var(--lb-cena-carta-x, 0px); --lb-y: var(--lb-cena-carta-y, 0px); --lb-sx: var(--lb-cena-carta-sx, 1); --lb-sy: var(--lb-cena-carta-sy, 1); }
+[data-lb="cena:historia"] { --lb-x: var(--lb-cena-historia-x, 0px); --lb-y: var(--lb-cena-historia-y, 0px); --lb-sx: var(--lb-cena-historia-sx, 1); --lb-sy: var(--lb-cena-historia-sy, 1); }
+[data-lb="cena:botoes"] { --lb-x: var(--lb-cena-botoes-x, 0px); --lb-y: var(--lb-cena-botoes-y, 0px); --lb-sx: var(--lb-cena-botoes-sx, 1); --lb-sy: var(--lb-cena-botoes-sy, 1); }
+[data-lb="cena:rebate"] { --lb-x: var(--lb-cena-rebate-x, 0px); --lb-y: var(--lb-cena-rebate-y, 0px); --lb-sx: var(--lb-cena-rebate-sx, 1); --lb-sy: var(--lb-cena-rebate-sy, 1); }
+[data-lb="votacao:titulo"] { --lb-x: var(--lb-votacao-titulo-x, 0px); --lb-y: var(--lb-votacao-titulo-y, 0px); --lb-sx: var(--lb-votacao-titulo-sx, 1); --lb-sy: var(--lb-votacao-titulo-sy, 1); }
+[data-lb="paineis:biografia"] { --lb-x: var(--lb-paineis-biografia-x, 0px); --lb-y: var(--lb-paineis-biografia-y, 0px); --lb-sx: var(--lb-paineis-biografia-sx, 1); --lb-sy: var(--lb-paineis-biografia-sy, 1); }
+[data-lb="paineis:regras"] { --lb-x: var(--lb-paineis-regras-x, 0px); --lb-y: var(--lb-paineis-regras-y, 0px); --lb-sx: var(--lb-paineis-regras-sx, 1); --lb-sy: var(--lb-paineis-regras-sy, 1); }
+[data-lb="paineis:convite"] { --lb-x: var(--lb-paineis-convite-x, 0px); --lb-y: var(--lb-paineis-convite-y, 0px); --lb-sx: var(--lb-paineis-convite-sx, 1); --lb-sy: var(--lb-paineis-convite-sy, 1); }
+[data-lb="paineis:transmitir"] { --lb-x: var(--lb-paineis-transmitir-x, 0px); --lb-y: var(--lb-paineis-transmitir-y, 0px); --lb-sx: var(--lb-paineis-transmitir-sx, 1); --lb-sy: var(--lb-paineis-transmitir-sy, 1); }
+[data-lb="paineis:sair"] { --lb-x: var(--lb-paineis-sair-x, 0px); --lb-y: var(--lb-paineis-sair-y, 0px); --lb-sx: var(--lb-paineis-sair-sx, 1); --lb-sy: var(--lb-paineis-sair-sy, 1); }
+[data-lb="paineis:naoencontrada"] { --lb-x: var(--lb-paineis-naoencontrada-x, 0px); --lb-y: var(--lb-paineis-naoencontrada-y, 0px); --lb-sx: var(--lb-paineis-naoencontrada-sx, 1); --lb-sy: var(--lb-paineis-naoencontrada-sy, 1); }
+[data-lb="fim:painel"] { --lb-x: var(--lb-fim-painel-x, 0px); --lb-y: var(--lb-fim-painel-y, 0px); --lb-sx: var(--lb-fim-painel-sx, 1); --lb-sy: var(--lb-fim-painel-sy, 1); }
+/* Posição da cena do dado (controles 🎲) soma com o bloco Dados:
+   sem isto a regra genérica [data-lb] apagava o --die-x/--die-y. */
+[data-lb="dado:dados"] {
+  transform: translate(calc(var(--lb-x, 0px) + var(--die-x, 0px)), calc(var(--lb-y, 0px) + var(--die-y, 0px))) scale(var(--lb-sx, 1), var(--lb-sy, 1));
+}
 .cred-list.cred-row > button {
   flex: 0 0 124px; max-height: none; min-height: 0;
   flex-direction: column; align-items: center; justify-content: flex-start;
@@ -2625,43 +2501,66 @@ html, body { overflow-x: clip; }
    baixo, entre as minhas cartas e o painel verde, com nome,
    número e "força do lançamento do dado" — igual ao desenho. */
 .bottom-dice {
-  flex: 0 0 clamp(92px, calc(var(--land-h, 720px) * .27), 196px);
+  flex: 0 0 clamp(92px, calc(var(--pc-h, 720px) * .27), 196px);
   display: flex; flex-direction: column; align-items: center;
   justify-content: center; gap: .3rem; min-width: 0; text-align: center;
 }
 .bottom-dice > div {
-  width: clamp(52px, calc(var(--land-h, 720px) * .17), 124px) !important;
-  height: clamp(52px, calc(var(--land-h, 720px) * .17), 124px) !important;
+  width: clamp(52px, calc(var(--pc-h, 720px) * .17), 124px) !important;
+  height: clamp(52px, calc(var(--pc-h, 720px) * .17), 124px) !important;
   filter: drop-shadow(0 8px 16px rgba(0,0,0,.55));
 }
 .bottom-dice-waiting > div { opacity: .45; }
 .bottom-dice p { line-height: 1.15; max-width: 100%; }
 .bottom-dice strong {
   display: block; font-family: var(--font-display); font-weight: 900;
-  font-size: clamp(.95rem, calc(var(--land-h, 720px) * .04), 1.5rem);
+  font-size: clamp(.95rem, calc(var(--pc-h, 720px) * .04), 1.5rem);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .bottom-dice span {
   display: block; color: var(--dim);
-  font-size: clamp(.72rem, calc(var(--land-h, 720px) * .028), 1rem);
+  font-size: clamp(.72rem, calc(var(--pc-h, 720px) * .028), 1rem);
+}
+/* Rolar no dado grande de baixo (Yuri): na minha vez de rolar ele
+   vira botão — pulsa dourado, "toque no dado grande", e gira ali
+   mesmo (a classe dice-rolling do Die faz o tombo). */
+.bottom-dice-button {
+  background: none; border: 0; color: inherit; font: inherit;
+  cursor: pointer; border-radius: 1rem; padding: .25rem;
+}
+.bottom-dice-button:disabled { cursor: wait; }
+.bottom-dice-button:focus-visible {
+  outline: 3px solid var(--accent); outline-offset: 2px;
+}
+.bottom-dice-rollable { animation: bottom-dice-pulse 1.1s ease-in-out infinite; }
+.bottom-dice-rollable strong { color: var(--accent); }
+@keyframes bottom-dice-pulse {
+  /* Sem mudar de tamanho: botão que pulsa escalando faz o toque
+     não firmar (Yuri: "o botão de rolar os dados parou de
+     funcionar"). Só o brilho pulsa; o alvo fica parado. */
+  0%, 100% { filter: drop-shadow(0 0 0 rgba(212,175,55,0)); }
+  50% { filter: drop-shadow(0 0 14px rgba(212,175,55,.75)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bottom-dice-rollable { animation: none; }
 }
 /* Cartas altas igual ao desenho: faixa de provas fininha e as
    minhas cartas ocupando o resto da faixa de baixo. */
-.landscape-layout .bottom-main { justify-content: stretch; }
-.landscape-layout .proofs-strip {
-  min-height: clamp(30px, calc(var(--land-h) * .072), 54px);
+.pc-layout .bottom-main { justify-content: stretch; }
+.pc-layout .proofs-strip {
+  min-height: clamp(30px, calc(var(--pc-h) * .072), 54px);
 }
-.landscape-layout .my-cards {
+.pc-layout .my-cards {
   flex: 1 1 auto; height: auto; max-height: none; min-height: 0;
 }
-.landscape-layout .my-card { max-width: none; justify-content: flex-start; padding-top: .55rem; }
-.landscape-layout .bottom-character {
-  flex-basis: clamp(72px, calc(var(--land-h) * .21), 148px);
+.pc-layout .my-card { max-width: none; justify-content: flex-start; padding-top: .55rem; }
+.pc-layout .bottom-character {
+  flex-basis: clamp(72px, calc(var(--pc-h) * .21), 148px);
 }
 /* Painel verde melhorado, mantendo o desenho: verde fundo com
    brilho no topo, borda viva, carta creme grande no meio com
    sombra e setas grandes dos lados. */
-.landscape-layout .card-full-panel {
+.pc-layout .card-full-panel {
   background:
     radial-gradient(120% 70% at 50% 0%, rgba(74,222,128,.28), transparent 60%),
     linear-gradient(to bottom, #17653a, #0d4023 55%, #082b17);
@@ -2669,41 +2568,41 @@ html, body { overflow-x: clip; }
   box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 10px 24px rgba(0,0,0,.45);
   padding: .6rem .35rem;
 }
-.landscape-layout .card-full-body { justify-content: flex-start; }
-.landscape-layout .card-full-card { flex: 0 1 auto; }
-.landscape-layout .card-full-card {
+.pc-layout .card-full-body { justify-content: flex-start; }
+.pc-layout .card-full-card { flex: 0 1 auto; }
+.pc-layout .card-full-card {
   border-radius: 1rem; padding: .9rem .8rem;
   box-shadow: 0 12px 26px rgba(0,0,0,.5), inset 0 0 0 2px rgba(120,84,20,.35);
 }
-.landscape-layout .card-full-arrow {
+.pc-layout .card-full-arrow {
   color: #7be495; text-shadow: 0 2px 8px rgba(0,0,0,.7);
-  width: clamp(28px, calc(var(--land-h) * .085), 50px);
+  width: clamp(28px, calc(var(--pc-h) * .085), 50px);
 }
-.landscape-layout .card-full-name {
-  font-size: clamp(1.15rem, calc(var(--land-h) * .052), 2.1rem);
+.pc-layout .card-full-name {
+  font-size: clamp(1.15rem, calc(var(--pc-h) * .052), 2.1rem);
 }
 
 /* Coluna direita do molde (43%): instrução e pausa compactas para
    o botão principal (passar/rolar/encerrar) ficar visível sem
    rolar, igual à hierarquia do desenho. */
-.landscape-layout .game-topbar button {
-  min-height: clamp(26px, calc(var(--land-h) * .062), 36px);
+.pc-layout .game-topbar button {
+  min-height: clamp(26px, calc(var(--pc-h) * .062), 36px);
 }
-.landscape-layout .area-right > .instruction-box { padding: .26rem .55rem; }
-.landscape-layout .area-right p[role="status"] {
-  font-size: clamp(12.5px, calc(var(--land-h) * .033), 16px); line-height: 1.14;
+.pc-layout .area-right > .instruction-box { padding: .26rem .55rem; }
+.pc-layout .area-right p[role="status"] {
+  font-size: clamp(12.5px, calc(var(--pc-h) * .033), 16px); line-height: 1.14;
 }
-.landscape-layout .intervention-panel,
-.landscape-layout .encounter-panel { padding: .38rem .55rem; }
-.landscape-layout .intervention-panel p,
-.landscape-layout .encounter-panel p {
-  font-size: clamp(11.5px, calc(var(--land-h) * .03), 14px); line-height: 1.13;
+.pc-layout .intervention-panel,
+.pc-layout .encounter-panel { padding: .38rem .55rem; }
+.pc-layout .intervention-panel p,
+.pc-layout .encounter-panel p {
+  font-size: clamp(11.5px, calc(var(--pc-h) * .03), 14px); line-height: 1.13;
 }
-.landscape-layout .area-right section[aria-label="Suas ações"] button {
-  min-height: clamp(32px, calc(var(--land-h) * .078), 46px);
-  font-size: clamp(13px, calc(var(--land-h) * .034), 16px);
+.pc-layout .area-right section[aria-label="Suas ações"] button {
+  min-height: clamp(32px, calc(var(--pc-h) * .078), 46px);
+  font-size: clamp(13px, calc(var(--pc-h) * .034), 16px);
 }
-.landscape-layout .area-right { gap: clamp(.18rem, calc(var(--land-h) * .009), .35rem); }
+.pc-layout .area-right { gap: clamp(.18rem, calc(var(--pc-h) * .009), .35rem); }
 
 /* ================================================================
    Interrogação na ordem do Yuri (print 27/12): retrato grande de
@@ -2765,8 +2664,10 @@ html, body { overflow-x: clip; }
   animation: interrogation-cta-pulse 1.15s ease-in-out infinite alternate;
 }
 @keyframes interrogation-cta-pulse {
-  from { transform: scale(1); filter: brightness(1); }
-  to { transform: scale(1.018); filter: brightness(1.12); }
+  /* Só brilho, sem escala: o botão de ação fica parado para o
+     toque firmar (ver bottom-dice-pulse). */
+  from { filter: brightness(1); }
+  to { filter: brightness(1.14); }
 }
 @media (prefers-reduced-motion: reduce) {
   .interrogation-roll-btn, .interrogation-btn-respond { animation: none; }
@@ -2804,10 +2705,7 @@ html, body { overflow-x: clip; }
 }
 .proofs-only-chip { font-size: 17px !important; font-weight: 900; padding: 7px 14px !important; }
 .proofs-only-chip small { font-size: 12.5px; font-weight: 700; opacity: .75; }
-.stage .game-grid-interrogating,
-.landscape-layout .game-grid-interrogating,
-.forced-landscape-shell .game-grid-interrogating,
-.landscape-compact .game-grid-interrogating {
+.stage .game-grid-interrogating,.pc-layout .game-grid-interrogating {
   grid-template-columns: minmax(0, 80fr) minmax(232px, 20fr);
   grid-template-rows: minmax(0, 87fr) minmax(0, 13fr);
   grid-template-areas:
@@ -2815,7 +2713,7 @@ html, body { overflow-x: clip; }
     "bottom right";
 }
 .stage .game-grid-interrogating .area-bottom,
-.landscape-layout .game-grid-interrogating .area-bottom { display: block; }
+.pc-layout .game-grid-interrogating .area-bottom { display: block; }
 .game-grid-interrogating .area-cardfull { display: none; }
 .game-grid-interrogating .interrogation-talk-portrait { width: 224px; }
 .game-grid-interrogating .talk-portrait-name { font-size: 30px; }
@@ -2835,4 +2733,737 @@ html, body { overflow-x: clip; }
 .path-step-last {
   background: #3fae6a; color: #fff; border-color: #d9f7e3;
   box-shadow: 0 3px 12px rgba(0,0,0,.7), 0 0 0 3px rgba(63,174,106,.55);
+}
+
+/* ================================================================
+   Botão principal NA FRENTE (Yuri travado: carta anunciada na
+   interrogação sem botão visível para jogar os dados contra o
+   Detetive, e o rolar dados parou de responder). A ação que faz
+   o jogo prosseguir fica grande, presa embaixo no centro do
+   palco, por cima de qualquer painel cortado — impossível não
+   ver, impossível não alcançar com o dedo. Dentro do palco
+   1280x720, "fixed" ancora no próprio palco (transformado).
+   ================================================================ */
+.front-cta {
+  position: fixed; left: 50%; bottom: 14px; z-index: 45;
+  transform: translateX(-50%);
+  width: min(760px, 88%);
+  display: flex; flex-direction: column; align-items: center; gap: 7px;
+  pointer-events: none;
+}
+.front-cta-hint {
+  margin: 0; max-width: 100%; text-align: center;
+  border: 2px solid #c9a227; border-radius: 9999px;
+  background: rgba(18, 11, 5, .94); color: #f3e5c3;
+  padding: 7px 18px; font-size: 16.5px; font-weight: 700; line-height: 1.25;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, .65);
+}
+.front-cta-btns {
+  display: flex; gap: 10px; width: 100%; justify-content: center;
+  pointer-events: none;
+}
+.front-cta-btn {
+  flex: 1 1 auto; min-height: 76px; cursor: pointer; pointer-events: auto;
+  border: 4px solid #ffd94d; border-radius: 20px;
+  background: linear-gradient(to bottom, #f0c94a, #b8860b);
+  color: #241a08; font-family: var(--font-display);
+  font-size: 27px; font-weight: 900; letter-spacing: .02em; line-height: 1.12;
+  padding: 14px 22px;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, .7), 0 0 0 4px rgba(255, 217, 77, .35);
+  animation: interrogation-cta-pulse 1.15s ease-in-out infinite alternate;
+}
+.front-cta-btn:disabled { opacity: .55; animation: none; cursor: wait; }
+.front-cta-btn:focus-visible { outline: 4px solid #fff; outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  .front-cta-btn { animation: none; }
+}
+
+/* Interrogação sem botão cortado: a cena não rola por dentro
+   (rolagem escondida era onde o botão sumia); o corpo encolhe,
+   o balão rola sozinho se a frase for longa, e as ações ficam
+   presas no rodapé da cena, sempre visíveis. Retratos um pouco
+   menores para sobrar altura para conversa + botão. */
+.pc-layout .interrogation-scene { overflow: hidden; }
+.interrogation-body { min-height: 0; }
+.interrogation-side { min-height: 0; }
+.interrogation-bubble { overflow-y: auto; max-height: 54%; overscroll-behavior: contain; }
+.interrogation-actions {
+  position: relative; z-index: 3; flex: none;
+  background: #0d130e;
+}
+.game-grid-interrogating { height: 100%; min-height: 0; }
+.game-grid-interrogating .area-board,
+.game-grid-interrogating .area-bottom,
+.game-grid-interrogating .area-right { min-height: 0; overflow: hidden; }
+.game-grid-interrogating .detective-portrait { width: 188px; }
+.game-grid-interrogating .interrogation-talk-portrait { width: 212px; overflow: hidden; }
+.game-grid-interrogating .interrogation-talk-portrait .character-face {
+  width: 136px !important; height: 136px !important;
+}
+.game-grid-interrogating .proofs-only-panel { padding: 6px 14px; }
+.game-grid-interrogating .proofs-only-title { font-size: 17px; }
+
+/* ================================================================
+   Ação da vez NO MEIO DA TELA + quadros/texto maiores (Yuri,
+   prints 27/12: "quadros dos textos pequenos, o texto também";
+   desenho verde/vermelho: botão apertado no canto vai para o
+   meio, grande e visível, só no momento certo de cada um).
+   Medidas do palco 1280x720 — no telefone ele escala como peça
+   só, então aqui tudo é bem maior que o tamanho final na mão.
+   Animação mantida (estava top): só tamanho/posição mudam.
+   ================================================================ */
+.front-cta {
+  position: fixed; inset: 0; z-index: 45;
+  transform: none; width: auto;
+  display: flex; align-items: center; justify-content: center;
+  pointer-events: none; padding: 24px;
+}
+.front-cta-panel {
+  width: min(900px, 94%);
+  border: 4px solid #c9a227; border-radius: 30px;
+  background: rgba(16, 11, 4, .96);
+  box-shadow: 0 24px 70px rgba(0,0,0,.8), 0 0 0 6px rgba(201,162,39,.18);
+  padding: 30px 42px 34px; text-align: center;
+  pointer-events: none;
+  animation: front-cta-in .35s cubic-bezier(.2,1.5,.4,1) both;
+}
+@keyframes front-cta-in {
+  from { opacity: 0; transform: translateY(26px) scale(.94); }
+  to { opacity: 1; transform: none; }
+}
+.front-cta-title {
+  margin: 0; font-family: var(--font-display); font-weight: 900;
+  font-size: 56px; line-height: 1.08; color: #ffd94d;
+  text-shadow: 0 4px 0 rgba(0,0,0,.55); text-wrap: balance;
+}
+.front-cta-hint {
+  margin: 14px auto 0; max-width: 760px; border: 0; border-radius: 0;
+  background: none; box-shadow: none; padding: 0;
+  color: #f3e5c3; font-size: 27px; font-weight: 700; line-height: 1.35;
+  text-wrap: balance;
+}
+.front-cta-btns { margin-top: 24px; gap: 16px; flex-wrap: wrap; }
+.front-cta-btn {
+  min-height: 104px; font-size: 37px; padding: 18px 34px;
+  border-radius: 24px;
+}
+.front-cta-btn-ghost {
+  background: linear-gradient(to bottom, #3a2f16, #241a08);
+  color: #f3e5c3; border-color: #8a6d1f;
+  font-size: 30px; min-height: 84px; animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .front-cta-panel { animation: none; }
+}
+
+/* Cenas (carta jogada, Evento): quadro e texto bem maiores. */
+.stage .card-scene-center {
+  gap: 14px; padding: 18px 24px;
+  justify-content: safe center; overflow-y: auto;
+}
+.stage .card-scene-card {
+  width: min(720px, 96%); padding: 34px 46px; border-radius: 26px;
+}
+.stage .card-scene-kind { font-size: 21px; }
+.stage .card-scene-name { font-size: 64px; margin-top: 10px; }
+.stage .card-scene-target { font-size: 30px; margin-top: 10px; }
+.stage .card-scene-explain { margin-top: 16px; min-height: 0; }
+.stage .card-scene-text { font-size: 31px; line-height: 1.38; max-width: 24em; }
+.stage .card-scene-note { font-size: 24px; margin-top: 12px; }
+.stage .scene-cards-kicker { font-size: 24px; }
+.stage .scene-cards .scene-played-card { width: min(720px, 96%); }
+.stage .scene-cards-dupla .scene-played-card { width: min(540px, 47%); padding: 28px 34px; }
+.stage .scene-cards-dupla .card-scene-name { font-size: 48px; }
+.stage .scene-cards-dupla .card-scene-text { font-size: 27px; }
+.stage .scene-cards-dupla .card-scene-target { font-size: 26px; }
+.stage .card-scene-story {
+  width: min(960px, 97%); font-size: 26px; line-height: 1.4;
+  padding: 18px 28px; border-radius: 20px;
+}
+.stage .card-scene-story-kicker { font-size: 20px; }
+.stage .card-scene-story-personality { font-size: 22px; }
+.stage .card-scene-actions { min-height: 84px; gap: 22px; }
+.stage .card-scene-ok {
+  min-height: 76px; padding: 16px 52px; font-size: 30px;
+}
+.stage .card-scene-exit { font-size: 23px; min-height: 60px; }
+.stage .scene-overlay-kicker { font-size: 24px; }
+.stage .scene-overlay-text {
+  font-size: 31px; max-width: 960px; line-height: 1.4;
+  background: rgba(16,11,4,.82); border: 2px solid rgba(201,162,39,.55);
+  border-radius: 20px; padding: 18px 30px; margin-top: 22px;
+}
+
+/* Cena dos dados da mesa: dado, nome e resultado maiores. */
+.stage .dice-scene > p { font-size: 27px; }
+.stage .dice-scene-row { gap: 34px; }
+.stage .dice-roll-slot { max-width: 340px; }
+.stage .dice-roll-name { font-size: 27px; max-width: 300px; }
+.stage .dice-roll-name-big { font-size: 44px; }
+.stage .dice-result {
+  font-size: 33px; max-width: 940px; line-height: 1.38;
+  background: rgba(16,11,4,.85); border: 2px solid rgba(201,162,39,.55);
+  border-radius: 20px; padding: 16px 32px;
+}
+.stage .proof-unlocked { max-width: 700px; padding: 26px 36px; }
+.stage .proof-unlocked h3 { font-size: 42px; }
+.stage .proof-unlocked p { font-size: 25px; }
+.stage .dice-proof-miss { font-size: 28px; max-width: 900px; }
+.stage .interrogation-dice-verdict { font-size: 27px; max-width: 940px; }
+.stage .interrogation-dice-verdict strong { font-size: 36px; }
+
+/* Rebate: painel e cartas maiores no meio. */
+.stage .rebate-panel { max-width: 1020px; padding: 28px 36px; }
+.stage .rebate-mini { padding: 26px 30px; }
+.stage .rebate-mini-name { font-size: 40px; }
+.stage .rebate-mini-text { font-size: 25px; line-height: 1.38; }
+.stage .interrogation-dice-verdict span { font-size: 25px; }
+
+/* ================================================================
+   TUDO GRANDE, OCUPANDO A TELA (Yuri, prints 27/12 depois da
+   revisão: evento/carta pequenos no canto, sala apertada com
+   metade preta, dado miúdo, inicial com botões pequenos e muito
+   preto; faltou OK grande, quem jogou/em quem legível, história
+   legível, sem tela preta sobrando).
+   O palco é 1280x720 e no telefone escala ~0,55: texto de 16px
+   do palco vira ~9px na mão. Por isso inicial, sala, cenas,
+   evento e dado usam medidas de palco bem maiores (texto
+   24-34px, botões 66-92px de altura), centrados e cabendo nos
+   720px sem cortar o OK. Animação igual: só tamanho/posição.
+   ================================================================ */
+
+/* Faixas fora do palco: a mansão desfocada, não preto puro. */
+.stage-backdrop {
+  position: fixed; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; transform: scale(1.18);
+  filter: blur(20px) brightness(.34) saturate(1.15);
+  pointer-events: none;
+}
+.stage { box-shadow: 0 0 90px rgba(0,0,0,.85); }
+
+/* ---- Tela inicial: arte cheia de um lado, formulário grande
+   do outro, ocupando os 1280x720 inteiros. ---- */
+.stage .home-main {
+  width: 1280px; max-width: none; height: 720px;
+  grid-template-columns: 560px minmax(0, 1fr);
+  column-gap: 0; padding: 0;
+}
+.stage .home-hero { border-radius: 0; height: 720px; }
+.stage .home-hero > img { height: 720px; width: 100%; }
+.stage .home-hero .candle { font-size: 46px; }
+.stage .home-hero .layout-title {
+  font-size: calc(64px * var(--title-scale, 1)); line-height: 1.08;
+}
+.stage .home-hero p { font-size: 28px; }
+.stage .home-main > form,
+.stage .home-main > section {
+  width: 100%; max-width: 660px; margin-inline: auto;
+  padding: 24px 48px; font-size: 25px;
+}
+.stage .home-main label > span { font-size: 21px; }
+.stage .home-main input {
+  font-size: 31px; padding: 19px 22px; border-radius: 16px;
+}
+.stage .home-main button {
+  font-size: 26px; padding-block: 19px; border-radius: 16px;
+  min-height: 72px;
+}
+.stage .home-main button.text-xl {
+  font-size: 37px; padding-block: 24px; min-height: 94px;
+}
+.stage .home-main .text-2xl { font-size: 41px; }
+.stage .home-main p { font-size: 24px; }
+.stage .home-main .grid button { font-size: 23px; min-height: 88px; padding-inline: 10px; }
+.stage .home-main button.underline { font-size: 23px; min-height: 52px; }
+
+/* ---- Sala de espera: código, botões e jogadores grandes,
+   as duas colunas ocupando o palco todo. ---- */
+.stage .game-main-lobby { padding: 10px 26px 16px; }
+.stage .game-main-lobby .game-header button {
+  font-size: 21px; min-height: 50px; padding: 9px 18px;
+}
+.stage .game-main-lobby .game-header > span { font-size: 23px; padding: 8px 16px; }
+.stage .lobby-section {
+  column-gap: 28px;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, .88fr);
+}
+.stage .lobby-banner { height: 118px; border-radius: 20px; }
+.stage .lobby-banner > * { height: 100% !important; width: 100%; }
+.stage .lobby-banner p { font-size: 21px; }
+.stage .lobby-banner p.lobby-code { font-size: 72px; line-height: 1.05; }
+.stage .lobby-status { font-size: 29px; margin-top: 10px; }
+.stage .lobby-section button,
+.stage .lobby-section a {
+  font-size: 27px; min-height: 62px; padding: 12px 18px;
+  border-radius: 18px; line-height: 1.15;
+}
+.stage .lobby-link-actions,
+.stage .lobby-tv-btn,
+.stage .lobby-host-actions,
+.stage .lobby-more-actions { margin-top: 10px; }
+.stage .lobby-more-actions button { font-size: 24px; min-height: 56px; }
+.stage .home-main .text-\[14px\] { font-size: 22px; }
+.stage .lobby-players-title { font-size: 25px; margin-top: 6px; }
+.stage .lobby-players {
+  gap: 12px; margin-top: 12px;
+  grid-auto-rows: minmax(96px, 1fr); align-content: stretch;
+}
+.stage .lobby-players > li { padding: 15px 18px; border-radius: 18px; }
+.stage .lobby-players li span { font-size: 29px; }
+.stage .lobby-players li .text-sm { font-size: 22px; }
+.stage .lobby-players svg { height: 66px; width: auto; }
+.stage .lobby-players li button {
+  font-size: 22px; min-height: 54px; padding: 10px 16px;
+}
+.stage .lobby-note { font-size: 23px; }
+
+/* ---- Cenas e Evento: quadro grande no meio, quem jogou /
+   em quem e história legíveis, OK grande sempre dentro da
+   tela (nada cortado embaixo). ---- */
+.stage .card-scene-center {
+  height: 720px; padding: 16px 28px; gap: 12px;
+  justify-content: center; overflow: hidden;
+}
+.stage .card-scene-card {
+  width: min(860px, 97%); max-height: 548px; overflow-y: auto;
+  scrollbar-width: none; padding: 30px 52px; border-radius: 28px;
+}
+.stage .card-scene-card::-webkit-scrollbar { display: none; }
+.stage .card-scene-kind { font-size: 23px; }
+.stage .card-scene-name { font-size: 70px; margin-top: 12px; }
+.stage .card-scene-target { font-size: 34px; margin-top: 12px; }
+.stage .card-scene-text { font-size: 33px; line-height: 1.4; }
+.stage .card-scene-note { font-size: 27px; margin-top: 14px; line-height: 1.35; }
+.stage .scene-cards-kicker { font-size: 26px; }
+.stage .scene-cards .scene-played-card { width: min(860px, 97%); }
+.stage .card-scene-story {
+  width: min(1040px, 98%); font-size: 27px; line-height: 1.42;
+  padding: 18px 30px; border-radius: 20px; margin-top: 0;
+  max-height: 168px; overflow-y: auto; scrollbar-width: none;
+}
+.stage .card-scene-story::-webkit-scrollbar { display: none; }
+.stage .card-scene-story-kicker { font-size: 21px; }
+.stage .card-scene-story-personality { font-size: 23px; }
+.stage .card-scene-actions {
+  flex: none; min-height: 94px; gap: 26px; margin-top: 2px;
+}
+.stage .card-scene-ok {
+  min-height: 86px; padding: 18px 72px; font-size: 35px;
+  border-radius: 9999px;
+}
+.stage .card-scene-exit { font-size: 25px; min-height: 64px; }
+
+/* Carta com os dois personagens: personagens de um lado,
+   carta do outro, história embaixo — tudo grande e cabendo. */
+.stage .card-scene-center:has(.confronto-actors) {
+  display: grid;
+  grid-template-columns: 470px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  grid-template-areas:
+    "kicker kicker"
+    "actors cards"
+    "story story"
+    "actions actions";
+  align-items: center; column-gap: 26px;
+}
+.stage .card-scene-center:has(.confronto-actors) .scene-cards-kicker { grid-area: kicker; }
+.stage .card-scene-center:has(.confronto-actors) .confronto-actors {
+  grid-area: actors; justify-content: center;
+}
+.stage .card-scene-center:has(.confronto-actors) .scene-cards { grid-area: cards; }
+.stage .card-scene-center:has(.confronto-actors) .card-scene-story {
+  grid-area: story; width: 100%;
+}
+.stage .card-scene-center:has(.confronto-actors) .card-scene-actions { grid-area: actions; }
+.stage .card-scene .confronto-holo { width: 176px; }
+.stage .confronto-actor figcaption strong { font-size: 31px; }
+.stage .confronto-actor figcaption small { font-size: 21px; }
+.stage .confronto-vs { font-size: 40px; }
+.stage .confronto-vs small { font-size: 19px; }
+.stage .card-scene-center:has(.confronto-actors) .scene-played-card {
+  width: 100%; max-height: 400px; padding: 26px 40px;
+}
+.stage .card-scene-center:has(.confronto-actors) .card-scene-name { font-size: 56px; }
+.stage .scene-cards-dupla .scene-played-card {
+  width: min(430px, 48%); padding: 24px 30px;
+}
+.stage .scene-cards-dupla .card-scene-name { font-size: 44px; }
+.stage .scene-cards-dupla .card-scene-text { font-size: 26px; }
+.stage .scene-cards-dupla .card-scene-target { font-size: 27px; }
+
+/* ---- Título de cena (rodada, interrogação, votação, prisão):
+   grande no meio, texto e OK legíveis. ---- */
+.stage .scene-overlay { padding: 28px 40px; }
+.stage .scene-overlay-kicker { font-size: 27px; }
+.stage .scene-overlay-subtitle { font-size: 54px; margin-top: 14px; }
+.stage .scene-overlay-text { font-size: 33px; max-width: 1020px; }
+.stage .scene-overlay-btn { margin-top: 30px; }
+
+/* ---- Dado da mesa: dado, nome e resultado bem maiores,
+   no meio, OK grande. ---- */
+.stage .dice-scene { padding: 18px 34px 14px; }
+.stage .dice-scene > p { font-size: 32px; }
+.stage .dice-scene-row { gap: 44px; }
+.stage .dice-roll-slot { max-width: 380px; gap: 14px; }
+.stage .dice-roll-slot > div:first-child {
+  width: 236px !important; height: 236px !important;
+}
+.stage .dice-roll-slot.dice-winner-in > div:first-child {
+  width: 308px !important; height: 308px !important;
+}
+.stage .dice-scene-row:has(> :nth-child(5)) .dice-roll-slot > div:first-child {
+  width: 176px !important; height: 176px !important;
+}
+.stage .dice-scene-row:has(> :nth-child(5)) .dice-roll-slot.dice-winner-in > div:first-child {
+  width: 248px !important; height: 248px !important;
+}
+.stage .dice-roll-name { font-size: 32px; max-width: 340px; }
+.stage .dice-roll-name-big { font-size: 54px; }
+.stage .dice-roll-slot .text-sm { font-size: 25px; }
+.stage .dice-result {
+  font-size: 36px; max-width: 1020px; padding: 18px 38px;
+}
+.stage .confronto-actors-small .confronto-holo { width: 150px; }
+.stage .confronto-actors-small .confronto-actor figcaption strong { font-size: 26px; }
+.stage .confronto-actors-small .confronto-actor figcaption small { font-size: 19px; }
+
+/* ---- Votação: título, nomes e credibilidade legíveis. ---- */
+.stage .voting-scene-title { font-size: 66px; }
+.stage .voting-scene-sub { font-size: 29px; }
+.stage .voting-suspect-name { font-size: 27px; }
+.stage .voting-suspect-cred { font-size: 29px; }
+.stage .voting-scene-status { font-size: 31px; }
+.stage .voting-scene-btn { font-size: 30px; min-height: 80px; padding: 16px 40px; }
+
+/* ================================================================
+   MESMO DESENHO EM TODO MODO (Yuri, 27/12: "quando coloca o site
+   pra computador fica de um jeito, no modo do telefone fica de
+   outro; no modo computador não aparece as configurações novas").
+   Causa: regras por largura/altura da janela, unidades vw/vh,
+   variantes sm: do Tailwind, safe-area e text autosizing mudavam
+   o desenho DENTRO do palco conforme o modo do navegador — no
+   modo computador a janela vira ~980px e as regras de telefone
+   desligavam. Correção: nenhuma regra de layout depende mais da
+   janela. Sem @media de largura/altura/orientação, sem vw/vh,
+   sem sm:, sem env(safe-area), fonte-raiz fixa sem autosizing.
+   O palco 1280x720 é o único desenho; a casca só escala e gira.
+   ================================================================ */
+/* Barra de rolagem do PC não encolhe painel nenhum: igual ao
+   telefone, onde ela não ocupa largura. */
+.stage, .stage * { scrollbar-width: none; }
+.stage::-webkit-scrollbar, .stage *::-webkit-scrollbar { display: none; }
+
+/* ================================================================
+   PAR IDÊNTICO — TELEFONE NORMAL, MODO COMPUTADOR (~980px) E
+   COMPUTADOR (Yuri, 27/12: "os dois precisam estar em par
+   idêntico funcionando igual independente se com a tela maior,
+   tela menor tem que ficar igual"; prints: partida preenchia,
+   inicial pequena, muito preto, botões miúdos, sem carimbo).
+   Regra final, sem exceção dentro do palco:
+   - um desenho só de 1280x720; a casca faz contain (escala
+     única, sem esticar/cortar) e gira só quando a caixa é mais
+     alta que larga — a mesma conta nos três modos;
+   - nenhuma medida abaixo usa janela, orientação do aparelho,
+     safe-area ou autosizing de texto;
+   - a inicial ocupa os 1280x720 inteiros como a partida: arte
+     600px + formulário 680px, altura cheia, sem rolagem
+     escondida empurrando botão/carimbo para fora;
+   - sobra fora do palco (proporção diferente da tela) mostra a
+     mansão desfocada e clara, nunca faixa preta.
+   ================================================================ */
+.stage {
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+}
+.stage-backdrop {
+  filter: blur(14px) brightness(.62) saturate(1.2);
+}
+.stage .home-screen {
+  position: relative;
+  width: 1280px;
+  height: 720px;
+  overflow: hidden;
+}
+.stage .home-version-badge {
+  position: absolute;
+  left: 18px;
+  top: 18px;
+  z-index: 30;
+  margin: 0;
+  max-width: 564px;
+  padding: 10px 16px;
+  border: 2px solid rgba(201, 162, 39, .9);
+  border-radius: 9999px;
+  background: rgba(11, 16, 13, .88);
+  color: #efe3c8;
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 900;
+  line-height: 1.2;
+  text-align: center;
+  pointer-events: none;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .55);
+}
+.stage .home-main {
+  width: 1280px;
+  max-width: none;
+  height: 720px;
+  grid-template-columns: 600px 680px;
+  column-gap: 0;
+  padding: 0;
+  align-items: stretch;
+}
+.stage .home-hero {
+  height: 720px;
+  min-height: 720px;
+}
+.stage .home-hero > img {
+  width: 600px;
+  height: 720px;
+  object-fit: cover;
+}
+.stage .home-main > form,
+.stage .home-main > section {
+  width: 680px;
+  max-width: none;
+  height: 720px;
+  max-height: 720px;
+  margin: 0;
+  padding: 24px 46px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  overflow: hidden;
+  border-left: 2px solid rgba(201, 162, 39, .45);
+  background:
+    radial-gradient(circle at 50% 0%, rgba(201, 162, 39, .16), transparent 46%),
+    linear-gradient(160deg, #1b2b21 0%, #101a13 58%, #0b100d 100%);
+}
+/* Cabe inteiro mesmo com "Voltar para a mesa" e aviso de erro:
+   medidas grandes, mas somando menos que os 720px do palco. */
+.stage .home-main label > span { font-size: 22px; }
+.stage .home-main input {
+  font-size: 31px;
+  line-height: 1.15;
+  padding: 16px 22px;
+  min-height: 74px;
+}
+.stage .home-main button {
+  font-size: 26px;
+  line-height: 1.15;
+  padding-block: 15px;
+  min-height: 68px;
+}
+.stage .home-main button.text-xl {
+  font-size: 38px;
+  padding-block: 20px;
+  min-height: 90px;
+}
+.stage .home-main .grid button {
+  font-size: 24px;
+  min-height: 82px;
+}
+.stage .home-main button.underline {
+  font-size: 23px;
+  min-height: 46px;
+  padding-block: 8px;
+}
+.stage .home-main .mt-7 { margin-top: 20px; }
+.stage .home-main .mt-3 { margin-top: 11px; }
+.stage .home-main .mt-2\.5 { margin-top: 9px; }
+.stage .home-main .mt-2 { margin-top: 7px; }
+/* O formulário é metade do palco: margem nenhuma desloca ou
+   corta a metade direita (nem o mt-3/mt-4 das telas da inicial). */
+.stage .home-screen .home-main > form,
+.stage .home-screen .home-main > section { margin: 0; }
+
+/* ================================================================
+   Editor completo (Yuri: "editar tudoooo" + botão Simular):
+   cabeçalho numa linha, etapas cabendo, abas sempre visíveis,
+   simulação da etapa em tela cheia com blocos editáveis e
+   aviso de layout salvo.
+   ================================================================ */
+.layout-editor-header { flex-wrap: nowrap; flex: none; }
+.layout-editor-hint {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.layout-editor-screens { flex: none; }
+.layout-editor-screens .layout-editor-screen-btn {
+  padding: 0.34rem 0.55rem; font-size: 0.8rem;
+}
+.layout-editor-tabs { padding-bottom: 0.35rem; }
+.layout-editor-simulating .layout-editor-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+.layout-editor-simulating .layout-editor-controls { display: none; }
+.layout-editor-simulating .layout-editor-preview { grid-column: 1; padding-top: 64px; }
+.layout-editor-simbar {
+  position: absolute; left: 10px; right: 10px; top: 8px; z-index: 40;
+  display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;
+  background: rgba(5, 8, 6, 0.88); border: 2px solid var(--accent);
+  border-radius: 0.9rem; padding: 0.45rem 0.7rem; color: var(--text);
+  font-size: 0.92rem;
+}
+.layout-editor-simbar strong { font-family: var(--font-display); color: var(--accent); white-space: nowrap; }
+.layout-editor-simstep { font-weight: 700; animation: layout-simstep-in 0.45s ease-out both; }
+.layout-editor-simhint { color: var(--dim); font-style: italic; font-size: 0.85rem; }
+@keyframes layout-simstep-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .layout-editor-simstep { animation: none; }
+}
+.layout-saved-toast {
+  position: absolute; left: 50%; bottom: 18px; z-index: 90;
+  transform: translateX(-50%);
+  max-width: 860px; width: max-content;
+  background: #0d2b1a; color: #d9f5e3;
+  border: 2px solid #2fbf71; border-radius: 1rem;
+  padding: 0.7rem 1.1rem; font-size: 1rem; font-weight: 700;
+  text-align: center; box-shadow: 0 14px 36px rgba(0,0,0,.6);
+  animation: layout-toast-in 0.4s ease-out both;
+}
+
+@keyframes layout-toast-in {
+  from { opacity: 0; transform: translate(-50%, 10px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+/* ================================================================
+   EDITOR POR CIMA, SEM APERTAR (Yuri, 27/12: "não dá pra editar
+   pq eu abro editor aí empurra aperta tudo; o certo é deixar o
+   modo Android igual o de PC" -> "excluir essa versão do Android
+   e deixa só a de pc").
+   O editor é o do PC, igual em qualquer tela: a prévia ocupa o
+   palco inteiro (1280x720, tamanho real do jogo) e NUNCA encolhe.
+   Cabeçalho, etapas, pincel e controles flutuam POR CIMA da
+   prévia; abrir/fechar painel não empurra nem aperta bloco
+   nenhum. "👁️ Esconder painéis" tira tudo da frente e sobra só
+   o botãozinho "🛠️ Mostrar editor".
+   ================================================================ */
+.stage .layout-editor {
+  position: absolute; inset: 0; z-index: 80;
+  display: block; overflow: hidden;
+}
+.stage .layout-editor-body {
+  position: absolute; inset: 0; display: block;
+}
+.stage .layout-editor-preview {
+  position: absolute; inset: 0;
+}
+.stage .layout-editor-header {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 50;
+  height: 56px; padding: 0 0.75rem;
+  background: rgba(20, 32, 26, 0.96);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+}
+.stage .layout-editor-screens {
+  position: absolute; top: 56px; left: 0; right: 0; z-index: 50;
+  height: 44px; align-items: center; padding: 0 0.75rem;
+  background: rgba(11, 16, 13, 0.94);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+.stage .layout-editor-brush {
+  position: absolute; top: 100px; left: 0; right: 0; z-index: 50;
+  max-height: 132px; overflow-y: auto;
+  background: rgba(27, 43, 33, 0.97);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+}
+.stage .layout-editor-controls {
+  position: absolute; top: 100px; right: 0; bottom: 0; z-index: 45;
+  width: 360px;
+  background: rgba(20, 32, 26, 0.97);
+  border-left: 2px solid var(--accent);
+  box-shadow: -18px 0 44px rgba(0, 0, 0, 0.6);
+}
+.stage .layout-editor-controls-off .layout-editor-controls { display: none; }
+.stage .layout-editor-chrome-off .layout-editor-header,
+.stage .layout-editor-chrome-off .layout-editor-screens,
+.stage .layout-editor-chrome-off .layout-editor-brush,
+.stage .layout-editor-chrome-off .layout-editor-controls { display: none; }
+.stage .layout-editor-show-chrome {
+  position: absolute; top: 10px; right: 10px; z-index: 60;
+  border: 2px solid var(--accent); border-radius: 9999px;
+  background: rgba(11, 16, 13, 0.88); color: var(--accent);
+  font-family: var(--font-display); font-weight: 900; font-size: 0.9rem;
+  padding: 0.5rem 0.9rem; white-space: nowrap;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+/* Simulação: cena na prévia inteira, faixa por cima abaixo das
+   barras — sem empurrar a cena para baixo. */
+.stage .layout-editor-simulating .layout-editor-preview { padding-top: 0; }
+.stage .layout-editor-simbar { top: 108px; }
+.stage .layout-editor-chrome-off .layout-editor-simbar { top: 8px; }
+/* Cabeçalho do editor cabendo nos 1280px do palco, sem botão
+   apertado nem texto cortado. */
+.stage .layout-editor-header h2 { flex: none; font-size: 1.05rem; }
+.stage .layout-editor-header .layout-editor-btn {
+  flex: none; padding: 0.5rem 0.7rem; font-size: 0.88rem;
+}
+
+/* ================================================================
+   CARTAS DA MÃO INTEIRAS NO TELEFONE NORMAL (Yuri, print 27/12
+   19:21: cartas cortadas "E... mi..." do lado esquerdo; no modo
+   computador as mesmas cartas apareciam inteiras).
+   Causa: o Chrome Android aumenta a fonte sozinho (text
+   autosizing) no modo normal; o bloqueio estava só no palco e
+   ele ignora — precisa na raiz (html, acima). Com a fonte
+   inflada, a coluna direita (textos sem quebra) inchava, a
+   grade espremia a esquerda e as cartas da mão ficavam com
+   metade da largura, nome cortado numa letra só.
+   Correção em duas camadas, valendo igual em qualquer tela:
+   1) text-size-adjust: none na raiz e em tudo dentro do palco;
+   2) blindagem da grade: colunas em proporção fixa do palco
+      (conteúdo nenhum empurra a outra coluna), personagem/dado
+      com largura máxima travada e cartas da mão com nome
+      quebrando em até 3 linhas, sem reticências.
+   ================================================================ */
+html, body, .stage, .stage * {
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+}
+/* Grade da partida: 76% esquerda / 24% direita, sempre — texto
+   grande, botão sem quebra ou painel nenhum muda a proporção. */
+.pc-layout .game-grid {
+  grid-template-columns: calc(76% - 4px) calc(24% - 4px);
+}
+.pc-layout .area-board,
+.pc-layout .area-right,
+.pc-layout .area-bottom,
+.pc-layout .area-cardfull { min-width: 0; max-width: 100%; }
+.pc-layout .area-right > * { min-width: 0; max-width: 100%; }
+.pc-layout .game-topbar { overflow: hidden; }
+.pc-layout .game-topbar button {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+.pc-layout .area-right p,
+.pc-layout .area-right button,
+.pc-layout .cred-list > li { overflow-wrap: break-word; }
+/* Faixa de baixo: personagem e dado nunca passam do tamanho do
+   desenho nem empurram as cartas. */
+.pc-layout .bottom-strip { min-width: 0; }
+.pc-layout .bottom-character {
+  flex: 0 1 148px; min-width: 0; max-width: 148px; overflow: hidden;
+}
+.pc-layout .bottom-character .character-corner-inline .character-face {
+  width: 92px !important; height: 92px !important; max-width: 100%;
+}
+.pc-layout .bottom-dice {
+  flex: 0 1 196px; min-width: 0; max-width: 196px; overflow: hidden;
+}
+.pc-layout .bottom-main { min-width: 0; }
+/* Cartas da mão: nome inteiro, quebrando linha, sem "E...". */
+.pc-layout .my-cards { min-width: 0; }
+.pc-layout .my-card { min-width: 0; overflow: hidden; }
+.stage .my-card-name {
+  font-size: 19px; line-height: 1.15;
+  white-space: normal; overflow: hidden; text-overflow: clip;
+  overflow-wrap: anywhere; hyphens: auto;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
+}
+.stage .my-card-kind {
+  font-size: 14px; line-height: 1.2;
+  white-space: normal; overflow: hidden; text-overflow: clip;
+  overflow-wrap: anywhere;
 }

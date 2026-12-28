@@ -2,18 +2,42 @@
 <html lang="pt-BR">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
     <meta name="color-scheme" content="dark" />
     <meta name="description" content="Mistério na Mansão — jogo de dedução social online para jogar pelo celular com amigos. Um de vocês é o Assassino secreto." />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%95%AF%EF%B8%8F%3C/text%3E%3C/svg%3E" />
     <title>Mistério na Mansão</title>
-    <link rel="stylesheet" href="./app.css" />
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
+    <script>
+      // Limpeza de cache da versão antiga, uma vez por aparelho:
+      // apaga Cache Storage e service workers velhos (sem apagar
+      // mesa salva/layout) e reabre com ?v=so-pc-v4.
+      (() => {
+        const VERSION = "so-pc-v4";
+        try {
+          const url = new URL(window.location.href);
+          if (window.localStorage.getItem("mansao-versao-palco") === VERSION) return;
+          window.localStorage.setItem("mansao-versao-palco", VERSION);
+          const jobs = [];
+          if ("caches" in window) jobs.push(window.caches.keys().then((keys) =>
+            Promise.all(keys.map((key) => window.caches.delete(key)))));
+          if ("serviceWorker" in navigator) jobs.push(navigator.serviceWorker.getRegistrations()
+            .then((regs) => Promise.all(regs.map((reg) => reg.unregister()))));
+          const needs = url.searchParams.get("v") !== VERSION;
+          if (needs) url.searchParams.set("v", VERSION);
+          Promise.allSettled(jobs).finally(() => { if (needs) window.location.replace(url.toString()); });
+        } catch {}
+      })();
+    </script>
+    <link rel="stylesheet" href="./app.css?v=so-pc-v4" />
   </head>
   <body>
     <div data-mansao-root=""></div>
     <script src="./assets.js"></script>
     <script src="./assets-audio-1.js"></script>
     <script src="./assets-audio-2.js"></script>
-    <script src="./app.js"></script>
+    <script src="./app.js?v=so-pc-v4"></script>
   </body>
 </html>

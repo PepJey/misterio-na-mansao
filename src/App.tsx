@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { mansaoImg, mapaImg, detetiveImg } from "./assets";
 import { api } from "./onlineApi";
+import { mansaoImg, mapaImg, detetiveImg } from "./assets";
 import { MansionBoardArt, MAP_ASPECT, roomDefsOrDefault } from "./boardArt";
 import {
   LayoutEditor, loadLayout, saveLayout, normalizeLayout,
@@ -87,12 +87,6 @@ function nextOverlay(st: S, seenEventSeq: number, seenDiceSeq: number, seenScene
   return queue[0]?.kind ?? null;
 }
 
-function loadSession(): { code: string; token: string; name: string } | null {
-  try {
-    const raw = localStorage.getItem("mansao-session-v2");
-    return raw ? JSON.parse(raw) : null;
-  } catch { return null; }
-}
 
 // Link direto da sala: o endereço deste jogo online com o código da
 // mesa em ?sala=. Quem abrir cai direto na entrada desta mesa — é só
@@ -126,145 +120,61 @@ async function copyText(text: string): Promise<boolean> {
 const isRoomNotFound = (msg?: string | null) =>
   !!msg && /não encontrada|nao encontrada|não achei essa mesa/i.test(msg);
 
-// Horizontal já na tela, sem o celular precisar mexer (Yuri:
-// "Deixe o jogo já na horizontal sem que o celular precise mexer").
-// Com o telefone em pé, o jogo inteiro nasce DEITADO na tela
-// (layout horizontal girado 90° pela classe .forced-landscape-shell
-// no theme.css), pronto para segurar o telefone deitado e jogar —
-// sem depender de trava de orientação, tela cheia ou de virar o
-// aparelho para o layout mudar (era isso que bugava e ficava preto).
-// Travado deitado (Yuri: "Deixe travado"): mexer o celular não
-// muda nada — em pé o layout girado fica, virando de verdade o
-// layout deitado normal assume na mesma posição, e nunca volta
-// para vertical sozinho. Só o botão "🔄 Voltar ao normal" desfaz o
-// giro, e só até fechar: ao abrir de novo, já nasce travado
-// deitado. Nada aqui pede tela cheia nem trava do aparelho: tocar
-// nunca apaga a tela.
-function useHorizontalMode() {
-  const mq = (q: string) => {
-    try { return window.matchMedia(q).matches; } catch { return false; }
-  };
-  const realLandscapeNow = () => mq("(orientation: landscape)");
-  // Aparelho de toque em pé (telefone ou tablet): é aí que o jogo
-  // fica travado deitado na tela. No computador/TV a janela já é
-  // larga e nada gira.
-  const portraitPhoneNow = () =>
-    mq("(orientation: portrait)") && (mq("(max-width: 820px)") || mq("(pointer: coarse)"));
-  const [realLandscape, setRealLandscape] = useState(realLandscapeNow);
-  const [portraitPhone, setPortraitPhone] = useState(portraitPhoneNow);
-  // Tamanho real da janela, medido em px: a casca girada usa estes
-  // números (não só 100dvh/100dvw), então ela enche a tela exata do
-  // aparelho — sem metade preta e sem arrastar para os lados, mesmo
-  // com a barra do navegador aparecendo/sumindo (print do Yuri:
-  // sala de espera cortada, metade preta, arrastando pra lá e pra cá).
-  const [viewport, setViewport] = useState(() => ({
-    w: typeof window !== "undefined" ? window.innerWidth : 0,
-    h: typeof window !== "undefined" ? window.innerHeight : 0,
-  }));
-  // "Voltar ao normal" vale só nesta abertura: não fica guardado,
-  // para o jogo sempre nascer travado deitado.
-  const [off, setOff] = useState(false);
-  const [notice, setNotice] = useState("");
-  // Deitado na tela mesmo com o telefone em pé.
-  const forced = portraitPhone && !off;
-  const isLandscape = realLandscape || forced;
-  // Deitado com pouca altura (telefone girado ou girado na tela):
-  // todas as telas usam o desenho compacto que cabe numa tela só.
-  const compact = forced || (realLandscape && viewport.h > 0 && viewport.h <= 620);
-
+// SÓ VERSÃO PC (Yuri, 27/12: "excluir essa versão do Android e
+// deixa só a de pc" + abrir no telefone SEM colocar modo PC nas
+// configurações do Chrome — versão PC direto no modo normal).
+// A versão Android/telefone foi apagada do código: resta o palco
+// fixo 1280x720 do PC escalando como uma peça só em qualquer
+// tela, no modo normal do telefone.
+// O jogo inteiro é desenhado uma vez em 1280x720; a casca só
+// escala esse palco para caber na tela e gira 90° quando o
+// telefone está em pé. Nenhuma regra de layout muda por tamanho
+// de tela: PC, telefone virado e telefone em pé veem o mesmo
+// desenho, só maior ou menor.
+const STAGE_W = 1280;
+const STAGE_H = 720;
+// A casca mede somente a CAIXA REAL onde o palco mora
+// (.stage-viewport, fixed inset-0) com ResizeObserver. Girar ou
+// não vem da proporção dessa caixa (altura maior que largura),
+// nunca de screen.orientation/visualViewport nem de modo do
+// navegador: no telefone em modo NORMAL do Chrome (sem modo
+// computador) a caixa é a tela real do aparelho; em pé ela é
+// mais alta que larga, então o desenho do PC gira e escala para
+// caber; deitado ou no computador/TV não gira. A conta é uma só
+// para tela maior ou menor: contain de 1280x720, sem regra por
+// largura, sem distorcer e sem versão separada de telefone.
+function useStage(boxRef: { current: HTMLDivElement | null }) {
+  const [vp, setVp] = useState(() => {
+    const w = typeof window !== "undefined" ? window.innerWidth : STAGE_W;
+    const h = typeof window !== "undefined" ? window.innerHeight : STAGE_H;
+    return { w, h, portrait: h > w };
+  });
   useEffect(() => {
     const update = () => {
-      setRealLandscape(realLandscapeNow());
-      setPortraitPhone(portraitPhoneNow());
-      const vv = window.visualViewport;
-      const w = Math.round(vv?.width ?? window.innerWidth);
-      const h = Math.round(vv?.height ?? window.innerHeight);
-      setViewport((v) => (v.w === w && v.h === h ? v : { w, h }));
-      document.documentElement.style.setProperty("--vp-w", `${w}px`);
-      document.documentElement.style.setProperty("--vp-h", `${h}px`);
+      const box = boxRef.current;
+      const w = Math.max(1, Math.round(box?.clientWidth || window.innerWidth));
+      const h = Math.max(1, Math.round(box?.clientHeight || window.innerHeight));
+      const portrait = h > w;
+      setVp((v) => (v.w === w && v.h === h && v.portrait === portrait
+        ? v : { w, h, portrait }));
     };
     update();
-    const queries = [
-      window.matchMedia("(orientation: landscape)"),
-      window.matchMedia("(orientation: portrait)"),
-      window.matchMedia("(max-width: 820px)"),
-      window.matchMedia("(pointer: coarse)"),
-    ];
-    queries.forEach((q) => q.addEventListener?.("change", update));
-    window.addEventListener("orientationchange", update);
+    const ro = typeof ResizeObserver !== "undefined" && boxRef.current
+      ? new ResizeObserver(update) : null;
+    if (ro && boxRef.current) ro.observe(boxRef.current);
     window.addEventListener("resize", update);
-    window.visualViewport?.addEventListener("resize", update);
-    // Barra do navegador aparecendo/sumindo no telefone muda a
-    // altura útil sem sempre disparar resize: remede no scroll da
-    // janela visual para a casca girada continuar enchendo a tela.
-    window.visualViewport?.addEventListener("scroll", update);
+    window.addEventListener("orientationchange", update);
     return () => {
-      queries.forEach((q) => q.removeEventListener?.("change", update));
-      window.removeEventListener("orientationchange", update);
+      ro?.disconnect();
       window.removeEventListener("resize", update);
-      window.visualViewport?.removeEventListener("resize", update);
-      window.visualViewport?.removeEventListener("scroll", update);
+      window.removeEventListener("orientationchange", update);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Com o jogo girado, a página atrás não rola nem sobra preto:
-  // quem rola é só a tela girada do jogo.
-  useEffect(() => {
-    document.documentElement.classList.toggle("forced-landscape-active", forced);
-    return () => document.documentElement.classList.remove("forced-landscape-active");
-  }, [forced]);
-
-  // Já deitado (girado ou com o telefone virado): o aviso some.
-  useEffect(() => { if (isLandscape) setNotice(""); }, [isLandscape]);
-
-  const toggle = () => {
-    setNotice("");
-    if (forced) {
-      // Voltar ao normal: desfaz o giro na hora, jogo em pé.
-      setOff(true);
-      return;
-    }
-    if (portraitPhone) {
-      // Mudar para horizontal: gira o layout na tela, sem trava.
-      setOff(false);
-      return;
-    }
-    if (realLandscape) {
-      // Telefone virado de verdade (ou tela larga): nesta abertura
-      // não gira ao voltar para em pé, e avisa o caminho.
-      setOff(true);
-      if (mq("(max-width: 1024px)")) {
-        setNotice("Vire o telefone em pé com a mão 📱 — o jogo volta ao normal nesta abertura.");
-      }
-      return;
-    }
-    setOff(false);
-  };
-
-  // Criar/entrar na mesa não precisa mais "tentar virar": o jogo já
-  // está deitado na tela desde a tela inicial. Quem voltou ao normal
-  // na mão não é forçado de novo.
-  const tryAutoLandscape = (_force = false) => { /* já deitado */ };
-
-  return {
-    isLandscape, forced, compact, isFullscreen: false, notice, setNotice,
-    busy: false, toggle, tryAutoLandscape,
-  };
-}
-
-function HorizontalButton({ horizontal, className, full }: S) {
-  const { isLandscape, busy, toggle } = horizontal;
-  const label = busy ? "Aguarde…" : isLandscape ? "Voltar ao normal" : "Mudar para horizontal";
-  return (
-    <button type="button" onClick={() => void toggle()} disabled={busy}
-      aria-label={label} aria-pressed={isLandscape} className={className}>
-      {full ? `🔄 ${label}` : (
-        <>🔄 <span className="horizontal-label-full">{label}</span>
-        <span className="horizontal-label-short">{busy ? "…" : isLandscape ? "Voltar" : "Horizontal"}</span></>
-      )}
-    </button>
-  );
+  }, [boxRef]);
+  const { w, h, portrait } = vp;
+  const scale = portrait
+    ? Math.min(h / STAGE_W, w / STAGE_H)
+    : Math.min(w / STAGE_W, h / STAGE_H);
+  return { w, h, portrait, scale: scale > 0 ? scale : 1 };
 }
 
 // "Sala não encontrada" never ends in a dry error: explain in plain
@@ -273,8 +183,8 @@ function HorizontalButton({ horizontal, className, full }: S) {
 // table right here, open the public link (inside Muse), or go back.
 function RoomNotFound({ code, name, setName, onCreate, onBack, creating, onRetry }: S) {
   return (
-    <div className="fixed inset-0 z-50 flex items-end bg-black/75 sm:items-center sm:justify-center" role="dialog" aria-modal="true" aria-label="Sala não encontrada">
-      <div className="max-h-[94dvh] w-full overflow-y-auto rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-5 pb-safe-offset-5 text-[var(--text)] sm:max-w-md sm:rounded-3xl sm:border-2">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75" role="dialog" aria-modal="true" aria-label="Sala não encontrada">
+      <div data-lb="paineis:naoencontrada" className="max-h-[676.8px] w-full overflow-y-auto max-w-md rounded-3xl border-2 border-[var(--accent)] bg-[var(--surface)] p-5 pb-5 text-[var(--text)]">
         <h2 className="font-display text-3xl font-black">🕯️ Sala não encontrada</h2>
         <p className="mt-3 text-[18px] leading-snug">
           Não achei a mesa{" "}
@@ -343,9 +253,9 @@ function BackExitRow({ onBack, onExit, backLabel = "← Voltar" }: S) {
 }
 function ExitConfirm({ code, onCancel, onConfirm }: S) {
   return (
-    <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/75 px-3 pt-3 pb-safe-offset-3 sm:items-center"
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 px-3 pt-3 pb-3"
       role="dialog" aria-modal="true" aria-label="Sair da sala?" onClick={onCancel}>
-      <div className="w-full max-w-md rounded-3xl border-2 border-[var(--blood)] bg-[var(--surface)] p-5 text-[var(--text)]"
+      <div data-lb="paineis:sair" className="w-full max-w-md rounded-3xl border-2 border-[var(--blood)] bg-[var(--surface)] p-5 text-[var(--text)]"
         onClick={(e) => e.stopPropagation()}>
         <h2 className="font-display text-2xl font-black">Quer sair da sala?</h2>
         <p className="mt-2 text-[18px] leading-snug">
@@ -393,7 +303,7 @@ function TransmitPanel({ code, onClose, onOpenTv, onExit }: S) {
   }, [onClose]);
   return (
     <div className="fixed inset-0 z-40 flex items-end bg-black/70" role="dialog" aria-label="Transmitir tabuleiro na TV" onClick={onClose}>
-      <div className="max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-safe-offset-4 text-[var(--text)]"
+      <div data-lb="paineis:transmitir" className="max-h-[662.4px] w-full overflow-y-auto rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-4 text-[var(--text)]"
         onClick={(e) => e.stopPropagation()}>
         <div className="mb-2 flex items-center gap-2">
           <h2 className="font-display text-xl font-black">📺 Transmitir tabuleiro na TV</h2>
@@ -514,7 +424,7 @@ function InvitePanel({ code, playerCount, onClose, onExit }: S) {
   };
   return (
     <div className="fixed inset-0 z-40 flex items-end bg-black/70" role="dialog" aria-label="Convidar pessoas para jogar" onClick={onClose}>
-      <div className="max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-safe-offset-4 text-[var(--text)]"
+      <div data-lb="paineis:convite" className="max-h-[662.4px] w-full overflow-y-auto rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-4 text-[var(--text)]"
         onClick={(e) => e.stopPropagation()}>
         <div className="mb-2 flex items-center gap-2">
           <h2 className="font-display text-xl font-black">✉️ Convidar pessoas para jogar</h2>
@@ -614,50 +524,64 @@ function loadLastTable(): { code: string; name: string; token?: string } | null 
   } catch { return null; }
 }
 
-// O jogo inteiro mora dentro desta casca: com o telefone em pé ela
-// gira o layout 90° e o jogo já aparece deitado na tela, sem o
-// celular precisar mexer (Yuri). Virando o telefone de verdade, o
-// giro sai e o layout deitado normal assume na mesma posição.
+// O jogo inteiro mora no palco fixo 1280x720: só o desenho do
+// computador, em qualquer tela, escalado como uma peça só e
+// girado quando a caixa é mais alta que larga (ver useStage).
+// Dentro do palco o layout é sempre o do PC (.pc-layout,
+// --pc-h = 720px); a versão Android foi excluída.
 export function App() {
-  const horizontal = useHorizontalMode();
-  // Editor visual (Yuri): a configuração guardada vale no jogo
-  // todo; abrindo o editor, o rascunho vira prévia ao vivo na
-  // casca inteira e só grava ao tocar em Salvar layout.
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const stage = useStage(boxRef);
   const [savedLayout, setSavedLayout] = useState(loadLayout);
   const [draftLayout, setDraftLayout] = useState<S>(null);
+  const [layoutToast, setLayoutToast] = useState("");
+  useEffect(() => {
+    if (!layoutToast) return;
+    const t = setTimeout(() => setLayoutToast(""), 5000);
+    return () => clearTimeout(t);
+  }, [layoutToast]);
   const layout = draftLayout ?? savedLayout;
-  // Horizontal no jogo TODO (Yuri): toda tela — inicial, sala de
-  // espera, partida, Evento, dado, interrogação, votação, conversa,
-  // biografia, regras, menu e TV — usa o desenho deitado quando o
-  // jogo está deitado (girado na tela ou telefone virado), cabendo
-  // na tela sem arrastar para os lados.
-  const shellClass = [
-    horizontal.forced ? "forced-landscape-shell" : "",
-    horizontal.isLandscape ? "landscape-layout" : "",
-    horizontal.compact ? "landscape-compact" : "",
-    layoutClasses(layout),
-  ].filter(Boolean).join(" ");
+  const transform =
+    `translate(${stage.w / 2}px, ${stage.h / 2}px)` +
+    (stage.portrait ? " rotate(90deg)" : "") +
+    ` scale(${stage.scale}) translate(${-STAGE_W / 2}px, ${-STAGE_H / 2}px)`;
   return (
-    <div className={shellClass || undefined} style={layoutStyle(layout)}>
-      <AppScreens horizontal={horizontal} layout={layout} savedLayout={savedLayout}
-        onEditLayout={() => setDraftLayout(normalizeLayout(savedLayout))} />
-      {draftLayout && (
-        <LayoutEditor cfg={draftLayout}
-          images={{ mansao: mansaoImg, mapa: mapaImg, detetive: detetiveImg }}
-          onChange={setDraftLayout}
-          onClose={() => setDraftLayout(null)}
-          onSave={() => {
-            const clean = normalizeLayout(draftLayout);
-            saveLayout(clean);
-            setSavedLayout(clean);
-            setDraftLayout(null);
-          }} />
-      )}
+    <div className="stage-viewport" ref={boxRef}>
+      {/* Faixas fora do palco (telefone em pé): mansão desfocada
+          em vez de preto puro sobrando (Yuri). */}
+      <img className="stage-backdrop" src={mansaoImg} alt="" aria-hidden />
+      <div className={`stage pc-layout ${layoutClasses(layout)}`}
+        style={{ ...layoutStyle(layout), transform }}
+        data-stage-version="so-pc-v4"
+        data-stage-box={`${stage.w}x${stage.h}`}
+        data-stage-scale={stage.scale.toFixed(4)}
+        data-stage-portrait={stage.portrait ? "1" : "0"}>
+        <AppScreens layout={layout} savedLayout={savedLayout}
+          onEditLayout={() => setDraftLayout(normalizeLayout(savedLayout))} />
+        {draftLayout && (
+          <LayoutEditor cfg={draftLayout}
+            images={{ mansao: mansaoImg, mapa: mapaImg, detetive: detetiveImg }}
+            onChange={setDraftLayout}
+            onClose={() => setDraftLayout(null)}
+            onSave={() => {
+              const clean = normalizeLayout(draftLayout);
+              const saved = saveLayout(clean);
+              setSavedLayout(clean);
+              setDraftLayout(null);
+              setLayoutToast(saved
+                ? "✅ Layout salvo neste aparelho — vale igual no celular e no computador, mesmo desenho só escalando. Para outro aparelho, exporte no editor e importe lá."
+                : "⚠️ Não consegui gravar o layout neste aparelho (sem espaço?). Ele vale nesta abertura; exporte no editor para não perder.");
+            }} />
+        )}
+        {layoutToast && (
+          <p role="status" className="layout-saved-toast">{layoutToast}</p>
+        )}
+      </div>
     </div>
   );
 }
 
-function AppScreens({ horizontal, layout, savedLayout, onEditLayout }: S) {
+function AppScreens({ layout, savedLayout, onEditLayout }: S) {
   const queryClient = useQueryClient();
   const [invitedCode, setInvitedCode] = useState(invitedRoomCode);
   const [lastTable, setLastTable] = useState(loadLastTable);
@@ -769,7 +693,6 @@ function AppScreens({ horizontal, layout, savedLayout, onEditLayout }: S) {
     setHomeError("");
     if (!name.trim()) { setHomeError("Escreva seu nome primeiro, aqui em cima."); return; }
     if (homeBusy) return;
-    horizontal.tryAutoLandscape(true); // já deitado na tela (Yuri)
     setHomeBusy(true);
     try {
       const res = await api.createRoom({ name: name.trim() });
@@ -784,7 +707,6 @@ function AppScreens({ horizontal, layout, savedLayout, onEditLayout }: S) {
     if (!name.trim()) { setHomeError("Escreva seu nome para sentar à mesa."); return; }
     if (!joinCode.trim()) { setHomeError("Escreva o código da mesa do convite."); return; }
     if (entering) return;
-    horizontal.tryAutoLandscape(true); // já deitado na tela (Yuri)
     setEntering(true);
     try {
       const last = loadLastTable();
@@ -805,7 +727,6 @@ function AppScreens({ horizontal, layout, savedLayout, onEditLayout }: S) {
   // in this copy of the game, with the name already on screen.
   const createHere = async () => {
     if (!name.trim()) { setHomeError("Escreva seu nome para criar a mesa."); return; }
-    horizontal.tryAutoLandscape(true);
     setCreating(true);
     try {
       const res = await api.createRoom({ name: name.trim() });
@@ -829,7 +750,6 @@ function AppScreens({ horizontal, layout, savedLayout, onEditLayout }: S) {
   // reconhece o nome e devolve o mesmo jogador, mesmo no meio da partida.
   const resumeLastTable = async () => {
     if (!lastTable) return;
-    horizontal.tryAutoLandscape(true);
     setHomeError("");
     try {
       const res = await api.joinRoom({ code: lastTable.code, name: lastTable.name, token: lastTable.token });
@@ -888,23 +808,21 @@ function AppScreens({ horizontal, layout, savedLayout, onEditLayout }: S) {
 
   if (!session || atHome) {
     return (
-      <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
-        <SafeAreaTopScrim backgroundColor="var(--bg)" />
-        <main className="home-main mx-auto max-w-md px-4 pb-safe-offset-10">
+      <div className="home-screen min-h-screen bg-[var(--bg)] text-[var(--text)]">
+        {/* Carimbo fora do formulário: nunca some por rolagem,
+            mesa salva ou modo do navegador. Fica preso ao palco,
+            no mesmo lugar e proporção em qualquer tela. */}
+        <p className="home-version-badge">
+          Versão 27/12 · só PC v4 — cartas da mão inteiras
+        </p>
+        <main className="home-main mx-auto max-w-md px-4 pb-10">
           <div data-lb="inicial:arte" className="home-hero relative -mx-4 overflow-hidden">
             <img src={mansaoImg} alt="Salão gótico da mansão à luz de velas, com escadaria e mesa de investigação" className="h-44 w-full object-cover" />
-            <HorizontalButton horizontal={horizontal}
-              className="horizontal-btn home-horizontal-btn absolute left-2 top-2 rounded-lg bg-[var(--accent)] px-3 py-1.5 font-display text-sm font-black text-[var(--on-accent)] shadow disabled:opacity-50" />
             <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg)] via-transparent to-transparent" />
             <div className="absolute inset-x-0 bottom-2 text-center">
               <p className="candle text-2xl" aria-hidden>🕯️</p>
               <h1 className="layout-title font-display font-black tracking-wide text-[#efe3c8] drop-shadow">{layout.texts.title || DEFAULT_LAYOUT.texts.title}</h1>
               <p className="text-base italic text-[var(--dim)]">{layout.texts.subtitle || DEFAULT_LAYOUT.texts.subtitle}</p>
-              <p className="home-hint text-[13px] font-semibold text-[var(--accent)]">
-                {horizontal.isLandscape
-                  ? "📱↔️ O jogo já está deitado — segure o telefone deitado para jogar."
-                  : "📱↔️ Toque em 🔄 Horizontal para o jogo ficar deitado na tela."}
-              </p>
             </div>
           </div>
 
@@ -996,7 +914,7 @@ function AppScreens({ horizontal, layout, savedLayout, onEditLayout }: S) {
 
             {session && atHome && (
               <div className="mt-3 flex gap-2">
-                <button type="button" onClick={() => { horizontal.tryAutoLandscape(true); setAtHome(false); }}
+                <button type="button" onClick={() => setAtHome(false)}
                   className="flex-1 rounded-xl border border-[var(--accent)] bg-[#241a08] px-3 py-2.5 font-display text-sm font-black text-[var(--accent)]">
                   ▶️ Continuar na mesa {session.code}
                 </button>
@@ -1036,16 +954,9 @@ function AppScreens({ horizontal, layout, savedLayout, onEditLayout }: S) {
           )}
 
         </main>
-        {horizontal.notice && (
-          <p role="status" className="fixed inset-x-3 bottom-safe-offset-4 z-40 mx-auto flex max-w-md items-center gap-2 rounded-xl border border-[var(--accent)] bg-[#241a08] px-3 py-2.5 text-[15px] font-semibold leading-snug shadow-lg">
-            <span className="flex-1">{horizontal.notice}</span>
-            <button type="button" aria-label="Fechar aviso" onClick={() => horizontal.setNotice("")}
-              className="h-9 w-9 shrink-0 rounded-full border border-[var(--border)] text-lg">×</button>
-          </p>
-        )}
         {howOpen && (
           <div className="fixed inset-0 z-40 flex items-end bg-black/70" role="dialog" aria-label="Como jogar" onClick={() => setHowOpen(false)}>
-            <div className="max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-safe-offset-4 text-[var(--text)]"
+            <div data-lb="paineis:regras" className="max-h-[662.4px] w-full overflow-y-auto rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-4 text-[var(--text)]"
               onClick={(e) => e.stopPropagation()}>
               <div className="mb-2 flex items-center gap-2">
                 <h2 className="font-display text-xl font-black">❓ Como jogar</h2>
@@ -1120,7 +1031,6 @@ function AppScreens({ horizontal, layout, savedLayout, onEditLayout }: S) {
     <Game key={session.code} st={st} code={session.code} doAct={doAct} busy={act.isPending && !actStuck}
       layout={layout} savedLayout={savedLayout} onEditLayout={onEditLayout}
       notice={actStuck ? "Demorou mais que o normal — a mesa continua guardada e o jogo se recupera sozinho. Se nada mudar, toque de novo." : notice}
-      horizontal={horizontal}
       leave={leave} onBack={() => setHomeExitConfirm(true)}
       initialInviteOpen={false}
       onInviteClosed={() => {}} />
@@ -1143,7 +1053,7 @@ function clipForStoryScene(scene: S): SceneClipKey | null {
   if (!scene || scene.kind !== "historia") return null;
   if (scene.mode === "final") return "prisao";
   if (scene.mode === "votacao" && /Votação final/i.test(scene.title)) return "votacaoFinal";
-  if (scene.mode === "interrogacao" && /Acabou a brincadeira/i.test(scene.title)) return "interrogacaoEmocao";
+  if (scene.mode === "interrogacao") return "interrogacaoEmocao";
   if (scene.mode === "evento") return "eventoEmocao";
   if (scene.confronto || scene.mode === "rebate") return "confrontoEmocao";
   if (scene.mode === "pista" && /encontrou|descobriu|desbloqueou/i.test(`${scene.title} ${scene.outcome}`)) return "pistaEncontrada";
@@ -1288,8 +1198,8 @@ function SceneAudioControls({ sceneAudio, music, onExit }: S) {
         {music.on ? "🎵 Música" : "🔕 Música"}
       </button>
       {panelOpen && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 px-3 pt-3 pb-safe-offset-3 sm:items-center" role="dialog" aria-modal="true" aria-label="Áudios das cenas">
-          <div className="max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-2xl border-2 border-[var(--accent)] bg-[var(--surface)] p-4 text-[var(--text)]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-3 pt-3 pb-3" role="dialog" aria-modal="true" aria-label="Áudios das cenas">
+          <div className="max-h-[633.6px] w-full max-w-md overflow-y-auto rounded-2xl border-2 border-[var(--accent)] bg-[var(--surface)] p-4 text-[var(--text)]">
             <h2 className="font-display text-xl font-black">🎙️ Áudios das cenas</h2>
             <p className="mt-1 text-[15px] italic text-[var(--dim)]">
               São os áudios novos com emoção, tocando um pouco mais rápidos
@@ -1399,7 +1309,7 @@ function DiceOverlay({ dice, onClose, onExit }: { dice: S; onClose: () => void; 
     || (dice.winnerName ? String(r.name).startsWith(dice.winnerName) : r.value === maxValue);
   const proof = dice.proof;
   return (
-    <div className="dice-scene fixed inset-0 z-40 flex flex-col px-5 pt-safe-offset-3" role="dialog" aria-label={`Dados: ${dice.label}. ${dice.text}`}>
+    <div className="dice-scene fixed inset-0 z-40 flex flex-col px-5 pt-3" role="dialog" aria-label={`Dados: ${dice.label}. ${dice.text}`}>
       <p className="shrink-0 text-center font-display text-base font-black tracking-[.3em] text-[var(--accent)]">
         🎲 <AnimatedTitle text={String(dice.label).toUpperCase()} />
       </p>
@@ -1417,8 +1327,8 @@ function DiceOverlay({ dice, onClose, onExit }: { dice: S; onClose: () => void; 
                   aria-hidden={gone}>
                   <Die value={stage === "jogando" ? (faces[i] ?? r.value) : r.value}
                     rolling={stage === "jogando"}
-                    size={big ? 132 : dice.rolls.length > 3 ? 62 : 92} />
-                  <span className={`max-w-32 text-center leading-tight text-[#efe3c8] ${big ? "font-display text-2xl font-black" : "text-lg"}`}>
+                    size={big ? 196 : dice.rolls.length > 3 ? 100 : 144} />
+                  <span className={`dice-roll-name text-center leading-tight text-[#efe3c8] ${big ? "dice-roll-name-big font-display font-black" : ""}`}>
                     {r.name}{stage === "jogando" ? "…" : `: ${r.value}`}
                   </span>
                   {big && dice.rolls.length > 1 && (
@@ -1429,7 +1339,7 @@ function DiceOverlay({ dice, onClose, onExit }: { dice: S; onClose: () => void; 
             })}
           </span>
           {stage !== "jogando" && (
-            <span data-lb="dado:texto" className="dice-result max-w-md text-center text-xl italic leading-snug text-[#efe3c8]">{dice.text}</span>
+            <span data-lb="dado:texto" className="dice-result text-center italic leading-snug text-[#efe3c8]">{dice.text}</span>
           )}
           {stage === "vencedor" && dice.kind === "interrogacao" && (
             <div className={`interrogation-dice-verdict ${dice.hit ? "verdict-hit" : "verdict-safe"}`} role="status"
@@ -1443,7 +1353,7 @@ function DiceOverlay({ dice, onClose, onExit }: { dice: S; onClose: () => void; 
           )}
           {stage === "vencedor" && proof && (
             proof.unlocked ? (
-              <div className="proof-unlocked card-flip-in w-full max-w-sm p-4 text-center shadow-xl" role="status">
+              <div className="proof-unlocked card-flip-in w-full text-center shadow-xl" role="status">
                 <p className="font-display text-[12px] font-black tracking-[.25em] text-[#7be495]">🔎 PISTA DESBLOQUEADA</p>
                 {proof.name ? (
                   <>
@@ -1462,7 +1372,7 @@ function DiceOverlay({ dice, onClose, onExit }: { dice: S; onClose: () => void; 
                 )}
               </div>
             ) : (
-              <p className="max-w-md text-center text-[17px] italic leading-snug text-[#f0b8b0]" role="status">
+              <p className="dice-proof-miss text-center italic leading-snug text-[#f0b8b0]" role="status">
                 🔎 A pista continua escondida em {proof.room}
                 {proof.req ? <> — precisava {proof.req}</> : null}. Tente de novo numa próxima vez.
               </p>
@@ -1471,7 +1381,7 @@ function DiceOverlay({ dice, onClose, onExit }: { dice: S; onClose: () => void; 
         </div>
       </div>
       {/* OK pequeno só depois do resultado; sair discreto. */}
-      <div data-lb="dado:acoes" className="card-scene-actions shrink-0 pb-safe-offset-4">
+      <div data-lb="dado:acoes" className="card-scene-actions shrink-0 pb-4">
         {stage === "vencedor" && (
           <>
             <button type="button" aria-label="Fechar dados" onClick={onClose}
@@ -1823,14 +1733,16 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
     };
     for (const p of st.players) {
       const mine = !!st.me && p.id === st.me.id;
-      // Meu peão já anda uma vez só na confirmação (animTile).
-      // Sem isto, quando a mesa confirmava a casa nova, este
-      // efeito animava o caminho DE NOVO (Yuri: anda, volta ao
-      // lugar e anda de novo).
+      // Meu peão já anda uma vez só, casa a casa, na confirmação do
+      // movimento (animTile). Sem isto, quando a mesa confirmava a
+      // casa nova, este efeito animava o caminho DE NOVO como se
+      // fosse outro jogador (Yuri: personagens se movendo duas
+      // vezes, caminho repetindo a animação).
       if (mine) { shown[p.id] = p.tile; continue; }
       const from = shown[p.id] ?? p.tile;
       if (from === p.tile) { delete otherAnimTarget.current[p.id]; continue; }
-      // Já andando para esta casa: não reinicia o caminho.
+      // Já andando para esta casa: não reinicia o caminho (a cena
+      // do dado/carta abre e fecha no meio e disparava de novo).
       if (otherAnimTarget.current[p.id] === p.tile) continue;
       otherAnimTarget.current[p.id] = p.tile;
       (otherAnimTimers.current[p.id] ?? []).forEach(clearTimeout);
@@ -1862,10 +1774,26 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
     ? st.players.find((x: S) => x.id === st.me.id)
     : st.players.find((x: S) => x.id === st.actorId);
   const markerTile = markerPlayer ? tiles[pawnTile(markerPlayer)] : null;
+  // Referência de foco (Yuri fica perdido): onde estou, quem está
+  // perto (mesmo cômodo) e para quais cômodos o dado alcança.
+  const focusRoomName = focusRoomNow !== null ? st.rooms[focusRoomNow] : null;
+  const nearby = focusPlayer
+    ? st.players.filter((x: S) => x.id !== focusPlayer.id && x.room === focusPlayer.room)
+    : [];
+  const reachRooms = myTurnDestino
+    ? [...new Set(reach.map((r: S) => tiles[r.tile]?.room).filter((r: S) => r !== undefined && r !== myRoom))]
+        .map((r: S) => st.rooms[r as number])
+    : [];
+  const viewRect = {
+    left: (0.5 + (-frameSize.w / 2 - pan.x) / (planeW * scale)) * 100,
+    top: (0.5 + (-frameSize.h / 2 - pan.y) / (planeH * scale)) * 100,
+    width: (frameSize.w / (planeW * scale)) * 100,
+    height: (frameSize.h / (planeH * scale)) * 100,
+  };
 
   return (
     <section aria-label="Mapa da mansão — casas marrons" className="board-section relative flex min-h-0 flex-col">
-      <div ref={wrapRef} className={`board-frame relative mx-auto aspect-[209/100] ${tv ? "w-[min(100%,calc(94vh*209/100))]" : "w-[min(100%,calc(72vh*209/100))]"} touch-none select-none overflow-hidden border-2 bg-[#23401c] shadow-[inset_0_0_60px_rgba(0,0,0,.5)]`}
+      <div ref={wrapRef} className={`board-frame relative mx-auto aspect-[209/100] ${tv ? "w-[min(100%,calc(676.8px*209/100))]" : "w-[min(100%,calc(518.4px*209/100))]"} touch-none select-none overflow-hidden border-2 bg-[#23401c] shadow-[inset_0_0_60px_rgba(0,0,0,.5)]`}
         onPointerDown={(e) => { drag.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y, moved: false }; }}
         onPointerMove={(e) => {
           if (pinch.current) return;
@@ -1875,8 +1803,10 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
           // Jogo deitado na tela (telefone em pé): o dedo anda nos
           // eixos da tela, o mapa anda nos eixos dele, girados 90°.
           // Sem converter, arrastar para um lado moveria para outro.
-          const rotated = !!wrapRef.current?.closest(".forced-landscape-shell");
-          const dx = rotated ? sy : sx, dy = rotated ? -sx : sy;
+          const stageEl = wrapRef.current?.closest(".stage") as HTMLElement | null;
+          const rotated = stageEl?.dataset.stagePortrait === "1";
+          const stageScale = Number(stageEl?.dataset.stageScale) || 1;
+          const dx = (rotated ? sy : sx) / stageScale, dy = (rotated ? -sx : sy) / stageScale;
           if (Math.abs(sx) + Math.abs(sy) > 6) d.moved = true;
           if (d.moved && scale > containScale + 0.001) setPan(clampPan(d.panX + dx, d.panY + dy, scale));
         }}
@@ -2038,24 +1968,33 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
                 <span className={`relative block transition-transform duration-300 ${mine && myTurnDestino && !showMoves ? "scale-110" : ""}`} style={{ width: figW }}>
                   <PawnFigure color={p.color} letter={p.name.slice(0, 1).toUpperCase()} className="relative block w-full" />
                   {p.jailed && <span aria-hidden className="absolute -right-2 -top-1 text-[10px]">⛓</span>}
-                  {mine && <span aria-hidden className="absolute left-1/2 -translate-x-1/2 text-[#ffd94d] drop-shadow-[0_1px_1px_rgba(0,0,0,.9)]" style={{ top: -cellPx * 0.34, fontSize: labelPx(0.5, 9, 15) }}>▼</span>}
+                  {mine && (
+                    <span aria-hidden className="board-you-label" style={{ top: -cellPx * 0.62, fontSize: labelPx(0.42, 8, 12) }}>
+                      VOCÊ ▼
+                    </span>
+                  )}
                 </span>
               </button>
             );
           })}
         </div>
-        {camOnOther && actor && (
-          <div role="status" className="cam-banner pointer-events-none absolute left-2 top-2 z-40 rounded-full border border-[#c9a227] bg-[#120b05]/90 px-3 py-1.5 font-display text-[13px] font-black tracking-wide text-[#ffd94d] shadow-lg">
-            🎥 Vez de {actor.name} — câmera acompanhando
-          </div>
-        )}
+        <div role="status" className="board-focus-chip">
+          {camOnOther && actor
+            ? <>🎥 Vez de <strong>{actor.name}</strong> em {st.rooms[actor.room]} — câmera acompanhando</>
+            : focusPlayer && focusRoomName
+              ? <>📍 {st.me && focusPlayer.id === st.me.id ? "Você está" : `${focusPlayer.name} está`} em <strong>{focusRoomName}</strong>
+                  {nearby.length > 0 && <> · perto: {nearby.map((x: S) => x.name).join(", ")}</>}
+                  {myTurnDestino && reachRooms.length > 0 && <> · dado alcança: <span className="board-focus-reach">{reachRooms.join(", ")}</span></>}
+                </>
+              : <>📍 Mapa da mansão</>}
+        </div>
         <div className="board-zoom-btns absolute right-2 top-2 z-40 flex flex-col gap-1.5">
           <button type="button" aria-label="Aproximar o mapa" onClick={() => zoomStep(1.4)}
             className="h-10 w-10 rounded-full border border-[#c9a227] bg-black/70 font-display text-xl font-bold text-[#efe3c8]">+</button>
           <button type="button" aria-label="Afastar o mapa" onClick={() => zoomStep(1 / 1.4)}
             className="h-10 w-10 rounded-full border border-[#c9a227] bg-black/70 font-display text-xl font-bold text-[#efe3c8]">−</button>
           <button type="button" aria-label="Ver a mansão toda" onClick={() => { setFocusedRoom(null); zoomTo(containScale); }}
-            className="h-10 w-10 rounded-full border border-[#c9a227] bg-black/70 text-base text-[#efe3c8]">⌂</button>
+            className="board-home-btn">⌂ Mapa todo</button>
         </div>
         {/* minimap: whole mansion, pawns + reachable area, click to jump */}
         <div aria-label="Mini mapa da mansão" className="board-minimap absolute bottom-2 left-2 z-40 w-[26%] overflow-hidden rounded-lg border-2 border-[#c9a227] bg-black/60 shadow-lg">
@@ -2077,6 +2016,10 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
                 <span key={p.id} aria-hidden className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-[2px] border ${isMarker ? "minimap-blink z-10 h-[11px] w-[11px] border-2 border-[#ffd94d]" : "h-[7px] w-[7px] border-white/80"}`} style={{ left: `${t.x}%`, top: `${t.y}%`, background: p.color }} />
               ) : null;
             })}
+            <span aria-hidden className="board-minimap-view" style={{
+              left: `${Math.max(0, viewRect.left)}%`, top: `${Math.max(0, viewRect.top)}%`,
+              width: `${Math.min(100, viewRect.width)}%`, height: `${Math.min(100, viewRect.height)}%`,
+            }} />
             <button type="button" aria-label="Mini mapa: tocar para aproximar nesse ponto do mapa"
               className="absolute inset-0 h-full w-full"
               onClick={(e) => {
@@ -2084,7 +2027,7 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
                 // Com o jogo girado na tela, o retângulo visível tem
                 // os eixos trocados: converter o toque para os eixos
                 // do mapa, senão o zoom pula para o canto errado.
-                const rotated = !!wrapRef.current?.closest(".forced-landscape-shell");
+                const rotated = (wrapRef.current?.closest(".stage") as HTMLElement | null)?.dataset.stagePortrait === "1";
                 const px = rotated
                   ? ((e.clientY - rect.top) / rect.height) * 100
                   : ((e.clientX - rect.left) / rect.width) * 100;
@@ -2150,12 +2093,8 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
 }
 
 // ------------------------------------------------------------------ game
-function SafeAreaTopScrim({ backgroundColor }: S) {
-  return <div aria-hidden style={{ background: backgroundColor, height: "env(safe-area-inset-top, 0px)" }} />;
-}
-function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen, onInviteClosed, horizontal, layout, savedLayout, onEditLayout }: S) {
+function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen, onInviteClosed, layout, savedLayout, onEditLayout }: S) {
   const [drawer, setDrawer] = useState<null | "menu" | "mesa" | "biografia" | "regras">(null);
-  const [rotateHintOff, setRotateHintOff] = useState(false);
   // Mesa na TV (Yuri): o tabuleiro público já está na TV, então no
   // telefone fica só a minha mão e o meu peão/controle. O mapa volta
   // sozinho na hora de escolher a casa e na interrogação.
@@ -2282,65 +2221,129 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
     return "";
   }, [st, me.id, myTurn, actor, detectiveP]);
 
+  // Ação da vez NO MEIO DA TELA (Yuri, desenho verde/vermelho):
+  // grande e visível, só no momento certo de cada um — sua vez,
+  // puxar o Evento, encerrar a vez, escolher, passar. Nada fica
+  // apertado no canto direito. Rolar dados NÃO entra no meio:
+  // quem rola é o dado grande embaixo (toque nele). Exceção: na
+  // interrogação não há dado grande embaixo (só provas), então
+  // jogar os dados contra o Detetive aparece no meio.
+  // Aviso "SUA VEZ" (rolar no dado grande) some sozinho em
+  // poucos segundos — não fica fixo tampando o mapa.
+  const overlayOpen = eventOpen || diceOpen || sceneOpen;
+  const frontCtas: { label: string; aria: string; act: string; args?: S; ghost?: boolean }[] = [];
+  let frontTitle = "";
+  let frontHint = "";
+  let frontBannerOnly = false;
+  if (!overlayOpen && !drawer && !st.rebate && st.phase !== "lobby" && st.phase !== "fim") {
+    if (st.intervention?.waitingIds?.includes(me.id)) {
+      frontTitle = "⏸️ PAUSA DE INTERVENÇÃO";
+      frontHint = "Vai usar carta de Ação? Para intervir, use o painel verde embaixo. Se não, continue.";
+      frontCtas.push({ label: "▶️ NÃO VOU INTERVIR — CONTINUAR", aria: "Não vou intervir, continuar o jogo", act: "passIntervention" });
+    } else if (st.phase === "interrogacao" && st.interrogation?.step === "dado" && st.interrogation.targetId === me.id) {
+      frontTitle = "🎴 CARTA ANUNCIADA PARA VOCÊ";
+      frontHint = "Agora os dados contra o Detetive: se ele empatar ou tirar maior, conversa NEGATIVA e você é atingido; se você tirar maior, POSITIVA e você escapa.";
+      frontCtas.push({ label: "🎲 JOGAR DADOS CONTRA O DETETIVE", aria: "Jogar dados contra o Detetive", act: "rollInterrogationDice", args: {} });
+    } else if (st.phase === "turnos" && myTurn && !st.intervention) {
+      if (st.turnStep === "mover") {
+        frontTitle = "👉 SUA VEZ";
+        frontHint = "Toque no dado grande embaixo para rolar — e ande exatamente o número que sair.";
+        frontBannerOnly = true;
+      } else if (st.turnStep === "encontro") {
+        frontTitle = "⚔️ ENCONTRO NO CÔMODO";
+        frontHint = "Toque no dado grande embaixo para rolar os dados do encontro.";
+        frontBannerOnly = true;
+      } else if (st.turnStep === "investigar") {
+        frontTitle = "🔎 PROVA ESCONDIDA AQUI";
+        frontHint = "Toque no dado grande embaixo para tentar pegar a prova.";
+        frontCtas.push({ label: "Não investigar", aria: "Não investigar a prova", act: "investigate", args: { skip: true }, ghost: true });
+      } else if (st.turnStep === "escolherEncontro") {
+        frontTitle = "⚔️ CÔMODO OCUPADO";
+        frontHint = "Você entrou num cômodo ocupado: escolha um para confrontar.";
+        for (const id of st.encounterChoices ?? []) {
+          const x = st.players.find((p: S) => p.id === id);
+          if (x) frontCtas.push({ label: `⚔️ Confrontar ${x.name}`, aria: `Confrontar ${x.name}`, act: "chooseEncounter", args: { targetId: x.id } });
+        }
+      } else if (st.turnStep === "acao") {
+        frontTitle = "👉 SUA VEZ";
+        frontHint = "Use 1 carta da sua mão no painel verde — ou encerre a vez aqui.";
+        frontCtas.push({ label: "⏭️ ENCERRAR A VEZ", aria: "Encerrar a vez", act: "endTurn" });
+      }
+    } else if (st.phase === "evento" && myTurn) {
+      if (!st.eventDrawn) {
+        frontTitle = `🎴 RODADA ${st.round} — SUA VEZ`;
+        frontHint = "Você puxa a carta de Evento desta rodada.";
+        frontCtas.push({ label: "🎴 PUXAR CARTA DE EVENTO", aria: "Puxar a carta de Evento", act: "drawEvent" });
+      } else {
+        frontTitle = "🎴 EVENTO LIDO";
+        frontHint = "Todos viram o Evento: continue para os turnos.";
+        frontCtas.push({ label: "▶️ CONTINUAR", aria: "Continuar depois do Evento", act: "ackEvent" });
+      }
+    } else if (st.phase === "direcao" && myTurn) {
+      frontTitle = "🎲 MAIOR DADO É SEU";
+      frontHint = "Você tirou o maior dado! Escolha o sentido da mesa.";
+      frontCtas.push({ label: "↻ Sentido horário", aria: "Escolher sentido horário", act: "direction", args: { direction: 1 } });
+      frontCtas.push({ label: "↺ Anti-horário", aria: "Escolher sentido anti-horário", act: "direction", args: { direction: -1 } });
+    } else if (st.phase === "discussao" && myTurn) {
+      frontTitle = "💬 DISCUSSÃO — SUA VEZ";
+      frontHint = "Use 1 carta de Resposta no painel verde — ou passe aqui.";
+      frontCtas.push({ label: "▶️ PASSAR A DISCUSSÃO", aria: "Passar a discussão", act: "passDiscussion" });
+    } else if (st.phase === "votacaoEvento" && !st.voteEvent && me.id === st.detectiveId) {
+      frontTitle = "🗳️ VOTAÇÃO FINAL";
+      frontHint = "Detetive, puxe e leia o Evento da votação final.";
+      frontCtas.push({ label: "🎴 PUXAR O EVENTO DA VOTAÇÃO", aria: "Puxar o Evento da votação", act: "drawEvent" });
+    } else if (st.phase === "votacaoEvento" && st.voteEvent?.step === "decisao" && myTurn) {
+      frontTitle = "🗳️ EVENTO DA VOTAÇÃO";
+      frontHint = "Você decide: o Evento da votação vale ou não?";
+      frontCtas.push({ label: "✅ O Evento vale!", aria: "O Evento da votação vale", act: "voteEventDecision", args: { apply: true } });
+      frontCtas.push({ label: "🚫 Não vale", aria: "O Evento da votação não vale", act: "voteEventDecision", args: { apply: false }, ghost: true });
+    }
+  }
+  const frontKey = `${st.phase}|${st.turnStep ?? ""}|${st.round}|${st.actorId ?? ""}|${st.eventDrawn ? 1 : 0}|${frontTitle}`;
+  const [hiddenBannerKey, setHiddenBannerKey] = useState("");
+  useEffect(() => {
+    if (!frontBannerOnly) return;
+    const t = setTimeout(() => setHiddenBannerKey(frontKey), 3400);
+    return () => clearTimeout(t);
+  }, [frontBannerOnly, frontKey]);
+  const frontVisible = !!frontTitle && !(frontBannerOnly && hiddenBannerKey === frontKey);
+
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
-      <SafeAreaTopScrim backgroundColor="var(--bg)" />
       {/* Telefone deitado = jeito de jogar (Yuri): mapa grande de um
           lado, o essencial do outro, uma tela só. Em pé, coluna
           limpa com aviso para virar — sem travar quem não virar. */}
-      <main className={`game-main mx-auto max-w-2xl px-3 pb-safe-offset-10 ${st.phase === "lobby" ? "game-main-lobby" : ""}`}>
+      <main className={`game-main mx-auto max-w-2xl px-3 pb-10 ${st.phase === "lobby" ? "game-main-lobby" : ""}`}>
         {st.phase === "lobby" && (
         <header className="game-header flex flex-wrap items-center gap-2 py-2.5">
-          <span className="rounded-lg border border-[var(--accent)] px-2.5 py-1 font-display text-sm font-bold tracking-[.2em] text-[var(--accent)] hide-narrow" aria-label={`Código da sala ${code}`}>{code}</span>
+          <span className="rounded-lg border border-[var(--accent)] px-2.5 py-1 font-display text-sm font-bold tracking-[.2em] text-[var(--accent)]" aria-label={`Código da sala ${code}`}>{code}</span>
           {st.phase !== "lobby" && st.phase !== "fim" && (
             <span className="round-chip rounded-lg bg-[var(--surface)] px-2 py-1 text-[13px]">
               Rodada {st.round}/{st.totalRounds}{st.extraRound ? " (extra)" : ""} · 🔎 {st.proofsFound}/{st.proofsTotal}
             </span>
           )}
           <span className="flex-1" />
-          <HorizontalButton horizontal={horizontal}
-            className="horizontal-btn rounded-lg bg-[var(--accent)] px-3 py-1.5 font-display text-sm font-black text-[var(--on-accent)] disabled:opacity-50" />
           <button type="button" onClick={onEditLayout} aria-label="Modo Desenvolvedor Visual"
-            className="rounded-lg border-2 border-[var(--accent)] bg-[var(--surface)] px-3 py-1.5 font-display text-sm font-black text-[var(--accent)]">🛠️<span className="hide-narrow"> Modo Desenvolvedor Visual</span></button>
+            className="rounded-lg border-2 border-[var(--accent)] bg-[var(--surface)] px-3 py-1.5 font-display text-sm font-black text-[var(--accent)]">🛠️<span > Modo Desenvolvedor Visual</span></button>
           {st.phase !== "lobby" && (
             <button type="button" onClick={() => setDrawer("mesa")} aria-label="Abrir o bate-papo da história e o menu da mesa"
-              className="rounded-full bg-[var(--accent)] px-4 py-1.5 font-display text-sm font-black text-[var(--on-accent)]">📖<span className="hide-narrow keep-label"> História/Menu</span></button>
+              className="rounded-full bg-[var(--accent)] px-4 py-1.5 font-display text-sm font-black text-[var(--on-accent)]">📖<span className="keep-label"> História/Menu</span></button>
           )}
           {st.phase !== "lobby" && (
             <button type="button" onClick={() => setDrawer("menu")} aria-label="Abrir o menu da mesa"
-              className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 font-display text-sm font-black">☰<span className="hide-narrow"> Menu</span></button>
+              className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 font-display text-sm font-black">☰<span > Menu</span></button>
           )}
-          <button type="button" onClick={onBack} data-no-auto-horizontal="1"
+          <button type="button" onClick={onBack}
             className="rounded-lg border-2 border-[var(--accent)] bg-[#241a08] px-3 py-1.5 font-display text-sm font-black text-[var(--accent)]">← Voltar</button>
-          <button type="button" onClick={requestExit} aria-label="Sair da mesa" data-no-auto-horizontal="1"
+          <button type="button" onClick={requestExit} aria-label="Sair da mesa"
             className="rounded-lg border-2 border-[var(--blood)] bg-[#2c1714] px-3 py-1.5 font-display text-sm font-black text-[#f0b8b0]">Sair</button>
         </header>
-        )}
-        {horizontal.notice && (
-          <p role="status" className="mb-2 flex items-center gap-2 rounded-xl border border-[var(--accent)] bg-[#241a08] px-3 py-2 text-[15px] font-semibold leading-snug">
-            <span className="flex-1">{horizontal.notice}</span>
-            <button type="button" aria-label="Fechar aviso" onClick={() => horizontal.setNotice("")}
-              className="h-9 w-9 shrink-0 rounded-full border border-[var(--border)] text-lg">×</button>
-          </p>
         )}
 
         {st.phase === "lobby" ? (
           <Lobby st={st} code={code} doAct={doAct} busy={busy} onTransmit={() => setTransmitOpen(true)} onInvite={() => setInviteOpen(true)} />
         ) : (
           <>
-            {!rotateHintOff && (
-              <div className="rotate-hint mb-2 flex-col gap-2 rounded-xl border border-[var(--accent)] bg-[#241a08] px-3 py-2.5" role="status">
-                <div className="flex items-center gap-2">
-                  <p className="flex-1 text-[15px] font-semibold leading-snug">
-                    📱↔️ Toque no botão e o jogo fica <strong>deitado na tela</strong> — mapa grande, sem precisar virar o telefone.
-                  </p>
-                  <button type="button" aria-label="Fechar aviso para virar o telefone" onClick={() => setRotateHintOff(true)}
-                    className="h-9 w-9 shrink-0 rounded-full border border-[var(--border)] text-lg">×</button>
-                </div>
-                <HorizontalButton horizontal={horizontal} full
-                  className="w-full rounded-xl bg-[var(--accent)] px-4 py-3 font-display text-base font-black text-[var(--on-accent)] disabled:opacity-50" />
-              </div>
-            )}
             {/* Layout idêntico ao desenho do Yuri: mapa em cima à
                 esquerda, credibilidade/discussão à direita em
                 cima, personagem redondo + provas + minhas cartas
@@ -2359,8 +2362,6 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
               </div>
               <div data-lb={st.phase === "interrogacao" ? undefined : "partida:action"} className="area-right">
                 <header data-lb={st.phase === "interrogacao" ? undefined : "partida:header"} className="game-topbar" aria-label="Botões da mesa">
-                  <HorizontalButton horizontal={horizontal}
-                    className="horizontal-btn rounded-lg bg-[var(--accent)] px-3 py-1.5 font-display text-sm font-black text-[var(--on-accent)] disabled:opacity-50" />
                   <button type="button" onClick={onEditLayout} aria-label="Modo Desenvolvedor Visual"
                     className="rounded-lg border-2 border-[var(--accent)] bg-[var(--surface)] px-3 py-1.5 font-display text-sm font-black text-[var(--accent)]">🛠️</button>
                   <button type="button" onClick={() => setDrawer("mesa")} aria-label="Abrir o bate-papo da história e o menu da mesa"
@@ -2368,13 +2369,13 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                   <button type="button" onClick={() => setDrawer("menu")} aria-label="Abrir o menu da mesa"
                     className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 font-display text-sm font-black">☰</button>
                   <span className="flex-1" />
-                  <button type="button" onClick={onBack} data-no-auto-horizontal="1" aria-label="Voltar ao início"
+                  <button type="button" onClick={onBack} aria-label="Voltar ao início"
                     className="rounded-lg border-2 border-[var(--accent)] bg-[#241a08] px-3 py-1.5 font-display text-sm font-black text-[var(--accent)]">←</button>
-                  <button type="button" onClick={requestExit} aria-label="Sair da mesa" data-no-auto-horizontal="1"
+                  <button type="button" onClick={requestExit} aria-label="Sair da mesa"
                     className="rounded-lg border-2 border-[var(--blood)] bg-[#2c1714] px-3 py-1.5 font-display text-sm font-black text-[#f0b8b0]">Sair</button>
                 </header>
                 {notice && <p role="alert" className="mb-2 rounded-lg bg-[#3a1512] px-3 py-2 text-[#f0b8b0]">{notice}</p>}
-                <div className={`instruction-box rounded-2xl border-2 px-3.5 py-2.5 ${myTurn || st.phase === "votacao" ? "border-[var(--accent)] bg-[#241a08]" : "border-[var(--border)] bg-[var(--surface)]"}`}>
+                <div className={`instruction-box ${myTurn || st.phase === "votacao" ? "instruction-mine" : "instruction-waiting"}`}>
                   <p className="font-display text-[11px] font-bold tracking-[.2em] text-[var(--accent)]">
                     {st.phase !== "fim" ? `Rodada ${st.round}/${st.totalRounds}${st.extraRound ? " (extra)" : ""} · 🔎 ${st.proofsFound}/${st.proofsTotal} · ` : ""}{PHASE_LABEL[st.phase]?.toUpperCase()}
                   </p>
@@ -2395,13 +2396,14 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                   hideRoom={hideRoom} setHideRoom={setHideRoom}
                   onOpenVoting={() => setVoteSceneOpen(true)}
                   credGiveAll={credGiveAll} setCredGiveAll={setCredGiveAll} />
-                {!tvMode && <PlayersStrip st={st} layout={layout} doAct={doAct} busy={busy} />}
+                {!tvMode && <div data-lb={st.phase === "interrogacao" ? undefined : "partida:credibilidade"}><PlayersStrip st={st} layout={layout} doAct={doAct} busy={busy} /></div>}
                 {st.phase === "fim" && <Finale st={st} doAct={doAct} busy={busy} onBack={onBack} onExit={requestExit} onOpenChat={() => setDrawer("mesa")} />}
               </div>
               <div data-lb={st.phase === "interrogacao" ? undefined : "partida:bottom"} className="area-bottom">
                 {st.phase === "interrogacao" ? <ProofsOnlyPanel st={st} /> : (
-                <BottomStrip st={st} selIdx={Math.min(selCardIdx, Math.max(0, me.hand.length - 1))}
+                <BottomStrip st={st} layout={layout} selIdx={Math.min(selCardIdx, Math.max(0, me.hand.length - 1))}
                   identityOpen={identityOpen} setIdentityOpen={setIdentityOpen}
+                  doAct={doAct} busy={busy} diceSceneOpen={diceOpen}
                   showCharacter={!eventOpen && !diceOpen && !sceneOpen}
                   onSelect={(i: number) => { setSelCardIdx(i); setTargetId(""); setTarget2Id(""); }} />)}
               </div>
@@ -2417,6 +2419,25 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
           </>
         )}
       </main>
+      {frontVisible && (
+        <div className="front-cta" role="region" aria-label="Ação da vez, no meio da tela">
+          <div data-lb="partida:frente" className="front-cta-panel">
+            <p className="front-cta-title" role="status">{frontTitle}</p>
+            {frontHint && <p className="front-cta-hint">{frontHint}</p>}
+            {frontCtas.length > 0 && (
+              <div className="front-cta-btns">
+                {frontCtas.map((c) => (
+                  <button key={c.aria} type="button"
+                    className={`front-cta-btn ${c.ghost ? "front-cta-btn-ghost" : ""}`} disabled={busy}
+                    aria-label={c.aria} onClick={() => doAct(c.act, c.args)}>
+                    {busy ? "⏳ Um instante…" : c.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
       {eventOpen && (
         <EventOverlay st={st}  onClose={() => { setSeenEventSeq(st.lastEvent.seq); if (st.lastDice) setSeenDiceSeq(st.lastDice.seq); }}
           canAck={st.phase === "evento" && st.eventDrawn && myTurn} onExit={requestExit}
@@ -2434,7 +2455,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
       {drawer && (
         <div className="fixed inset-0 z-50 flex items-end bg-black/60" role="dialog" aria-label={drawer === "menu" ? "Menu da mesa" : drawer === "mesa" ? "Bate-papo da história" : drawer === "biografia" ? "Biografia da partida" : "Regras"}
           onClick={() => setDrawer(null)}>
-          <div className="drawer-panel mx-auto flex max-h-[92dvh] w-full max-w-2xl flex-col rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-safe-offset-4"
+          <div className="drawer-panel mx-auto flex max-h-[662.4px] w-full max-w-2xl flex-col rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-4"
             onClick={(e) => e.stopPropagation()}>
             <div className="mb-2 flex items-center gap-2">
               <h2 className="font-display text-lg font-bold">
@@ -2485,7 +2506,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
               </>
             )}
             {drawer === "biografia" && (
-              <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-1">
+              <div data-lb="paineis:biografia" className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-1">
                 <p className="biography-story-count" role="status">
                   📖 {st.storySceneCount ?? 0} cena(s) da história escritas pelas cartas e pela mesa.
                 </p>
@@ -2496,7 +2517,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                 ))}
               </div>
             )}
-            {drawer === "regras" && <RulesText />}
+            {drawer === "regras" && <div data-lb="paineis:regras" className="flex min-h-0 flex-1"><RulesText /></div>}
             <div className="mt-3 shrink-0">
               <BackExitRow onBack={() => setDrawer(null)} onExit={requestExit} backLabel="← Voltar ao jogo" />
             </div>
@@ -2534,8 +2555,9 @@ function Lobby({ st, code, doAct, busy, onTransmit, onInvite }: S) {
   };
   return (
     <section aria-label="Sala de espera" className="lobby-section">
-     <div data-lb="sala:acoes" className="lobby-col-main">
-      <div data-lb="sala:codigo" className="lobby-banner relative overflow-hidden rounded-2xl border border-[var(--border)]">
+     <div className="lobby-col-main">
+      <div data-lb="sala:codigo">
+      <div className="lobby-banner relative overflow-hidden rounded-2xl border border-[var(--border)]">
         <MansionBoardArt slice rooms={st.roomDefs} className="h-24 w-full" />
         <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/45 text-center">
           <p className="font-display text-sm font-bold tracking-[.25em] text-[#efe3c8]">CÓDIGO DA MESA</p>
@@ -2549,6 +2571,8 @@ function Lobby({ st, code, doAct, busy, onTransmit, onInvite }: S) {
           ? <> — <strong className="text-[#f0b8b0]">faltam {missing} para começar</strong> (mínimo 4)</>
           : <> — <strong className="text-[#7fc8a4]">já dá para iniciar a partida!</strong></>}
       </p>
+      </div>
+      <div data-lb="sala:acoes">
 
       {/* Three big, clear things, no scrolling needed: room link for
           people to join, add robot, start the match. */}
@@ -2606,6 +2630,7 @@ function Lobby({ st, code, doAct, busy, onTransmit, onInvite }: S) {
           className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 font-display text-sm font-bold">
           📺 Transmitir na TV
         </button>
+      </div>
       </div>
      </div>
      <div data-lb="sala:jogadores" className="lobby-col-side">
@@ -2778,28 +2803,11 @@ function DetectiveFigure({ color, className, falseDetective }: S) {
   );
 }
 
-function DetectiveDeckVisual({ left, discard, shuffleKey, big }: S) {
-  return (
-    <div className="flex items-center gap-3" aria-label={`Baralho do Detetive embaralhado: ${left} carta(s) viradas para baixo`}>
-      <div key={shuffleKey} className={`deck-shuffle relative shrink-0 ${big ? "h-24 w-[68px]" : "h-[72px] w-[52px]"}`} aria-hidden>
-        {[2, 1, 0].map((i) => (
-          <div key={i} className="absolute inset-0 rounded-lg border-2 border-[#c9a227] bg-gradient-to-b from-[#24382a] to-[#0e1712] shadow-[0_6px_16px_rgba(0,0,0,.55)]"
-            style={{ transform: `translate(${i * 3}px, ${-i * 3}px) rotate(${(i - 1) * 4}deg)` }}>
-            <span className="flex h-full flex-col items-center justify-center gap-0.5 text-center">
-              <span className={big ? "text-3xl" : "text-2xl"}>🕵️</span>
-              <span className="px-1 font-display text-[8px] font-black tracking-[.18em] text-[#c9a227]">DETETIVE</span>
-            </span>
-          </div>
-        ))}
-      </div>
-      <p className={`leading-snug ${big ? "text-xl" : "text-[15px]"}`}>
-        <strong>Baralho do Detetive embaralhado</strong><br />
-        <span className="text-[var(--dim)]">{left} carta(s) no baralho{discard ? ` · ${discard} no descarte` : ""}.<br />
-        Para cada jogador, 1 carta nova do topo — sem escolher.</span>
-      </p>
-    </div>
-  );
-}
+// Cartas verdes duras deixam o Detetive mais agressivo na cena,
+// além da rodada (Yuri: apontando/batendo conforme rodada e carta).
+const HARSH_DETECTIVE_CARDS = new Set([
+  "pressao_policial", "mentira_exposta", "verdade_consequencia", "jogo_psicologico",
+]);
 
 function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv }: S) {
   const me = st.me;
@@ -2813,27 +2821,23 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
   const falseDet = st.detectiveId !== st.originalDetectiveId;
   const [answer, setAnswer] = useState("");
   useEffect(() => { setAnswer(""); }, [inter?.seq]);
-  // Agressividade da rodada + frases aparecendo uma por uma (Yuri).
-  // O áudio novo de interrogação com emoção toca na abertura da roda.
-  const aggression = inter?.aggression ?? (st.round >= st.totalRounds || st.round >= 3 ? 3 : st.round >= 2 ? 2 : 1);
+  // Agressividade da rodada + carta verde dura: calmo apontando,
+  // firme apontando rápido, reta final batendo na mesa. A animação
+  // existe desde a rodada 1 (antes só aparecia da 2 em diante e o
+  // Yuri perguntou onde ela estava).
+  const roundAggression = inter?.aggression ?? (st.round >= st.totalRounds || st.round >= 3 ? 3 : st.round >= 2 ? 2 : 1);
+  const harshCard = (inter?.cards ?? []).some((c: S) => HARSH_DETECTIVE_CARDS.has(c.def));
+  const aggression = Math.min(3, roundAggression + (harshCard && inter ? 1 : 0));
+  const aggressionLabel = aggression >= 3 ? "batendo na mesa" : aggression === 2 ? "apontando o dedo, sem rodeio" : "apontando o dedo, calmo";
   const phrases: string[] = inter?.phrases ?? (inter ? [inter.question] : []);
+  const answerWith = (choice: string, extra: S = {}) =>
+    doAct("interrogationAnswer", { choice, text: answer.trim() || undefined, ...extra });
+  const greenCards: S[] = inter?.cards ?? (!inter ? (st.lastInterrogation?.cards ?? []) : []);
   // Ordem do Yuri: carta anunciada → dados contra o Detetive
   // (conversa negativa ou positiva) → história por trás da carta
   // + resposta → segue o resultado → some e próximo.
   const step = inter?.step ?? null;
   const diceResult = inter?.dice ?? null;
-  // Áudio de interrogação com emoção: useSceneAudio toca na abertura da roda.
-  const sceneRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    // Deitado, a cena já está na tela: rolar a página arrastaria o
-    // jogo todo para o lado. Só em pé a cena é trazida para a vista.
-    if (sceneRef.current?.closest(".landscape-layout")) return;
-    sceneRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, [inter?.seq]);
-  const btn = "rounded-2xl bg-[var(--accent)] px-4 py-4 font-display text-lg font-black text-[var(--on-accent)] disabled:opacity-40";
-  const btnGhost = "rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-4 font-display text-lg font-bold disabled:opacity-40";
-  const answerWith = (choice: string, extra: S = {}) =>
-    doAct("interrogationAnswer", { choice, text: answer.trim() || undefined, ...extra });
   // Fileira de personagens um do lado do outro, com rolagem
   // lateral e setas quando não cabem todos (Yuri).
   const queueRef = useRef<HTMLDivElement>(null);
@@ -2841,11 +2845,18 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
     queueRef.current?.scrollBy({ left: dir * 480, behavior: "smooth" });
 
   return (
-    <section ref={sceneRef} aria-label="Cena de interrogação" className={`interrogation-scene mt-3 scroll-mt-3 overflow-hidden rounded-3xl border-2 border-[#c9a227] bg-gradient-to-b from-[#1a1409] via-[#101a13] to-[#0b100d] shadow-[0_10px_36px_rgba(0,0,0,.55)] ${!inter && !tv && me?.id === st.detectiveId ? "interrogation-choosing" : ""}`}>
-      <div className="flex flex-wrap items-center gap-2 border-b border-[#c9a227]/40 px-3 py-2">
-        <h2 className={`font-display font-black tracking-wide text-[#ffd94d] ${tv ? "text-3xl" : "text-lg"}`}>🕵️ SALA DE INTERROGAÇÃO</h2>
-        <span className={`rounded-full bg-[#241a08] px-2.5 py-0.5 font-display font-bold text-[#efe3c8] ${tv ? "text-lg" : "text-sm"}`}>
+    <section aria-label="Cena de interrogação"
+      className={`interrogation-scene interrogation-aggro-${aggression} ${tv ? "interrogation-tv" : ""} ${!inter && !tv && me?.id === st.detectiveId ? "interrogation-choosing" : ""}`}>
+      <div className="interrogation-head">
+        <h2>🕵️ SALA DE INTERROGAÇÃO</h2>
+        <span className="interrogation-chip">
           interrogado {Math.min(done + (inter ? 0 : 1), Math.max(total, 1))} de {total} · um por um
+        </span>
+        <span className="interrogation-chip interrogation-aggro-chip" role="status">
+          Rodada {st.round}: Detetive {aggressionLabel}{harshCard ? " (carta dura!)" : ""}
+        </span>
+        <span className="interrogation-chip" aria-label={`Baralho do Detetive embaralhado: ${st.decks.detective} carta(s) viradas para baixo`}>
+          🎴 Baralho: {st.decks.detective} carta(s) · 1 nova do topo para cada um
         </span>
         <span className="interrogation-chip interrogation-steps-chip" role="status">
           {inter
@@ -2855,30 +2866,23 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
         </span>
       </div>
 
-      <div className={`flex gap-3 px-3 pt-3 ${tv ? "items-start" : ""}`}>
-        <div data-lb="interrogacao:detetive" className="detective-portrait-wrap shrink-0 text-center">
-          <DetectiveFigure color={det?.color} falseDetective={falseDet} className={tv ? "w-80" : "w-[196px]"} />
-          {inter && aggression >= 2 && (
-            <span aria-hidden className="detective-point">👉</span>
-          )}
-          {inter && aggression >= 3 && (
-            <span aria-hidden className="detective-bang">💥</span>
-          )}
-          <p className={`mt-1.5 font-display font-black leading-tight ${tv ? "text-2xl" : "text-[15px]"}`} style={{ color: det?.color }}>
-            {det?.name}
-          </p>
-          <p className={`leading-tight text-[var(--dim)] ${tv ? "text-lg" : "text-[13px]"}`}>
+      <div className="interrogation-body">
+        <div data-lb="interrogacao:detetive" className={`detective-portrait-wrap detective-aggro-${aggression}`}>
+          <DetectiveFigure color={det?.color} falseDetective={falseDet} className="detective-portrait" />
+          <span aria-hidden className="detective-point">👉</span>
+          {aggression >= 2 && <span aria-hidden className="detective-bang">💥</span>}
+          <p className="detective-name" style={{ color: det?.color }}>{det?.name}</p>
+          <p className="detective-role">
             {falseDet ? `${det?.personalityInfo?.icon ?? ""} ${det?.personality} — falso Detetive (Ordem do Coronel)` : "🕵️ O Detetive"}
           </p>
         </div>
 
-        <div className="min-w-0 flex-1">
-          {/* speech bubble: the Detective looking at the suspect, asking */}
-          <div data-lb="interrogacao:balao" className="relative rounded-2xl bg-[#f5ecd2] px-3.5 py-3 text-[#241a08] shadow-lg">
-            <span aria-hidden className="absolute -left-2 top-8 h-4 w-4 rotate-45 bg-[#f5ecd2]" />
+        <div className="interrogation-side">
+          <div data-lb="interrogacao:balao" className="interrogation-bubble">
+            <span aria-hidden className="interrogation-bubble-tail" />
             {inter && target ? (
               <>
-                <p className={`font-display text-[11px] font-black tracking-[.2em] text-[#7a5c14] ${tv ? "text-base" : ""}`}>
+                <p className="interrogation-bubble-kicker">
                   {step === "dado"
                     ? `🎴 CARTA ANUNCIADA PARA ${String(target.name).toUpperCase()} · AGORA OS DADOS`
                     : `📖 HISTÓRIA POR TRÁS DA CARTA · OLHANDO PARA ${String(target.name).toUpperCase()}`}
@@ -2887,8 +2891,8 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
               </>
             ) : (
               <>
-                <p className={`font-display text-[11px] font-black tracking-[.2em] text-[#7a5c14] ${tv ? "text-base" : ""}`}>UM POR UM</p>
-                <DetectivePhrases tv={tv} aggression={aggression} speakKey={`fila-${st.round}`}
+                <p className="interrogation-bubble-kicker">UM POR UM</p>
+                <DetectivePhrases tv={tv} aggression={aggression} speakKey={`fila-${st.round}-${done}`}
                   phrases={aggression >= 3
                     ? ["Chega de brincadeira!", "Quem senta diante de mim agora? Para cada um, uma carta nova do meu baralho."]
                     : ["Quem senta diante de mim agora? Para cada um de vocês, eu puxo uma carta nova do topo do meu baralho embaralhado."]} />
@@ -2897,10 +2901,39 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
           </div>
 
 
-          <div className="mt-3">
-            <DetectiveDeckVisual left={st.decks.detective} discard={st.decks.detectiveDiscard}
-              shuffleKey={`${st.round}-${done}-${st.decks.detective}`} big={tv} />
-          </div>
+          {!inter && st.lastInterrogation && (
+            <p className="interrogation-last" role="status">
+              Último interrogado: <strong>{st.lastInterrogation.answerName}</strong>
+              {st.lastInterrogation.dice && (
+                <> · 🎲 {st.lastInterrogation.dice.targetRoll} contra {st.lastInterrogation.dice.detectiveRoll} do Detetive — {st.lastInterrogation.dice.hit ? "💥 conversa negativa, foi atingido" : "🛡️ conversa positiva, escapou"}</>
+              )}
+              {st.lastInterrogation.answer && <> · Resposta: “{st.lastInterrogation.answer}”</>}
+            </p>
+          )}
+
+          {greenCards.length > 0 && (
+            <div data-lb="interrogacao:cartaVerde" className="interrogation-green">
+              {inter?.reshuffled && (
+                <p className="interrogation-reshuffled" role="status">
+                  🎴 O baralho acabou: o descarte foi reembaralhado e virou um baralho novo.
+                </p>
+              )}
+              {greenCards.map((c: S) => (
+                <div key={c.uid} className="layout-detective-card detective-green-card card-flip-in interrogation-green-card">
+                  <p className="interrogation-green-kicker">
+                    🟩 {inter
+                      ? step === "dado" ? "CARTA PUXADA E ANUNCIADA — AGUARDANDO OS DADOS"
+                        : diceResult?.hit ? "💥 DADOS: CONVERSA NEGATIVA — ATINGIDO, A CARTA VAI VALER"
+                        : "🛡️ DADOS: CONVERSA POSITIVA — NÃO ATINGIDO, ESCAPOU"
+                      : st.lastInterrogation?.dice?.hit ? "VALEU — FOI ATINGIDO" : "NÃO VALEU — ESCAPOU"}
+                    {" "}· PARA {String((inter ? target?.name : st.lastInterrogation?.answerName) ?? "").toUpperCase()}{c.bonus ? " · CARTA EXTRA" : ""}
+                  </p>
+                  <h3>{c.name}</h3>
+                  <p>{c.text}</p>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {inter && target && (
@@ -2922,62 +2955,14 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
         )}
       </div>
 
-      {/* the card drawn for THIS player, flipped in front of the table */}
-      {inter?.cards?.length > 0 && (
-        <div className="px-3 pt-3">
-          {inter.reshuffled && (
-            <p className="mb-2 text-center text-[15px] italic text-[#ffd94d]" role="status">
-              🎴 O baralho acabou: o descarte foi reembaralhado e virou um baralho novo.
-            </p>
-          )}
-          <div className="flex flex-wrap justify-center gap-2.5">
-            {inter.cards.map((c: S) => (
-              <div key={c.uid} data-lb="interrogacao:cartaVerde" className="layout-detective-card detective-green-card card-flip-in w-full max-w-sm p-3.5 text-center shadow-xl">
-                <p className="font-display text-[11px] font-black tracking-[.2em] text-[#7a5c14]">
-                  🟩 {step === "dado" ? "CARTA PUXADA E ANUNCIADA — AGUARDANDO OS DADOS"
-                    : diceResult?.hit ? "💥 DADOS: CONVERSA NEGATIVA — ATINGIDO, A CARTA VAI VALER"
-                    : "🛡️ DADOS: CONVERSA POSITIVA — NÃO ATINGIDO, ESCAPOU"}
-                  {" "}· PARA {String(target?.name ?? "").toUpperCase()}{c.bonus ? " · CARTA EXTRA" : ""}
-                </p>
-                <h3 className={`font-display font-black leading-tight ${tv ? "text-3xl" : "text-2xl"}`}>{c.name}</h3>
-                <p className={`mt-1 leading-snug ${tv ? "text-xl" : "text-[16px]"}`}>{c.text}</p>
-                <p className="mt-1.5 text-[13px] italic opacity-70">Puxada do topo do baralho embaralhado · restam {inter.deckLeft} carta(s)</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {!inter && st.lastInterrogation?.cards?.length > 0 && (
-        <div className="px-3 pt-3">
-          <p className={`text-center italic text-[var(--dim)] ${tv ? "text-xl" : "text-[15px]"}`}>
-            Último interrogado: <strong className="text-[var(--text)]">{st.lastInterrogation.answerName}</strong>
-            {st.lastInterrogation.dice && (
-              <> · 🎲 {st.lastInterrogation.dice.targetRoll} contra {st.lastInterrogation.dice.detectiveRoll} do Detetive — {st.lastInterrogation.dice.hit ? "💥 conversa negativa, foi atingido" : "🛡️ conversa positiva, escapou"}</>
-            )}
-            {st.lastInterrogation.answer && <> · Resposta: “{st.lastInterrogation.answer}”</>}
-          </p>
-          <div className="mt-2 flex flex-wrap justify-center gap-2.5">
-            {st.lastInterrogation.cards.map((c: S) => (
-              <div key={c.uid} data-lb="interrogacao:cartaVerde" className="layout-detective-card detective-green-card card-flip-in w-full max-w-sm p-3.5 text-center shadow-xl">
-                <p className="font-display text-[11px] font-black tracking-[.2em] text-[#7a5c14]">
-                  🟩 {st.lastInterrogation.dice?.hit ? "VALEU — FOI ATINGIDO" : "NÃO VALEU — ESCAPOU"} · PARA {String(st.lastInterrogation.answerName ?? "").toUpperCase()}{c.bonus ? " · CARTA EXTRA" : ""}
-                </p>
-                <h3 className={`font-display font-black leading-tight ${tv ? "text-3xl" : "text-2xl"}`}>{c.name}</h3>
-                <p className={`mt-1 leading-snug ${tv ? "text-xl" : "text-[16px]"}`}>{c.text}</p>
-                <p className="mt-1.5 text-[13px] italic opacity-70">Puxada do topo do baralho embaralhado · restam {st.decks.detective} carta(s)</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      <div data-lb="interrogacao:resposta" className="space-y-2.5 px-3 py-3">
+      {/* Resposta sempre visível e tocável no rodapé da cena (Yuri
+          não conseguiu responder: os botões ficavam no fim de uma
+          rolagem escondida). Nada aqui depende de rolar a cena. */}
+      <div data-lb="interrogacao:resposta" className="interrogation-actions">
         {!inter && !tv && me?.id === st.detectiveId && (
           <>
-            <p className="text-[16px] leading-snug">
-              🎩 Você interroga <strong>um por um</strong>. Toque em quem senta agora — ao interrogar,
-              você puxa <strong>1 carta nova do topo do baralho embaralhado</strong> para esse jogador, sem escolher qual vem.
+            <p className="interrogation-action-text">
+              🎩 Toque em quem senta agora — você puxa <strong>1 carta nova do topo do baralho embaralhado</strong> para esse jogador, sem escolher qual vem.
             </p>
             <div className="interrogation-queue-wrap">
               {queue.length > 3 && (
@@ -2991,8 +2976,7 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
                   <button key={p.id} type="button" disabled={busy}
                     aria-label={`Interrogar ${p.name}, ${p.personality}, credibilidade ${p.cred}`}
                     onClick={() => doAct("interrogate", { targetId: p.id })}
-                    className="interrogation-queue-btn disabled:opacity-40"
-                    style={{ borderColor: p.color }}>
+                    className="interrogation-queue-btn" style={{ borderColor: p.color }}>
                     <CharacterFace player={p} mood="neutro" size={68} />
                     <span className="interrogation-queue-text">
                       <strong>{p.name}</strong>
@@ -3018,7 +3002,7 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
           </>
         )}
         {!inter && (tv || me?.id !== st.detectiveId) && (
-          <p className={`leading-snug ${tv ? "text-2xl" : "text-[16px]"}`} role="status">
+          <p className="interrogation-action-text" role="status">
             {det?.name}, {falseDet ? "o falso Detetive" : "o Detetive"}, vai chamar o próximo.
             {queue.length > 0 && <> Ainda faltam: <strong>{queue.map((p: S) => p.name).join(", ")}</strong>.</>}
           </p>
@@ -3026,60 +3010,67 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
 
         {inter && target && step === "dado" && !tv && myTurn && (
           <div className="interrogation-dice-step">
-            <p className="text-[17px] leading-snug">
+            <p className="interrogation-action-text">
               🎲 <strong>{target.name}, jogue os dados contra o Detetive agora</strong> — antes da história por trás da carta.
               Se ele empatar ou tirar maior, a conversa é <strong>negativa</strong> e você é atingido.
               Se você tirar maior, a conversa é <strong>positiva</strong> e você escapa.
             </p>
             <button type="button" className="interrogation-roll-btn" disabled={busy}
-              aria-label="Jogar meu dado contra o Detetive para saber se a conversa vai ser negativa ou positiva"
+              aria-label={`Jogar meu dado contra o Detetive para saber se a conversa vai ser negativa ou positiva`}
               onClick={() => doAct("rollInterrogationDice", {})}>
               🎲 JOGAR MEU DADO CONTRA O DETETIVE
             </button>
           </div>
         )}
         {inter && target && step === "resposta" && !tv && myTurn && (
-          <div className="space-y-2">
-            <p className="text-[17px] leading-snug">
+          <div className="interrogation-answer">
+            <p className="interrogation-action-text">
               👉 <strong>Sua vez de responder ao Detetive.</strong>
               {diceResult && (diceResult.hit
                 ? <> Os dados deram conversa <strong>negativa</strong> ({diceResult.targetRoll} × {diceResult.detectiveRoll}): depois da resposta, a carta vale.</>
                 : <> Os dados deram conversa <strong>positiva</strong> ({diceResult.targetRoll} × {diceResult.detectiveRoll}): você escapou da carta.</>)}
-              {me.proofs.length ? <> Você carrega: <strong>{me.proofs.map((p: S) => p.name).join(", ")}</strong> — entregue por +1 ⭐, esconda, ou só responda.</> : <> Escreva sua resposta (se quiser) e toque no botão grande.</>}
+              {me.proofs.length
+                ? <> Você carrega: <strong>{me.proofs.map((p: S) => p.name).join(", ")}</strong> — entregue por +1 ⭐, esconda, ou só responda.</>
+                : <> Escreva sua resposta (se quiser) e toque em responder.</>}
             </p>
             {me.silenced ? (
-              <p className="rounded-xl bg-[#2c1714] px-3 py-2.5 text-[#f0b8b0]">🤐 Silêncio Forçado: você não pode responder falando nesta rodada.</p>
+              <p className="interrogation-silenced">🤐 Silêncio Forçado: você não pode responder falando nesta rodada — mas ainda decide a prova abaixo.</p>
             ) : (
               <textarea aria-label="Sua resposta ao Detetive" value={answer} onChange={(e) => setAnswer(e.target.value)}
                 {...FIELDS.act.text} rows={2}
                 placeholder={`Responda como ${me.personality ?? "seu personagem"}… (entra na conversa e na biografia)`}
-                className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[17px]" />
+                className="interrogation-answer-input" />
             )}
-            {me.proofs.length > 0 && (
-              <>
-                <button type="button" className={`${btn} w-full`} disabled={busy} onClick={() => answerWith("entregar")}>
-                  Responder e entregar uma prova ao Detetive (+1 ⭐)
+            <div className={`interrogation-btns ${me.proofs.length ? "interrogation-btns-3" : ""}`}>
+              {me.proofs.length > 0 && (
+                <button type="button" className="interrogation-btn interrogation-btn-deliver" disabled={busy}
+                  aria-label="Responder e entregar uma prova ao Detetive, ganhando 1 de credibilidade"
+                  onClick={() => answerWith("entregar")}>
+                  ✅ Entregar prova ao Detetive (+1 ⭐)
                 </button>
-                <div className="flex gap-2">
-                  <select aria-label="Cômodo para esconder a prova" value={hideRoom} onChange={(e) => setHideRoom(Number(e.target.value))}
-                    className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[16px]">
+              )}
+              {me.proofs.length > 0 && (
+                <span className="interrogation-hide">
+                  <select aria-label="Cômodo para esconder a prova" value={hideRoom} onChange={(e) => setHideRoom(Number(e.target.value))}>
                     {st.rooms.map((r: string, i: number) => roomDefsOrDefault(st.roomDefs)[i]?.removed ? null : <option key={i} value={i}>Esconder em: {r}</option>)}
                   </select>
-                  <button type="button" className={btnGhost} disabled={busy} onClick={() => answerWith("esconder", { room: hideRoom })}>
-                    Responder e esconder
+                  <button type="button" className="interrogation-btn" disabled={busy}
+                    aria-label="Responder e esconder a prova no cômodo escolhido"
+                    onClick={() => answerWith("esconder", { room: hideRoom })}>
+                    🙈 Esconder prova
                   </button>
-                </div>
-              </>
-            )}
-            <button type="button" className="interrogation-btn interrogation-btn-respond w-full" disabled={busy}
-              aria-label={me.proofs.length ? "Responder ao Detetive sem entregar prova" : "Responder ao Detetive agora"}
-              onClick={() => answerWith("nada")}>
-              💬 RESPONDER AO DETETIVE{me.proofs.length ? " (sem entregar)" : " AGORA"}
-            </button>
+                </span>
+              )}
+              <button type="button" className="interrogation-btn interrogation-btn-respond" disabled={busy}
+                aria-label={me.proofs.length ? "Responder ao Detetive sem entregar prova" : "Responder ao Detetive agora"}
+                onClick={() => answerWith("nada")}>
+                💬 RESPONDER AO DETETIVE{me.proofs.length ? " (sem entregar)" : " AGORA"}
+              </button>
+            </div>
           </div>
         )}
         {inter && target && (tv || !myTurn) && (
-          <p className={`leading-snug ${tv ? "text-2xl" : "text-[16px]"}`} role="status">
+          <p className="interrogation-action-text" role="status">
             {step === "dado"
               ? <>🎲 <strong>{target.name}</strong> ({target.personality}) vai jogar os dados contra o Detetive: negativa se ele empatar ou tirar maior, positiva se {target.name} tirar maior.</>
               : <>📖 O Detetive contou a história por trás da carta e <strong>{target.name}</strong> ({target.personality}) responde — {diceResult?.hit ? "conversa negativa, foi atingido" : "conversa positiva, escapou"}.</>}
@@ -3090,7 +3081,6 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
     </section>
   );
 }
-
 
 // Encontro explicado antes de rolar (Yuri): quem entrou, quem já
 // estava, o cômodo e o que está valendo — se um dos dois carrega a
@@ -3107,7 +3097,6 @@ function EncounterPanel({ st, doAct, busy, myTurn, tv }: S) {
   const choices = (st.encounterChoices ?? [])
     .map((id: string) => st.players.find((x: S) => x.id === id)).filter(Boolean);
   const actorOf = (x: S) => x ? { name: x.name, personality: x.personality, color: x.color } : null;
-  const btn = "rounded-xl bg-[var(--accent)] px-4 py-3 font-display font-bold text-[var(--on-accent)] disabled:opacity-40";
   return (
     <section aria-label={`Encontro em ${info.roomName}`} role="status"
       className="encounter-panel space-y-2 rounded-2xl border-2 border-[#9e2b25] bg-[#2c1714] p-3">
@@ -3116,22 +3105,6 @@ function EncounterPanel({ st, doAct, busy, myTurn, tv }: S) {
       </p>
       {tv && other && <ConfrontoActors small actors={[actorOf(entrant), actorOf(other)]} />}
       <p className={`${tv ? "text-xl" : "text-[15px]"} leading-snug`}>{info.text}</p>
-      {!tv && st.turnStep === "escolherEncontro" && myTurn && (
-        <div className="space-y-2">
-          {choices.map((x: S) => (
-            <button key={x.id} type="button" className={`${btn} w-full`} disabled={busy}
-              onClick={() => doAct("chooseEncounter", { targetId: x.id })}>
-              ⚔️ Confrontar {x.name}{x.personality ? ` (${x.personality})` : ""}
-            </button>
-          ))}
-        </div>
-      )}
-      {!tv && st.turnStep === "encontro" && myTurn && (
-        <button type="button" className={`${btn} w-full py-4 text-lg`} disabled={busy}
-          onClick={() => doAct("rollEncounter")}>
-          🎲 Rolar os dados do encontro
-        </button>
-      )}
       {!tv && !myTurn && (
         <p className="text-center text-sm italic text-[var(--dim)]">
           {st.turnStep === "escolherEncontro"
@@ -3168,15 +3141,8 @@ function InterventionPanel({ st, doAct, busy, tv }: S) {
         Esperando responder: {waiting.map((x: S) => x.name).join(", ") || "ninguém"}.
       </p>
       {iWait && (
-        <button type="button" disabled={busy}
-          onClick={() => doAct("passIntervention")}
-          className="w-full rounded-xl bg-[var(--accent)] px-4 py-3.5 font-display text-lg font-black text-[var(--on-accent)] disabled:opacity-40">
-          Não vou intervir — continuar
-        </button>
-      )}
-      {iWait && (
         <p className="pause-hint text-center text-sm italic text-[var(--dim)]">
-          Para intervir, escolha a carta embaixo e toque em “⚔️ Intervir com Ação”.
+          Para intervir, escolha a carta embaixo e toque em “⚔️ Intervir com Ação”. Para não intervir, o botão grande está no meio da tela.
         </p>
       )}
     </section>
@@ -3186,19 +3152,11 @@ function InterventionPanel({ st, doAct, busy, tv }: S) {
 function ActionPanel({ st, doAct, busy, myTurn, hideRoom: _hideRoom, setHideRoom: _setHideRoom, onOpenVoting, credGiveAll, setCredGiveAll }: S) {
   const me = st.me;
   const btn = "rounded-xl bg-[var(--accent)] px-4 py-3 font-display font-bold text-[var(--on-accent)] disabled:opacity-40";
-  const btnGhost = "rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 font-display font-bold disabled:opacity-40";
 
   return (
     <section aria-label="Suas ações" className="mt-2 space-y-2">
       <InterventionPanel st={st} doAct={doAct} busy={busy} />
       <EncounterPanel st={st} doAct={doAct} busy={busy} myTurn={myTurn && !st.intervention} />
-      {st.phase === "direcao" && myTurn && (
-        <div className="flex gap-2">
-          <button type="button" className={`${btn} flex-1`} disabled={busy} onClick={() => doAct("direction", { direction: 1 })}>↻ Sentido horário</button>
-          <button type="button" className={`${btn} flex-1`} disabled={busy} onClick={() => doAct("direction", { direction: -1 })}>↺ Anti-horário</button>
-        </div>
-      )}
-
       {st.phase === "evento" && !st.eventDrawn && myTurn && (
         <>
           {me.cred === null && (
@@ -3207,57 +3165,8 @@ function ActionPanel({ st, doAct, busy, myTurn, hideRoom: _hideRoom, setHideRoom
               Credibilidade para todos (Detetive escolhe)
             </label>
           )}
-          <button type="button" className={`${btn} w-full py-4 text-lg`} disabled={busy} onClick={() => doAct("drawEvent")}>
-            🎴 Puxar o Evento
-          </button>
         </>
       )}
-      {st.phase === "evento" && st.eventDrawn && myTurn && (
-        <button type="button" className={`${btn} w-full py-4 text-lg`} disabled={busy} onClick={() => doAct("ackEvent")}>
-          ▶ Todos viram — continuar
-        </button>
-      )}
-
-      {st.phase === "turnos" && myTurn && st.turnStep === "mover" && (
-        <div className="flex gap-2">
-          <button type="button" className={`${btn} flex-[1.4] py-4 text-lg`} disabled={busy} onClick={() => doAct("rollMove")}>
-            🎲 Rolar o dado
-          </button>
-          <button type="button" className={`${btnGhost} flex-1 py-4`} disabled={busy} onClick={() => doAct("endTurn")}>
-            Encerrar a vez
-          </button>
-        </div>
-      )}
-      {st.phase === "turnos" && myTurn && st.turnStep === "investigar" && (
-        <div className="flex gap-2">
-          <button type="button" className={`${btn} flex-1`} disabled={busy} onClick={() => doAct("investigate", {})}>🎲 Investigar a prova</button>
-          <button type="button" className={btnGhost} disabled={busy} onClick={() => doAct("investigate", { skip: true })}>Não investigar</button>
-        </div>
-      )}
-      {st.phase === "turnos" && myTurn && st.turnStep === "acao" && !st.rebate && (
-        <button type="button" className={`${btn} w-full py-3.5 text-lg`} disabled={busy} onClick={() => doAct("endTurn")}>
-          Encerrar a vez
-        </button>
-      )}
-
-      {st.phase === "discussao" && myTurn && (
-        <button type="button" className={`${btnGhost} w-full`} disabled={busy} onClick={() => doAct("passDiscussion")}>
-          Passar
-        </button>
-      )}
-
-      {st.phase === "votacaoEvento" && !st.voteEvent && me.id === st.detectiveId && (
-        <button type="button" className={`${btn} w-full py-4 text-lg`} disabled={busy} onClick={() => doAct("drawEvent")}>
-          🎴 Puxar o Evento da votação
-        </button>
-      )}
-      {st.phase === "votacaoEvento" && st.voteEvent?.step === "decisao" && myTurn && (
-        <div className="flex gap-2">
-          <button type="button" className={`${btn} flex-1`} disabled={busy} onClick={() => doAct("voteEventDecision", { apply: true })}>O Evento vale!</button>
-          <button type="button" className={`${btnGhost} flex-1`} disabled={busy} onClick={() => doAct("voteEventDecision", { apply: false })}>Não vale</button>
-        </div>
-      )}
-
       {(st.phase === "votacao" || st.phase === "votacaoEvento") && (
         <div className="space-y-2 rounded-2xl border border-[var(--accent)] bg-[var(--surface)] p-3">
           <p className="font-display font-bold text-[var(--accent)]">🗳️ VOTAÇÃO FINAL NA TELA GRANDE</p>
@@ -3334,7 +3243,7 @@ function ProofsOnlyPanel({ st }: S) {
   );
 }
 
-function BottomStrip({ st, selIdx, onSelect, showCharacter, identityOpen, setIdentityOpen }: S) {
+function BottomStrip({ st, layout, selIdx, onSelect, showCharacter, identityOpen, setIdentityOpen, doAct, busy, diceSceneOpen }: S) {
   const me = st.me;
   const discarding = st.phase === "descarte" && st.actorId === me.id;
   const myPlayer = st.players.find((x: S) => x.id === me.id);
@@ -3344,12 +3253,69 @@ function BottomStrip({ st, selIdx, onSelect, showCharacter, identityOpen, setIde
   const diceRoll = diceRolls.length
     ? diceRolls.reduce((a: S, b: S) => (b.value > a.value ? b : a))
     : null;
+  // Rolar também no dado grande de baixo (Yuri): quando é a minha
+  // vez de rolar — movimento, encontro ou investigar a prova — o
+  // dado grande vira botão tocável e gira ali mesmo. Quando a cena
+  // dos dados fecha, ele gira de novo embaixo e para no resultado.
+  const myRollTurn = st.phase === "turnos" && st.actorId === me.id && !st.intervention;
+  const rollAction = !myRollTurn ? null
+    : st.turnStep === "mover"
+      ? { act: "rollMove", args: undefined as S, label: "Rolar o dado", hint: "toque no dado grande" }
+      : st.turnStep === "encontro"
+        ? { act: "rollEncounter", args: undefined as S, label: "Rolar os dados do encontro", hint: "toque no dado grande" }
+        : st.turnStep === "investigar"
+          ? { act: "investigate", args: {} as S, label: "Investigar a prova", hint: "toque no dado para rolar" }
+          : null;
+  const [rollingFace, setRollingFace] = useState<number | null>(null);
+  const rollTimers = useRef<{ interval?: ReturnType<typeof setInterval>; timeout?: ReturnType<typeof setTimeout> }>({});
+  const spinBottomDie = () => {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    clearInterval(rollTimers.current.interval);
+    clearTimeout(rollTimers.current.timeout);
+    setRollingFace(1 + Math.floor(Math.random() * 6));
+    rollTimers.current.interval = setInterval(
+      () => setRollingFace(1 + Math.floor(Math.random() * 6)), 95);
+    rollTimers.current.timeout = setTimeout(() => {
+      clearInterval(rollTimers.current.interval);
+      setRollingFace(null);
+    }, 900);
+  };
+  useEffect(() => () => {
+    clearInterval(rollTimers.current.interval);
+    clearTimeout(rollTimers.current.timeout);
+  }, []);
+  // Anti-travamento do dado grande (Yuri: "o botão de rolar os
+  // dados parou de funcionar"): o giro nunca pode ficar preso
+  // desabilitando o botão — em pouco mais de 1s ele sempre para
+  // e o dado volta a responder ao toque.
+  useEffect(() => {
+    if (rollingFace === null) return;
+    const t = setTimeout(() => {
+      clearInterval(rollTimers.current.interval);
+      setRollingFace(null);
+    }, 1300);
+    return () => clearTimeout(t);
+  }, [rollingFace !== null]);
+  const prevDiceSceneOpen = useRef(!!diceSceneOpen);
+  useEffect(() => {
+    const wasOpen = prevDiceSceneOpen.current;
+    prevDiceSceneOpen.current = !!diceSceneOpen;
+    if (wasOpen && !diceSceneOpen && st.lastDice) spinBottomDie();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [diceSceneOpen]);
+  const rollFromBottomDie = () => {
+    if (!rollAction || busy || rollingFace !== null) return;
+    spinBottomDie();
+    doAct(rollAction.act, rollAction.args);
+  };
   return (
     <section aria-label="Personagem, provas e minhas cartas" className="bottom-strip">
       <div className="bottom-character">
+        <div data-lb="partida:personagem">
         {showCharacter && myPlayer
           ? <CharacterCorner st={st} player={myPlayer} inline />
           : myPlayer && <CharacterFace player={myPlayer} mood="neutro" size={84} />}
+        </div>
         <p className="bottom-character-name">
           <strong style={{ color: me.color }}>{me.name}</strong>
           <span>{me.personality ?? ""}{me.cred !== null ? ` · ⭐ ${me.cred}` : " · Detetive"}</span>
@@ -3386,7 +3352,7 @@ function BottomStrip({ st, selIdx, onSelect, showCharacter, identityOpen, setIde
               className={`layout-card my-card ${i === selIdx ? "my-card-selected" : ""} ${card.def === "cumplice" ? "layout-card-dark" : ""}`}>
               <span className="my-card-name">{card.name}</span>
               <span className="my-card-kind">
-                minhas cartas {card.kind === "acao-resposta" ? "⚔️🛡️" : "⚔️"}
+                {layout?.texts?.handTitle || DEFAULT_LAYOUT.texts.handTitle} {card.kind === "acao-resposta" ? "⚔️🛡️" : "⚔️"}
                 {card.role ? ` · só ${card.role}` : ""}
               </span>
             </button>
@@ -3396,14 +3362,27 @@ function BottomStrip({ st, selIdx, onSelect, showCharacter, identityOpen, setIde
           )}
         </div>
       </div>
-      <div className={`bottom-dice ${diceRoll ? "" : "bottom-dice-waiting"}`} role="status"
-        aria-label={diceRoll ? `Dado: ${diceRoll.name} tirou ${diceRoll.value}, força do lançamento do dado` : "Dado: aguardando o lançamento"}>
-        <Die value={diceRoll?.value ?? 5} size={110} />
-        <p>
-          <strong>{diceRoll ? `${diceRoll.name}: ${diceRoll.value}` : "Dado"}</strong>
-          <span>{diceRoll ? "força do lançamento do dado" : "aguardando lançamento"}</span>
-        </p>
-      </div>
+      {rollAction ? (
+        <button type="button" onClick={rollFromBottomDie}
+          disabled={busy || rollingFace !== null}
+          aria-label={`${rollAction.label} — no dado grande embaixo`}
+          className="bottom-dice bottom-dice-button bottom-dice-rollable">
+          <Die value={rollingFace ?? diceRoll?.value ?? 5} rolling={rollingFace !== null} size={110} />
+          <p>
+            <strong>{rollingFace !== null ? "Rolando…" : `🎲 ${rollAction.label}`}</strong>
+            <span>{rollingFace !== null ? "o dado está girando" : rollAction.hint}</span>
+          </p>
+        </button>
+      ) : (
+        <div className={`bottom-dice ${diceRoll ? "" : "bottom-dice-waiting"}`} role="status"
+          aria-label={rollingFace !== null ? "Dado girando" : diceRoll ? `Dado: ${diceRoll.name} tirou ${diceRoll.value}, força do lançamento do dado` : "Dado: aguardando o lançamento"}>
+          <Die value={rollingFace ?? diceRoll?.value ?? 5} rolling={rollingFace !== null} size={110} />
+          <p>
+            <strong>{rollingFace !== null ? "Rolando…" : diceRoll ? `${diceRoll.name}: ${diceRoll.value}` : "Dado"}</strong>
+            <span>{rollingFace !== null ? "o dado está girando" : diceRoll ? "força do lançamento do dado" : "aguardando lançamento"}</span>
+          </p>
+        </div>
+      )}
     </section>
   );
 }
@@ -3533,17 +3512,17 @@ function RebatePrompt({ st, doAct, busy }: S) {
   const targetOk = (!needTarget || targetId) && (!needTwo || (targetId && target2Id && targetId !== target2Id));
   const canRebate = !!card && !myPlayer?.usedResponse && targetOk && !busy;
   const mini = (name: string, text: string, who: string) => (
-    <div className="layout-event-card min-w-0 flex-1 rounded-2xl p-3 text-center">
+    <div className="layout-event-card rebate-mini min-w-0 flex-1 rounded-2xl text-center">
       <p className="card-scene-kind">{who}</p>
-      <h3 className="font-display text-xl font-black leading-tight">{name}</h3>
-      <p className="mt-1 text-[14px] italic leading-snug">{text}</p>
+      <h3 className="rebate-mini-name font-display font-black leading-tight">{name}</h3>
+      <p className="rebate-mini-text mt-1 italic leading-snug">{text}</p>
     </div>
   );
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 px-3 py-4"
       role="dialog" aria-modal="true"
       aria-label={`Confronto em ${st.rooms[rebate.room]}: ${from?.name} jogou ${rebate.card.name} em você. Rebata ou passe.`}>
-      <div className="max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-3xl border-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-safe-offset-4">
+      <div data-lb="cena:rebate" className="rebate-panel max-h-[662.4px] w-full overflow-y-auto rounded-3xl border-2 border-[var(--accent)] bg-[var(--surface)] pb-4">
         <p className="text-center font-display text-sm font-black tracking-[.25em] text-[var(--accent)]">
           ⚔️ CONFRONTO EM {String(st.rooms[rebate.room] ?? "cômodo").toUpperCase()}
         </p>
@@ -3726,12 +3705,11 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
   const lowest = suspects.length ? suspects[suspects.length - 1].cred : null;
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
-      <SafeAreaTopScrim backgroundColor="var(--bg)" />
       <main className={`tv-main mx-auto grid max-w-[1600px] gap-4 px-4 pb-6 pt-3 ${interrogating ? "tv-main-interrogating" : ""}`}>
         <div data-lb="tv:mapa" className="tv-board-col">
           {st.phase === "lobby" ? (
             <div className="tv-lobby relative overflow-hidden rounded-2xl border border-[var(--border)]">
-              <MansionBoardArt slice rooms={st.roomDefs} className="max-h-[80vh] w-full" />
+              <MansionBoardArt slice rooms={st.roomDefs} className="max-h-[576px] w-full" />
               <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/50 text-center">
                 <p className="font-display text-xl font-bold tracking-[.25em] text-[#efe3c8]">CÓDIGO DA MESA</p>
                 <p className="font-display text-8xl font-black tracking-[.25em] text-[var(--accent)]">{code}</p>
@@ -3856,7 +3834,7 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
 
 function Finale({ st, doAct, busy, onBack, onExit, onOpenChat }: S) {
   return (
-    <section aria-label="História final" className="mt-4 rounded-2xl border-2 border-[var(--accent)] bg-[var(--surface)] p-4">
+    <section data-lb="fim:painel" aria-label="História final" className="mt-4 rounded-2xl border-2 border-[var(--accent)] bg-[var(--surface)] p-4">
       <p className="text-center text-4xl" aria-hidden>{st.winner === "detetive" ? "🕵️🏆" : "🔪🌙"}</p>
       <h2 className="text-center font-display text-2xl font-black">
         {st.winner === "detetive" ? "O Detetive venceu!" : "O Assassino venceu!"}

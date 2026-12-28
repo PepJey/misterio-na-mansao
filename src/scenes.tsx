@@ -118,14 +118,14 @@ export function SceneOverlay({ scene, onClose }: S) {
       <div className="card-scene fixed inset-0 z-40" role="dialog" aria-modal="true"
         aria-label={`${scene.title}. ${scene.subtitle}. ${cards.map((c: S) => `${c.byName} usou ${c.name}${c.targetName ? ` em ${c.targetName}` : " sem jogador alvo"}${c.target2Name ? ` e em ${c.target2Name}` : ""}. ${c.text}`).join(" ")}`}>
         <div className="card-scene-center">
-          <p className="scene-cards-kicker font-display text-sm font-black tracking-[.3em] text-[var(--accent)]">
+          <p data-lb="cena:titulo" className="scene-cards-kicker font-display text-sm font-black tracking-[.3em] text-[var(--accent)]">
             {scene.kind === "rebate" ? "⚔️ REBATE — AS DUAS LADO A LADO"
               : scene.confronto ? "⚔️ CONFRONTO NO MESMO CÔMODO"
               : "🎴 CARTA NA MESA"}
             {scene.room ? ` · ${String(scene.room).toUpperCase()}` : ""}
           </p>
-          <ConfrontoActors actors={scene.actors} versus={scene.kind === "rebate" || !!scene.confronto} />
-          <div className={`scene-cards ${dupla ? "scene-cards-dupla" : ""}`}>
+          <div data-lb="cena:atores"><ConfrontoActors actors={scene.actors} versus={scene.kind === "rebate" || !!scene.confronto} /></div>
+          <div data-lb="cena:carta" className={`scene-cards ${dupla ? "scene-cards-dupla" : ""}`}>
             {cards.map((c: S, i: number) => (
               <Fragment key={`${c.byId}-${c.def}-${i}`}>
                 {i > 0 && <span className="scene-vs" aria-hidden>⚔️</span>}
@@ -153,7 +153,7 @@ export function SceneOverlay({ scene, onClose }: S) {
             ))}
           </div>
           {scene.story && stage !== "carta" && (
-            <div className="card-scene-story" role="status">
+            <div data-lb="cena:historia" className="card-scene-story" role="status">
               <p className="card-scene-story-kicker">📖 Cena {scene.story.sceneNo} da história — entrou no bate-papo</p>
               {scene.story.actor?.quote && (
                 <p><strong style={{ color: scene.story.actor.color }}>{scene.story.actor.name}</strong>
@@ -168,7 +168,7 @@ export function SceneOverlay({ scene, onClose }: S) {
               {scene.story.outcome && <p className="card-scene-story-outcome">Resultado: {scene.story.outcome}</p>}
             </div>
           )}
-          <div className="card-scene-actions" aria-hidden={stage !== "ok"}>
+          <div data-lb="cena:botoes" className="card-scene-actions" aria-hidden={stage !== "ok"}>
             {stage === "ok" && (
               <button type="button" onClick={onClose} aria-label="OK, voltar à mesa"
                 className="card-scene-ok">
@@ -183,6 +183,7 @@ export function SceneOverlay({ scene, onClose }: S) {
   return (
     <div className="scene-overlay fixed inset-0 z-40 flex flex-col items-center justify-center px-5 text-center"
       role="dialog" aria-label={`${scene.title}. ${scene.subtitle}`}>
+      <div data-lb="cena:titulo" className="scene-overlay-head">
       <p className="scene-overlay-kicker font-display text-sm font-black tracking-[.35em] text-[var(--accent)]">
         {scene.kind === "rodada" ? "🕯️ A MANSÃO ACORDA"
           : scene.kind === "interrogacao" ? "🕵️ SALA DE INTERROGAÇÃO"
@@ -199,10 +200,13 @@ export function SceneOverlay({ scene, onClose }: S) {
       {scene.text && (
         <p className="scene-overlay-text mt-3 max-w-xl text-lg italic leading-snug text-[#efe3c8]">{scene.text}</p>
       )}
+      </div>
+      <div data-lb="cena:botoes">
       <button type="button" onClick={onClose} aria-label="OK, voltar à mesa"
         className="scene-overlay-btn card-scene-ok mt-6">
         OK
       </button>
+      </div>
     </div>
   );
 }
@@ -940,7 +944,7 @@ export function VotingScene({ st, me, doAct, busy, tv, embedded, onClose }: S) {
       <img src={votacaoFundo} alt="" aria-hidden className="voting-scene-bg" />
       <div className="voting-scene-shade" aria-hidden />
       <div className="voting-scene-inner">
-        <header className="voting-scene-head">
+        <header data-lb="votacao:titulo" className="voting-scene-head">
           <div className="min-w-0">
             <p className="voting-scene-kicker">🗳️ A MESA DECIDE</p>
             <h2 className="voting-scene-title font-display">

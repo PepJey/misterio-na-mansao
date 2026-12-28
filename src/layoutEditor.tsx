@@ -122,8 +122,9 @@ const textOr = (v: S, fallback: string, max = 60) =>
 export const LAYOUT_BLOCKS: Record<string, [string, string][]> = {
   partida: [
     ["header", "Cabeçalho e botões"], ["board", "Mapa"],
-    ["action", "Ação da vez e credibilidade"], ["bottom", "Provas e minhas cartas"],
-    ["cardfull", "Carta inteira"],
+    ["action", "Ação da vez"], ["credibilidade", "Credibilidade"],
+    ["bottom", "Provas e minhas cartas"], ["personagem", "Personagem no canto"],
+    ["cardfull", "Carta inteira"], ["frente", "Ação no meio da tela"],
   ],
   inicial: [
     ["arte", "Arte e título"], ["formulario", "Nome e criar mesa"],
@@ -134,16 +135,30 @@ export const LAYOUT_BLOCKS: Record<string, [string, string][]> = {
     ["jogadores", "Quem está na mesa"],
   ],
   evento: [["carta", "Carta de Evento"], ["botoes", "Botões do Evento"]],
+  cena: [
+    ["titulo", "Título da cena"], ["atores", "Quem jogou e em quem"],
+    ["carta", "Carta jogada"], ["historia", "História da cena"],
+    ["botoes", "Botão OK da cena"], ["rebate", "Painel de rebate"],
+  ],
   dado: [["dados", "Dados"], ["texto", "Texto do resultado"], ["acoes", "Botões do dado"]],
   interrogacao: [
     ["detetive", "Detetive"], ["balao", "Pergunta"],
     ["cartaVerde", "Carta verde"], ["resposta", "Resposta e escolha"],
   ],
-  votacao: [["fileira", "Jogadores e credibilidade"], ["painel", "Painel de voto"]],
+  votacao: [
+    ["titulo", "Título da votação"], ["fileira", "Jogadores e credibilidade"],
+    ["painel", "Painel de voto"],
+  ],
   conversa: [
     ["conversa", "Bate-papo da história"], ["menu", "Menu da mesa"],
     ["identidade", "Identidade secreta"],
   ],
+  paineis: [
+    ["biografia", "Biografia"], ["regras", "Como jogar"],
+    ["convite", "Convidar pessoas"], ["transmitir", "Transmitir na TV"],
+    ["sair", "Confirmar sair"], ["naoencontrada", "Sala não encontrada"],
+  ],
+  fim: [["painel", "História final e revanche"]],
   tv: [["mapa", "Mapa da TV"], ["painel", "Painel da TV"]],
   casas: [["campo", "Campo de casas"]],
   comodos: [["campo", "Campo de cômodos"]],
@@ -297,9 +312,13 @@ export function loadLayout(): S {
   } catch { return normalizeLayout(null); }
 }
 
-export function saveLayout(cfg: S) {
-  try { localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(normalizeLayout(cfg))); }
-  catch { /* aparelho sem espaço: o visual vale nesta abertura */ }
+export function saveLayout(cfg: S): boolean {
+  try {
+    const text = JSON.stringify(normalizeLayout(cfg));
+    localStorage.setItem(LAYOUT_STORAGE_KEY, text);
+    // Confere a gravação de verdade: salvar só conta se reler igual.
+    return localStorage.getItem(LAYOUT_STORAGE_KEY) === text;
+  } catch { return false; }
 }
 
 const luminance = (hex: string) => {
@@ -373,23 +392,26 @@ export function layoutClasses(cfg: S): string {
 
 
 // ----------------------------------------------------------------
-// O editor em si. Prévia ao vivo de cada tela à esquerda (clicar,
-// arrastar, puxar o canto), controles à direita. No computador é
-// mouse, no celular é o dedo — mesmo gesto, horizontal travado
-// como o jogo todo.
+// O editor em si — o do PC, igual em qualquer tela. A prévia ao
+// vivo ocupa o palco inteiro no tamanho real do jogo (clicar,
+// arrastar, puxar o canto); barras e controles flutuam por cima,
+// sem empurrar nem apertar a prévia. Mouse ou dedo, mesmo gesto.
 // ----------------------------------------------------------------
 
 const SCREENS = [
   { id: "partida", label: "🗺️ Partida" },
-  { id: "casas", label: "🏠 Editor de casas" },
-  { id: "comodos", label: "🚪 Editor de cômodos" },
+  { id: "casas", label: "🏠 Casas" },
+  { id: "comodos", label: "🚪 Cômodos" },
   { id: "inicial", label: "🏰 Inicial" },
-  { id: "sala", label: "🪑 Sala de espera" },
+  { id: "sala", label: "🪑 Sala" },
   { id: "evento", label: "🎴 Evento" },
+  { id: "cena", label: "⚔️ Cena" },
   { id: "dado", label: "🎲 Dado" },
   { id: "interrogacao", label: "🕵️ Interrogação" },
   { id: "votacao", label: "🗳️ Votação" },
-  { id: "conversa", label: "💬 Conversa/Menu" },
+  { id: "conversa", label: "💬 Conversa" },
+  { id: "paineis", label: "🗂️ Painéis" },
+  { id: "fim", label: "🏆 Fim" },
   { id: "tv", label: "📺 TV" },
 ] as const;
 
@@ -398,11 +420,59 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
   const [tab, setTab] = useState<string>("blocos");
   const [selected, setSelected] = useState<string>("board");
   const [msg, setMsg] = useState("");
+  // Editor POR CIMA, sem apertar (Yuri, 27/12: "abro editor aí
+  // empurra aperta tudo"): a prévia ocupa o palco PC inteiro
+  // (1280x720, tamanho real do jogo) e as barras/controles flutuam
+  // sobre ela. Abrir ou fechar painel nenhum encolhe a prévia.
+  // "Esconder painéis" tira tudo da frente para editar/ver a tela
+  // inteira; sobra só um botãozinho para trazer o editor de volta.
+  const [chromeOn, setChromeOn] = useState(true);
+  const [controlsOn, setControlsOn] = useState(true);
   const [resetArmed, setResetArmed] = useState(false);
   const [importText, setImportText] = useState("");
   const previewRef = useRef<HTMLDivElement>(null);
+  const controlsRef = useRef<HTMLElement>(null);
+  // Trocar de etapa volta os controles ao topo: as abas
+  // Blocos/Cores/Cartas nunca ficam escondidas atrás da barra.
+  useEffect(() => {
+    const reset = () => { if (controlsRef.current) controlsRef.current.scrollTop = 0; };
+    reset();
+    const raf = requestAnimationFrame(reset);
+    const t = setTimeout(reset, 60);
+    return () => { cancelAnimationFrame(raf); clearTimeout(t); };
+  }, [screen]);
   // ---- Pincel de anotações (Yuri): desenhar/escrever sobre a prévia
   // marcando o que precisa mudar, para mandar a imagem para o Muse.
+  // ---- Simular (Yuri: "aí ele simula, tem esse botão?"): cada
+  // etapa tem o botão ▶️ Simular — abre a cena daquela etapa
+  // rodando passo a passo em tela cheia do editor, com os blocos
+  // editáveis ali mesmo (arrastar/redimensionar durante a cena).
+  const [simOn, setSimOn] = useState(false);
+  const [simStep, setSimStep] = useState(0);
+  const SIM_STEPS: Record<string, string[]> = {
+    partida: ["Rodada começa: pausa de intervenção no meio da tela", "Yuri rola o dado grande embaixo: 5", "Peão anda 5 casas pelo mapa", "Encontro no cômodo: confronto!", "Discussão: carta de Resposta ou passa"],
+    inicial: ["Tela inicial abre com a arte da mansão", "Yuri escreve o nome", "Toque em Criar mesa", "Código da mesa aparece para convidar"],
+    sala: ["Sala de espera aberta, código SD22V", "Link copiado e mandado no WhatsApp", "Jogadores entram um a um", "Com 4 na mesa, Iniciar libera"],
+    evento: ["Quem começa puxa a carta de Evento", "Carta vira no meio da tela", "Todos leem o efeito e a história", "OK — todos viram"],
+    cena: ["Carta jogada aparece limpa, quem jogou e em quem", "Explicação do efeito entra", "História da cena com as falas", "OK grande para voltar à mesa"],
+    dado: ["Dados da mesa rolam", "Maior dado vence e fica em destaque", "Texto conta o resultado", "OK para continuar"],
+    interrogacao: ["Detetive aponta para o interrogado", "Carta verde do baralho entra valendo", "Pergunta no balão, frases uma por uma", "Resposta embaixo, sempre visível"],
+    votacao: ["Todos enfileirados, Detetive de costas", "Clique num jogador para votar", "Justificativa falada e escrita", "Menor credibilidade é preso"],
+    conversa: ["Carta jogada vira cena no bate-papo", "Jogadores respondem interpretando", "Menu da mesa com biografia e regras", "Identidade secreta só você vê"],
+    paineis: ["Biografia conta a partida", "Como jogar explica as regras", "Convite com código e link", "Transmitir na TV e confirmar sair"],
+    fim: ["História final contada pelo Detetive", "Papéis de todos revelados", "Quem foi preso aparece", "Revanche na mesma mesa"],
+    tv: ["Mesa pública na TV, sem cartas", "Mapa e peões para todos verem", "Credibilidade e Evento no painel", "Espectadores conversam na aba 👀"],
+    casas: ["Casas do campo na grade da mansão", "Arraste uma casa para outro quadrado", "Adicione, remova, ligue/desligue o caminho", "Caminho todo ligado, sem casa ilhada"],
+    comodos: ["Cada cômodo é uma peça separada", "Arraste para mover, puxe o canto para o tamanho", "Renomeie o cômodo", "Remova e restaure quando quiser"],
+  };
+  const simSteps = SIM_STEPS[screen] ?? SIM_STEPS.partida ?? [];
+  useEffect(() => {
+    if (!simOn) return;
+    setSimStep(0);
+    const t = setInterval(() => setSimStep((s) => (s + 1) % Math.max(simSteps.length, 1)), 1900);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [simOn, screen]);
   const [brushOn, setBrushOn] = useState(false);
   const [brushColor, setBrushColor] = useState("#ff3b30");
   const [brushWidth, setBrushWidth] = useState(5);
@@ -597,7 +667,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
     if (houseTool === "adicionar") {
       if (room < 0) { setHouseMsg("Aí é vão sem cômodo (ou cômodo removido): casa aí não entra no caminho. Adicione dentro de um cômodo de pé."); return; }
       if (house) { setHouseMsg(`Já tem uma casa aí, em ${roomLabel}.`); return; }
-      applyHouses([...houses, { c, r }], `Casa adicionada em ${roomLabel}. Toque em Salvar layout para valer no jogo.`);
+      applyHouses([...houses, { c, r }], `Casa adicionada em ${roomLabel}. Toque em 💾 Salvar para valer no jogo.`);
       setSelHouse(key);
       return;
     }
@@ -607,7 +677,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
         setHouseMsg(`Não dá para remover: é a última casa ligada de ${roomLabel}. Adicione outra casa no cômodo antes.`);
         return;
       }
-      applyHouses(houses.filter((h: S) => h !== house), `Casa removida de ${roomLabel}. Toque em Salvar layout para valer no jogo.`);
+      applyHouses(houses.filter((h: S) => h !== house), `Casa removida de ${roomLabel}. Toque em 💾 Salvar para valer no jogo.`);
       if (selHouse === key) setSelHouse("");
       return;
     }
@@ -647,7 +717,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
       return;
     }
     const next = houses.map((h: S) => h === moving ? { c, r, ...(h.off ? { off: true } : {}) } : h);
-    applyHouses(next, `Casa movida para ${roomDefs[room]?.name}. Toque em Salvar layout para valer no jogo.`);
+    applyHouses(next, `Casa movida para ${roomDefs[room]?.name}. Toque em 💾 Salvar para valer no jogo.`);
     setSelHouse(`${c},${r}`);
   };
   const moveSelectedHouse = (dc: number, dr: number) => {
@@ -773,17 +843,17 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
     const x = Math.min(24 - d.w, Math.max(0, Math.round((d.x + dx) * 10) / 10));
     const y = Math.min(15 - d.h, Math.max(0, Math.round((d.y + dy) * 10) / 10));
     if (x === d.x && y === d.y) { setRoomMsg(`${d.name} já está na borda do campo.`); return; }
-    updateRoom(i, { x, y }, `${d.name} movido. Toque em Salvar layout para valer no jogo.`);
+    updateRoom(i, { x, y }, `${d.name} movido. Toque em 💾 Salvar para valer no jogo.`);
   };
   const resizeRoom = (i: number, patch: S) => {
     const d = roomDefs[i] as RoomDef;
     const history = Date.now() - roomHistoryAt.current > 900;
-    updateRoom(i, patch, `Tamanho de ${d.name} ajustado. Toque em Salvar layout para valer no jogo.`, history);
+    updateRoom(i, patch, `Tamanho de ${d.name} ajustado. Toque em 💾 Salvar para valer no jogo.`, history);
   };
   const toggleRemoveRoom = (i: number) => {
     const d = roomDefs[i] as RoomDef;
     if (d.removed) {
-      updateRoom(i, { removed: false }, `${d.name} voltou para a casa. Toque em Salvar layout para valer no jogo.`);
+      updateRoom(i, { removed: false }, `${d.name} voltou para a casa. Toque em 💾 Salvar para valer no jogo.`);
       return;
     }
     if (activeRoomsCount <= 4) {
@@ -791,7 +861,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
       return;
     }
     updateRoom(i, { removed: true },
-      `${d.name} removido da casa: sai do desenho, das provas, do crime e do caminho. Toque em Salvar layout para valer no jogo.`);
+      `${d.name} removido da casa: sai do desenho, das provas, do crime e do caminho. Toque em 💾 Salvar para valer no jogo.`);
   };
   const roomDragRef = useRef<S>(null);
   const roomResizeRef = useRef<S>(null);
@@ -883,7 +953,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
     try {
       const parsed = JSON.parse(text);
       onChange(normalizeLayout(parsed));
-      setMsg("✅ Layout importado na prévia. Toque em Salvar layout para valer no jogo.");
+      setMsg("✅ Layout importado na prévia. Toque em 💾 Salvar para valer no jogo.");
     } catch {
       setMsg("⚠️ Esse código não é um layout válido. Confira se copiou tudo.");
     }
@@ -900,7 +970,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
     }
     setResetArmed(false);
     onChange(normalizeLayout(null));
-    setMsg("↩️ Prévia no padrão. Toque em Salvar layout para valer no jogo.");
+    setMsg("↩️ Prévia no padrão. Toque em 💾 Salvar para valer no jogo.");
   };
 
   const fs = (px: number) => Math.round(px * cfg.textScale);
@@ -927,10 +997,16 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
     if (!el) return;
     el.focus?.();
     const rect = el.getBoundingClientRect();
-    const rotated = (el.closest(".stage") as HTMLElement | null)?.dataset.stagePortrait === "1"
-      || !!el.closest(".forced-landscape-shell");
-    const scale = (rotated ? rect.height / Math.max(el.offsetWidth, 1)
-      : rect.width / Math.max(el.offsetWidth, 1)) || 1;
+    const stageEl = el.closest(".stage") as HTMLElement | null;
+    const rotated = stageEl?.dataset.stagePortrait === "1";
+    // Escala do palco (1280x720), não do bloco: o bloco já pode
+    // estar ampliado/reduzido e o arrastar tem que seguir o
+    // mouse/dedo na mesma velocidade, em qualquer tamanho.
+    const stageRect = stageEl?.getBoundingClientRect();
+    const scale = (stageRect
+      ? (rotated ? stageRect.height : stageRect.width) / 1280
+      : (rotated ? rect.height / Math.max(el.offsetWidth, 1)
+        : rect.width / Math.max(el.offsetWidth, 1))) || 1;
     blockDragRef.current = {
       screen: screenId, block, mode,
       startX: e.clientX, startY: e.clientY,
@@ -967,8 +1043,8 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
     blockDragRef.current = null;
     if (drag?.moved) {
       setMsg(drag.mode === "move"
-        ? `🧩 Bloco "${blockLabel(drag.screen, drag.block)}" movido nesta etapa. Toque em 💾 Salvar layout para valer no jogo.`
-        : `🧩 Tamanho do bloco "${blockLabel(drag.screen, drag.block)}" mudado nesta etapa. Toque em 💾 Salvar layout para valer no jogo.`);
+        ? `🧩 Bloco "${blockLabel(drag.screen, drag.block)}" movido nesta etapa. Toque em 💾 Salvar para valer no jogo.`
+        : `🧩 Tamanho do bloco "${blockLabel(drag.screen, drag.block)}" mudado nesta etapa. Toque em 💾 Salvar para valer no jogo.`);
     }
   };
   const stageBlock = (screenId: string, block: string, content: S, extra: S = {}, opts: S = {}) => {
@@ -978,6 +1054,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
       <div key={`${screenId}-${block}`}
         data-lb={`${screenId}:${block}`}
         data-layout-block={`${screenId}:${block}`}
+        role="group"
         aria-label={`Bloco ${label}: clique para selecionar, arraste para mover, puxe o canto para mudar o tamanho`}
         tabIndex={0}
         onPointerDown={opts.dragVia === "chip" ? undefined : (e) => startBlockDrag(e, screenId, block, "move")}
@@ -1069,21 +1146,12 @@ const dieMock = (value: number, size: number) => {
 
   const previewPartida = (
     <div style={{
+      position: "relative",
       height: "100%", display: "grid", gap: 6, padding: 8,
       gridTemplateColumns: "minmax(0,76fr) minmax(0,24fr)",
-      gridTemplateRows: "auto minmax(0,43fr) minmax(0,22fr) minmax(0,35fr)",
-      gridTemplateAreas: `"header header" "board right" "board cardfull" "bottom cardfull"`,
+      gridTemplateRows: "minmax(0,43fr) minmax(0,22fr) minmax(0,35fr)",
+      gridTemplateAreas: `"board right" "board cardfull" "bottom cardfull"`,
     }}>
-      {blockBox("header", "header", (
-        <div style={{ display: "flex", gap: 6, alignItems: "center", padding: "4px 6px", background: "var(--surface)" }}>
-          <span style={{ border: "1px solid var(--accent)", color: "var(--accent)", borderRadius: 8, padding: "2px 8px", fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12), letterSpacing: 2 }}>SD22V</span>
-          <span style={{ fontSize: fs(11) }}>Rodada 1/3 · 🔎 0/3</span>
-          <span style={{ flex: 1 }} />
-          <span style={{ background: "var(--accent)", color: "var(--on-accent)", borderRadius: 8, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12) }}>🔄 Voltar</span>
-          <span style={{ border: "1px solid var(--border)", background: "var(--surface2)", borderRadius: 8, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12) }}>☰ Menu</span>
-          <span style={{ border: "2px solid var(--blood)", borderRadius: 8, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12) }}>Sair</span>
-        </div>
-      ))}
       {blockBox("board", "board", (
         <div style={{ position: "relative", height: "100%", minHeight: 100 }}>
           <MansionBoardArt tiles={houseTiles} rooms={cfg.rooms} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: `${Math.max(1, cfg.board.radius / 8)}px solid var(--board-border)`, borderRadius: "var(--board-radius)" }} />
@@ -1091,24 +1159,41 @@ const dieMock = (value: number, size: number) => {
           <span style={{ position: "absolute", left: 6, bottom: 6, background: "var(--accent)", color: "var(--on-accent)", borderRadius: 8, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(11) }}>🎯 Focar no meu personagem</span>
         </div>
       ))}
-      {blockBox("action", "right", (
-        <div style={{ padding: 8, background: "var(--surface)", height: "100%", overflow: "hidden" }}>
-          <p style={{ fontFamily: "var(--font-display)", fontSize: fs(10), letterSpacing: 2, color: "var(--accent)", fontWeight: 900 }}>DISCUSSÃO DA MESA</p>
-          <p style={{ fontSize: fs(14), fontWeight: 700, lineHeight: 1.2 }}>Use 1 carta de Resposta ou passe.</p>
-          <p style={{ fontFamily: "var(--font-display)", fontSize: fs(10), letterSpacing: 2, color: "var(--accent)", fontWeight: 900, marginTop: 7 }}>{cfg.texts.credTitle}</p>
-          <div style={{ marginTop: 4 }}>{credRows}</div>
+      {stageBlock("partida", "action", (
+        <div style={{ display: "grid", gridTemplateRows: "auto auto minmax(0,1fr)", gap: 6, height: "100%", minHeight: 0 }}>
+      {stageBlock("partida", "header", (
+        <div style={{ display: "flex", gap: 4, alignItems: "center", padding: "20px 6px 4px", background: "var(--surface)", overflow: "hidden" }}>
+          <span style={{ border: "1px solid var(--accent)", color: "var(--accent)", borderRadius: 8, padding: "2px 6px", fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(11), letterSpacing: 1 }}>SD22V</span>
+          <span style={{ flex: 1 }} />
+          <span style={{ background: "var(--accent)", color: "var(--on-accent)", borderRadius: 8, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12) }}>📖 História</span>
+          <span style={{ border: "1px solid var(--border)", background: "var(--surface2)", borderRadius: 8, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12) }}>☰</span>
+          <span style={{ border: "2px solid var(--blood)", borderRadius: 8, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12) }}>Sair</span>
         </div>
       ))}
+        <div style={{ padding: 8, background: "var(--surface)", minHeight: 0 }}>
+          <p style={{ fontFamily: "var(--font-display)", fontSize: fs(10), letterSpacing: 2, color: "var(--accent)", fontWeight: 900 }}>RODADA 1/3 · DISCUSSÃO DA MESA</p>
+          <p style={{ fontSize: fs(14), fontWeight: 700, lineHeight: 1.2 }}>Use 1 carta de Resposta ou passe.</p>
+          {stageBlock("partida", "credibilidade", (
+            <div style={{ marginTop: 7, paddingTop: 16 }}>
+              <p style={{ fontFamily: "var(--font-display)", fontSize: fs(10), letterSpacing: 2, color: "var(--accent)", fontWeight: 900 }}>{cfg.texts.credTitle}</p>
+              <div style={{ marginTop: 4 }}>{credRows}</div>
+            </div>
+          ))}
+        </div>
+        </div>
+      ), { gridArea: "right", minHeight: 0 })}
       {stageBlock("partida", "bottom", (
       <div style={{ display: "flex", gap: 8, alignItems: "stretch", minHeight: 0, height: "100%" }}>
-        <span aria-hidden style={{ flex: "0 0 auto", width: 74, height: 74, alignSelf: "center", borderRadius: "50%", border: "3px solid var(--accent)", background: "radial-gradient(circle at 50% 35%, #2c2110, #120b05 78%)", display: "grid", placeItems: "center", fontSize: 34 }}>🎭</span>
+        {stageBlock("partida", "personagem", (
+          <span aria-hidden style={{ display: "grid", placeItems: "center", width: 74, height: 74, borderRadius: "50%", border: "3px solid var(--accent)", background: "radial-gradient(circle at 50% 35%, #2c2110, #120b05 78%)", fontSize: 34 }}>🎭</span>
+        ), { flex: "0 0 auto", alignSelf: "center" })}
         <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
           <p style={{ background: "linear-gradient(to right,#5c1611,#3d0f0c)", border: "2px solid #9e2b25", color: "#f6ddd6", borderRadius: 10, padding: "7px 10px", fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(11), letterSpacing: 2 }}>🔎 PROVAS</p>
           <div style={{ display: "flex", gap: 6, flex: 1 }}>
             {["DESTRU…", "TROCA …", "INTUIÇ…"].map((n, i) => (
               <span key={n} className="layout-card" style={{ flex: 1, padding: "7px 9px", borderRadius: 10, outline: i === 0 ? "3px solid #22c55e" : "none" }}>
                 <strong style={{ display: "block", fontFamily: "var(--font-display)", fontSize: fs(13) }}>{n} ⚔️</strong>
-                <span style={{ fontSize: fs(11), fontWeight: 700, color: "#1d6b3a" }}>minhas cartas</span>
+                <span style={{ fontSize: fs(11), fontWeight: 700, color: "#1d6b3a" }}>{cfg.texts.handTitle}</span>
               </span>
             ))}
           </div>
@@ -1133,6 +1218,13 @@ const dieMock = (value: number, size: number) => {
         <span aria-hidden style={{ color: "#4ade80", fontSize: 30, fontWeight: 900 }}>›</span>
       </div>
       ), { gridArea: "cardfull" })}
+      {stageBlock("partida", "frente", (
+        <div style={{ background: "var(--surface)", border: "2px solid var(--accent)", borderRadius: 16, padding: "24px 14px 10px", textAlign: "center", boxShadow: "0 14px 34px rgba(0,0,0,.55)" }}>
+          <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(15) }}>⏸️ Pausa antes da vez de Yuri</p>
+          <p style={{ fontSize: fs(12), color: "var(--dim)" }}>Alguém vai usar alguma carta?</p>
+          <span style={{ display: "inline-block", marginTop: 7, background: "var(--accent)", color: "var(--on-accent)", borderRadius: 999, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(13) }}>▶️ NÃO VOU INTERVIR — CONTINUAR</span>
+        </div>
+      ), { position: "absolute", left: "30%", top: "38%", width: 340, zIndex: 8 })}
     </div>
   );
 
@@ -1321,7 +1413,14 @@ const dieMock = (value: number, size: number) => {
   );
 
   const previewVotacao = (
-    <div style={{ height: "100%", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, padding: 12 }}>
+    <div style={{ height: "100%", display: "grid", gridTemplateColumns: "1fr 1fr", gridTemplateRows: "auto minmax(0,1fr)", gap: 12, padding: 12 }}>
+      {stageBlock("votacao", "titulo", (
+        <div>
+          <p style={{ fontFamily: "var(--font-display)", fontSize: fs(11), letterSpacing: 3, color: "var(--accent)", fontWeight: 900 }}>🗳️ A MESA DECIDE</p>
+          <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(34), lineHeight: 1.05 }}>VOTAÇÃO FINAL</p>
+          <p style={{ fontSize: fs(14), color: "var(--dim)" }}>Quem é o Assassino? O Detetive olha de costas para a fileira.</p>
+        </div>
+      ), { gridColumn: "1 / -1" })}
       {stageBlock("votacao", "fileira", (
       <div>
         <p style={{ fontFamily: "var(--font-display)", fontSize: fs(11), letterSpacing: 2, color: "var(--accent)", fontWeight: 900 }}>{cfg.texts.credTitle}</p>
@@ -1412,10 +1511,126 @@ const dieMock = (value: number, size: number) => {
     </div>
   );
 
+  const previewCena = (
+    <div style={{ height: "100%", display: "grid", placeItems: "center", padding: 12, background: "radial-gradient(ellipse at center, #101a13, #040605 78%)", overflow: "hidden" }}>
+      <div style={{ width: "min(560px, 96%)", textAlign: "center", display: "grid", gap: 8 }}>
+        {stageBlock("cena", "titulo", (
+          <p style={{ fontFamily: "var(--font-display)", fontSize: fs(13), letterSpacing: 3, color: "var(--accent)", fontWeight: 900 }}>⚔️ CONFRONTO NO MESMO CÔMODO · BIBLIOTECA</p>
+        ))}
+        {stageBlock("cena", "atores", (
+          <div style={{ display: "flex", justifyContent: "center", gap: 26, fontSize: fs(15), fontWeight: 700 }}>
+            <span>🎭 Yuri<br /><small style={{ color: "var(--dim)" }}>A Governanta Silenciosa</small></span>
+            <span aria-hidden style={{ fontSize: fs(22) }}>⚔️</span>
+            <span>🎭 Helena<br /><small style={{ color: "var(--dim)" }}>A Viúva Elegante</small></span>
+          </div>
+        ))}
+        {stageBlock("cena", "carta", (
+          <div className="layout-event-card" style={{ padding: "14px 20px" }}>
+            <p style={{ fontFamily: "var(--font-display)", fontSize: fs(11), letterSpacing: 2, fontWeight: 900, opacity: 0.8 }}>Yuri jogou · ⚔️🛡️</p>
+            <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(30), lineHeight: 1.08 }}>Evidência Clara</p>
+            <p style={{ fontSize: fs(15), fontWeight: 700 }}>🎯 em <strong>Helena</strong></p>
+            <p style={{ fontStyle: "italic", fontSize: fs(14), opacity: 0.92 }}>Ganhe +3 de credibilidade e o jogador apontado perde 2.</p>
+          </div>
+        ))}
+        {stageBlock("cena", "historia", (
+          <div style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: cfg.radius, padding: "8px 14px", textAlign: "left" }}>
+            <p style={{ fontFamily: "var(--font-display)", fontSize: fs(11), letterSpacing: 2, color: "var(--accent)", fontWeight: 900 }}>📖 CENA 4 DA HISTÓRIA — ENTROU NO BATE-PAPO</p>
+            <p style={{ fontSize: fs(14) }}><strong>Yuri</strong>: “Pronto. A casa virou de cabeça para baixo de novo.”</p>
+            <p style={{ fontSize: fs(14) }}><strong>Helena reagiu</strong>: “Isso é um ultraje, queridos.”</p>
+            <p style={{ fontSize: fs(13), color: "var(--dim)" }}>Resultado: Helena perdeu 2 de credibilidade.</p>
+          </div>
+        ))}
+        {stageBlock("cena", "botoes", (
+          <span style={{ display: "inline-block", background: "var(--accent)", color: "var(--on-accent)", borderRadius: 999, padding: "10px 34px", fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(17) }}>OK</span>
+        ))}
+        {stageBlock("cena", "rebate", (
+          <div style={{ background: "var(--surface)", border: "2px solid var(--accent)", borderRadius: cfg.radius + 4, padding: "8px 14px" }}>
+            <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(14), color: "var(--accent)" }}>⚔️ REBATE — Rebata com 1 carta de Resposta ou passe</p>
+            <div style={{ display: "flex", gap: 8, justifyContent: "center", marginTop: 6 }}>
+              <span style={{ background: "var(--accent)", color: "var(--on-accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(13) }}>🛡️ Rebater com esta carta</span>
+              <span style={{ border: "1px solid var(--border)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(13) }}>Não rebater</span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+
+  const previewFim = (
+    <div style={{ height: "100%", display: "grid", placeItems: "center", padding: 14 }}>
+      <div style={{ width: "min(560px, 96%)" }}>
+        {stageBlock("fim", "painel", (
+          <div style={{ background: "var(--surface)", border: "2px solid var(--accent)", borderRadius: cfg.radius + 4, padding: "16px 20px", textAlign: "center" }}>
+            <p aria-hidden style={{ fontSize: fs(36) }}>🕵️🏆</p>
+            <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(28) }}>O Detetive venceu!</p>
+            <p style={{ fontStyle: "italic", fontSize: fs(15), textAlign: "left", marginTop: 8 }}>🎩 O Detetive conta a história final: a pista na Biblioteca entregou quem apagou a luz…</p>
+            <div style={{ display: "grid", gap: 5, marginTop: 10, textAlign: "left" }}>
+              {[["Yuri", "era 🕯️ Inocente · ⭐ 6"], ["Helena", "era 🔪 Assassino · ⭐ 2 · ⛓ preso"], ["Rafael", "era 🕵️ Detetive"]].map(([n, s]) => (
+                <p key={n} style={{ background: "var(--surface2)", borderRadius: cfg.radius, padding: "6px 12px", fontSize: fs(14) }}><strong>{n}</strong> <span style={{ color: "var(--dim)" }}>{s}</span></p>
+              ))}
+            </div>
+            <span style={{ display: "block", marginTop: 12, background: "var(--accent)", color: "var(--on-accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(16) }}>🕯️ Revanche na mesma mesa</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+
+  const previewPaineis = (
+    <div style={{ height: "100%", display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, padding: 12, alignContent: "start", overflow: "hidden" }}>
+      {stageBlock("paineis", "biografia", (
+        <div style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: cfg.radius, padding: "10px 12px" }}>
+          <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(15) }}>📖 Biografia</p>
+          <p style={{ fontSize: fs(13), marginTop: 6 }}><span style={{ color: "var(--dim)" }}>R1</span> Helena entrou na Biblioteca e achou uma pista.</p>
+          <p style={{ fontSize: fs(13) }}><span style={{ color: "var(--dim)" }}>R1</span> Yuri jogou Evidência Clara em Helena.</p>
+        </div>
+      ))}
+      {stageBlock("paineis", "regras", (
+        <div style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: cfg.radius, padding: "10px 12px" }}>
+          <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(15) }}>❓ Como jogar</p>
+          <p style={{ fontSize: fs(13), marginTop: 6 }}><strong>O Detetive é o mestre da mesa:</strong> conduz, interroga e conta a história final.</p>
+          <p style={{ fontSize: fs(13) }}>Um de vocês é o Assassino secreto…</p>
+        </div>
+      ))}
+      {stageBlock("paineis", "convite", (
+        <div style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: cfg.radius, padding: "10px 12px", textAlign: "center" }}>
+          <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(15) }}>✉️ Convidar pessoas</p>
+          <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(30), letterSpacing: 5, color: "var(--accent)" }}>SD22V</p>
+          <span style={{ display: "block", background: "var(--accent)", color: "var(--on-accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(13) }}>🔗 Copiar link da sala</span>
+        </div>
+      ))}
+      {stageBlock("paineis", "transmitir", (
+        <div style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: cfg.radius, padding: "10px 12px", textAlign: "center" }}>
+          <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(15) }}>📺 Transmitir na TV</p>
+          <p style={{ fontSize: fs(13), marginTop: 6 }}>Abra o link da TV no navegador dela — a mesa aparece sem cartas.</p>
+          <span style={{ display: "block", marginTop: 7, border: "2px solid var(--accent)", color: "var(--accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(13) }}>📺 Copiar link da TV</span>
+        </div>
+      ))}
+      {stageBlock("paineis", "sair", (
+        <div style={{ background: "var(--surface)", border: "2px solid var(--blood)", borderRadius: cfg.radius, padding: "10px 12px", textAlign: "center" }}>
+          <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(16) }}>Quer sair da sala?</p>
+          <p style={{ fontSize: fs(13), marginTop: 5 }}>Seu personagem fica guardado para voltar.</p>
+          <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
+            <span style={{ flex: 1, background: "var(--accent)", color: "var(--on-accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12) }}>Ficar</span>
+            <span style={{ flex: 1, border: "2px solid var(--blood)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12) }}>Sair</span>
+          </div>
+        </div>
+      ))}
+      {stageBlock("paineis", "naoencontrada", (
+        <div style={{ background: "var(--surface)", border: "2px solid var(--accent)", borderRadius: cfg.radius, padding: "10px 12px", textAlign: "center" }}>
+          <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(16) }}>🕯️ Sala não encontrada</p>
+          <p style={{ fontSize: fs(13), marginTop: 5 }}>Confira o código ou crie uma mesa nova aqui.</p>
+          <span style={{ display: "block", marginTop: 7, background: "var(--accent)", color: "var(--on-accent)", borderRadius: cfg.radius, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(13) }}>🏰 Criar mesa nova</span>
+        </div>
+      ))}
+    </div>
+  );
+
   const previews: Record<string, S> = {
     partida: previewPartida, inicial: previewInicial, sala: previewSala,
-    evento: previewEvento, dado: previewDado, interrogacao: previewInterrogacao,
-    votacao: previewVotacao, conversa: previewConversa, tv: previewTv,
+    evento: previewEvento, cena: previewCena, dado: previewDado, interrogacao: previewInterrogacao,
+    votacao: previewVotacao, conversa: previewConversa, paineis: previewPaineis,
+    fim: previewFim, tv: previewTv,
     casas: stageBlock("casas", "campo", previewCasas, { height: "100%" }, { dragVia: "chip" }),
     comodos: stageBlock("comodos", "campo", previewComodos, { height: "100%" }, { dragVia: "chip" }),
   };
@@ -1450,21 +1665,46 @@ const dieMock = (value: number, size: number) => {
   );
 
   return (
-    <div className="layout-editor" role="dialog" aria-modal="true" aria-label="Modo Desenvolvedor Visual">
+    <div className={`layout-editor ${simOn ? "layout-editor-simulating" : ""} ${chromeOn ? "" : "layout-editor-chrome-off"} ${controlsOn && !simOn ? "" : "layout-editor-controls-off"}`} role="dialog" aria-modal="true" aria-label="Modo Desenvolvedor Visual">
+      {!chromeOn && (
+        <button type="button" onClick={() => setChromeOn(true)}
+          aria-label="Mostrar os painéis do editor"
+          className="layout-editor-show-chrome">
+          🛠️ Mostrar editor
+        </button>
+      )}
       <header className="layout-editor-header">
         <h2>🛠️ Modo Desenvolvedor Visual</h2>
-        <span className="layout-editor-hint">Clique num bloco, arraste para mover, puxe o canto ⤡ para mudar o tamanho.</span>
+        <span className="layout-editor-hint">Arraste · puxe o canto ⤡</span>
         <span style={{ flex: 1 }} />
+        <button type="button" aria-pressed={controlsOn}
+          aria-label={controlsOn ? "Esconder o painel de controles (a prévia não encolhe)" : "Mostrar o painel de controles por cima da prévia"}
+          onClick={() => setControlsOn(!controlsOn)}
+          className={`layout-editor-btn ${controlsOn ? "layout-editor-btn-main" : "layout-editor-btn-ghost"}`}>
+          🎛️ Controles
+        </button>
+        <button type="button"
+          aria-label="Esconder todos os painéis e ver a prévia inteira"
+          onClick={() => setChromeOn(false)}
+          className="layout-editor-btn layout-editor-btn-ghost">
+          👁️ Esconder
+        </button>
+        <button type="button" aria-pressed={simOn}
+          aria-label={simOn ? `Parar a simulação da etapa ${SCREENS.find((s) => s.id === screen)?.label}` : `Simular a etapa ${SCREENS.find((s) => s.id === screen)?.label}`}
+          onClick={() => setSimOn(!simOn)}
+          className={`layout-editor-btn ${simOn ? "layout-editor-btn-ghost" : "layout-editor-btn-main"}`}>
+          {simOn ? "⏹️ Parar" : "▶️ Simular"}
+        </button>
         <button type="button" aria-pressed={brushOn} onClick={() => setBrushOn(!brushOn)}
           className={`layout-editor-btn ${brushOn ? "layout-editor-btn-main" : "layout-editor-btn-ghost"}`}>
-          ✏️ Pincel de anotações
+          ✏️ Pincel
         </button>
         <button type="button" onClick={resetAll}
           className="layout-editor-btn layout-editor-btn-ghost">
-          {resetArmed ? "↩️ Confirmar padrão" : "↩️ Voltar ao padrão"}
+          {resetArmed ? "↩️ Confirmar" : "↩️ Padrão"}
         </button>
         <button type="button" onClick={onSave} className="layout-editor-btn layout-editor-btn-main">
-          💾 Salvar layout
+          💾 Salvar
         </button>
         <button type="button" onClick={onClose} aria-label="Fechar editor"
           className="layout-editor-btn layout-editor-btn-ghost">✕ Fechar</button>
@@ -1517,7 +1757,7 @@ const dieMock = (value: number, size: number) => {
       )}
 
       <div className="layout-editor-body">
-        <aside className="layout-editor-controls">
+        <aside ref={controlsRef} className="layout-editor-controls">
           <div className="layout-editor-tabs" role="tablist" aria-label="Parte para editar">
             {[
               ["blocos", "🧩 Blocos"], ["cores", "🎨 Cores"], ["cartas", "🎴 Cartas"], ["dado", "🎲 Cena do dado"],
@@ -1533,10 +1773,15 @@ const dieMock = (value: number, size: number) => {
             <div>
               <p className="layout-editor-note">
                 <strong>Etapa: {SCREENS.find((x) => x.id === screen)?.label}.</strong>{" "}
-                Clique num bloco na prévia para selecionar, <strong>arraste com o mouse para mover</strong> e
+                Clique num bloco na prévia para selecionar, <strong>arraste com o mouse ou o dedo para mover</strong> e
                 <strong> puxe o canto ⤡ para mudar o tamanho</strong>. Cada etapa guarda os seus blocos:
-                mexer aqui não mexe nas outras etapas. Depois toque em <strong>💾 Salvar layout</strong>.
+                mexer aqui não mexe nas outras etapas. Depois toque em <strong>💾 Salvar</strong>.
               </p>
+              <button type="button" onClick={() => setSimOn(true)}
+                aria-label={`Simular a etapa ${SCREENS.find((s) => s.id === screen)?.label} em tela cheia, editando os blocos durante a cena`}
+                className="layout-editor-btn layout-editor-btn-main" style={{ width: "100%", marginBottom: 8 }}>
+                ▶️ Simular esta etapa
+              </button>
               <div className="layout-editor-toggle-row layout-editor-block-list" role="group"
                 aria-label={`Blocos da etapa ${SCREENS.find((x) => x.id === screen)?.label}`}>
                 {(LAYOUT_BLOCKS[screen] ?? []).map(([id, label]) => (
@@ -1566,7 +1811,7 @@ const dieMock = (value: number, size: number) => {
                         aria-label={`Voltar o bloco ${label} ao lugar e tamanho padrão`}
                         onClick={() => {
                           setBlock(screen, selected, { x: 0, y: 0, sx: 1, sy: 1 });
-                          setMsg(`🧩 Bloco "${label}" de volta ao padrão nesta etapa. Toque em 💾 Salvar layout para valer no jogo.`);
+                          setMsg(`🧩 Bloco "${label}" de volta ao padrão nesta etapa. Toque em 💾 Salvar para valer no jogo.`);
                         }}>
                         ↩️ Bloco no padrão
                       </button>
@@ -1576,7 +1821,7 @@ const dieMock = (value: number, size: number) => {
                           const reset: S = {};
                           for (const [id] of LAYOUT_BLOCKS[screen] ?? []) reset[id] = { x: 0, y: 0, sx: 1, sy: 1 };
                           set({ blocks: { ...cfg.blocks, [screen]: reset } });
-                          setMsg("🧩 Blocos desta etapa de volta ao padrão. Toque em 💾 Salvar layout para valer no jogo.");
+                          setMsg("🧩 Blocos desta etapa de volta ao padrão. Toque em 💾 Salvar para valer no jogo.");
                         }}>
                         ↩️ Etapa no padrão
                       </button>
@@ -1719,7 +1964,7 @@ const dieMock = (value: number, size: number) => {
                 <button type="button" disabled={!cfg.houses}
                   onClick={() => {
                     setHouseHistory((prev) => [...prev.slice(-29), houses]);
-                    setHouseMsg("Casas de volta ao desenho padrão. Toque em Salvar layout para valer no jogo.");
+                    setHouseMsg("Casas de volta ao desenho padrão. Toque em 💾 Salvar para valer no jogo.");
                     set({ houses: null });
                   }}
                   className="layout-editor-btn layout-editor-btn-ghost">🏠 Casas do desenho padrão</button>
@@ -1727,7 +1972,7 @@ const dieMock = (value: number, size: number) => {
               <p className="layout-editor-note">
                 Cada cômodo guarda pelo menos 1 casa ligada, para prova e peão sempre terem onde pisar.
                 Pode deixar poucos quadrados: onde faltar ligação entre cômodos vizinhos, o jogo põe só as casas de passagem (↔) do caminho mais curto — nenhuma casa fica ilhada.
-                Depois de mexer, toque em <strong>💾 Salvar layout</strong> lá em cima.
+                Depois de mexer, toque em <strong>💾 Salvar</strong> lá em cima.
               </p>
             </div>
           )}
@@ -1761,7 +2006,7 @@ const dieMock = (value: number, size: number) => {
                           roomHistoryAt.current = Date.now();
                         }}
                         onChange={(e) => updateRoom(selRoom, { name: e.target.value },
-                          "Nome ajustado. Toque em Salvar layout para valer no jogo.", false)} />
+                          "Nome ajustado. Toque em 💾 Salvar para valer no jogo.", false)} />
                     </label>
                     <p className="layout-editor-note">
                       Posição: coluna {Math.round(d.x) + 1}, linha {Math.round(d.y) + 1} · tamanho {d.w} × {d.h} casas
@@ -1811,13 +2056,13 @@ const dieMock = (value: number, size: number) => {
                   }}
                   className="layout-editor-btn layout-editor-btn-ghost">↩️ Desfazer cômodo</button>
                 <button type="button" disabled={!cfg.rooms}
-                  onClick={() => applyRooms(null, "Cômodos de volta à arte deitada. Toque em Salvar layout para valer no jogo.")}
+                  onClick={() => applyRooms(null, "Cômodos de volta à arte deitada. Toque em 💾 Salvar para valer no jogo.")}
                   className="layout-editor-btn layout-editor-btn-ghost">🚪 Cômodos da arte</button>
               </div>
               <p className="layout-editor-note">
                 Cômodo removido sai do desenho, das provas, do crime e do caminho das casas.
                 A casa guarda pelo menos 4 cômodos de pé. Depois de mexer, toque em
-                <strong> 💾 Salvar layout</strong> lá em cima — vale para todos os jogadores e para a TV.
+                <strong> 💾 Salvar</strong> lá em cima — vale para todos os jogadores e para a TV.
               </p>
             </div>
           )}
@@ -1883,6 +2128,21 @@ const dieMock = (value: number, size: number) => {
           {msg && <p role="status" className="layout-editor-msg">{msg}</p>}
         </aside>
         <div ref={previewRef} className="layout-editor-preview" aria-label={`Prévia ao vivo: ${SCREENS.find((s) => s.id === screen)?.label}`}>
+          {simOn && (
+            <div className="layout-editor-simbar" role="status" aria-label={`Simulando ${SCREENS.find((s) => s.id === screen)?.label}: ${simSteps[simStep] ?? ""}`}>
+              <strong>▶️ Simulando {SCREENS.find((s) => s.id === screen)?.label}</strong>
+              <span key={simStep} className="layout-editor-simstep">
+                Passo {simStep + 1}/{simSteps.length}: {simSteps[simStep]}
+              </span>
+              <span className="layout-editor-simhint">arraste os blocos e puxe o canto ⤡ aqui mesmo, durante a cena</span>
+              <button type="button" onClick={() => setSimStep(0)}
+                aria-label="Reiniciar a simulação desta etapa"
+                className="layout-editor-screen-btn">↩️ Reiniciar</button>
+              <button type="button" onClick={() => setSimOn(false)}
+                aria-label="Parar a simulação e voltar aos controles"
+                className="layout-editor-screen-btn is-on">⏹️ Parar</button>
+            </div>
+          )}
           {previews[screen]}
           <canvas ref={canvasRef} role="img" aria-label="Anotações desenhadas sobre a prévia"
             onPointerDown={brushOn ? brushDown : undefined}
