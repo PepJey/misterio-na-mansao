@@ -240,12 +240,12 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
 
   // Robôs com ritmo (Yuri: na vez de outro jogador a câmera foca
   // nele e acompanha para onde ele vai): um passo de robô a cada
-  // ~1,3s, publicando a cada passo, para todo mundo ver o peão
+  // ~1,9s, publicando a cada passo, para todo mundo ver o peão
   // andando casa a casa em vez de a rodada inteira acontecer num
   // piscar atrás da cena dos dados. Mesma trava anti-loop do
   // runBots: assinatura parada 8 vezes ou 300 passos, para.
   let botTimer: ReturnType<typeof setTimeout> | null = null;
-  let nextBotDelay = 1300;
+  let nextBotDelay = 1900;
   // Carta limpa na tela antes do rebate (Yuri): o robô só rebate
   // depois que a carta jogada foi vista e explicada — aí as duas
   // aparecem lado a lado. Mesmo tempo da cena da carta na tela.
@@ -279,9 +279,9 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     scheduledRebateSeq = rebateSeq;
     scheduledCardSeq = cardSeq;
     const delay = hostSt.rebate || freshCard ? Math.max(nextBotDelay, rebateDelay())
-      : hostSt.turnStep === "encontro" ? Math.max(nextBotDelay, 5400)
+      : hostSt.turnStep === "encontro" ? Math.max(nextBotDelay, 6400)
       : nextBotDelay;
-    nextBotDelay = 1300;
+    nextBotDelay = 1900;
     botTimer = setTimeout(() => {
       botTimer = null;
       if (!session || session.role !== "host" || !hostSt) return;
@@ -305,16 +305,16 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
         // terminar também — nada de dado por cima de dado.
         const pistaNova = (hostSt.lastDice?.seq ?? 0) !== prevDiceSeq
           && hostSt.lastDice?.kind === "pista";
-        nextBotDelay = pistaNova ? 9800 : 5400;
+        nextBotDelay = pistaNova ? 9800 : 6400;
       } else if ((hostSt.lastScene?.seq ?? 0) !== prevSceneSeq && hostSt.lastScene?.cards?.length) {
         // Carta do robô limpa na tela (ou rebate lado a lado)
         // antes do próximo passo.
         nextBotDelay = rebateDelay();
       } else if ((hostSt.lastDice?.seq ?? 0) !== prevDiceSeq) {
         const kind = hostSt.lastDice?.kind;
-        nextBotDelay = kind === "pista" ? 5400 : kind === "movimento" ? 3700 : 4600;
+        nextBotDelay = kind === "pista" ? 6400 : kind === "movimento" ? 4600 : 5600;
       } else if ((hostSt.lastScene?.seq ?? 0) !== prevSceneSeq) {
-        nextBotDelay = 4600;
+        nextBotDelay = 5600;
       } else {
         const tiles = tilesFor(hostSt);
         let moved = 0;
@@ -324,7 +324,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
           if (from && to && from.id !== to.id)
             moved = Math.max(moved, Math.abs(from.c - to.c) + Math.abs(from.r - to.r));
         }
-        if (moved) nextBotDelay = Math.min(4600, 800 + moved * 430);
+        if (moved) nextBotDelay = Math.min(5600, 1000 + moved * 520);
       }
       botSteps += 1;
       const sig = [hostSt.phase, hostSt.turnStep, hostSt.currentId,

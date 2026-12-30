@@ -258,13 +258,16 @@ function connectAllComponents(
 // passagem entre cômodos vizinhos. Cômodo de pé sem nenhuma casa
 // ganha uma no centro, ligada ao caminho.
 export function connectHouses(
-  houses: { c: number; r: number; off?: boolean }[], defs: RoomDef[],
-): { c: number; r: number; off?: boolean }[] {
+  houses: { c: number; r: number; off?: boolean; gone?: boolean }[], defs: RoomDef[],
+): { c: number; r: number; off?: boolean; gone?: boolean }[] {
   const cells = new Map<string, PathCell>();
   const blocked = new Set<string>();
   for (const h of houses) {
     const room = roomOfCellInDefs(defs, h.c, h.r);
-    if (h.off || room < 0) { if (h.off) blocked.add(pathKey(h.c, h.r)); continue; }
+    // gone = casa removida pelo Yuri no editor (inclusive a verde
+    // de passagem ↔): não desenha, não pisa e a ligação automática
+    // nunca a recria — contorna por outro quadrado se precisar.
+    if (h.off || h.gone || room < 0) { if (h.off || h.gone) blocked.add(pathKey(h.c, h.r)); continue; }
     cells.set(pathKey(h.c, h.r), { c: h.c, r: h.r, room });
   }
   defs.forEach((d, i) => {
@@ -276,7 +279,7 @@ export function connectHouses(
   });
   for (const [a, b] of neighborRoomPairs(defs)) addRoomSoleira(cells, defs, a, b, blocked, undefined, 4);
   connectAllComponents(cells, defs, blocked);
-  const own = new Set(houses.filter((h) => !h.off).map((h) => pathKey(h.c, h.r)));
+  const own = new Set(houses.filter((h) => !h.off && !h.gone).map((h) => pathKey(h.c, h.r)));
   const added = [...cells.values()]
     .filter((c) => !own.has(pathKey(c.c, c.r)))
     .map((c) => ({ c: c.c, r: c.r }));
@@ -391,7 +394,7 @@ export const TILES: Tile[] = buildTiles(DEFAULT_ROOM_DEFS);
 // jogadores e TV veem o mesmo campo, e o peão anda só pelas casas
 // ligadas, casa encostada em casa. Casa em área de cômodo
 // removido fica desligada: ninguém pisa onde o cômodo saiu.
-export type HouseCell = { c: number; r: number; off?: boolean };
+export type HouseCell = { c: number; r: number; off?: boolean; gone?: boolean };
 export function normalizeHouses(raw: S, defs: RoomDef[] = DEFAULT_ROOM_DEFS): HouseCell[] | null {
   if (!Array.isArray(raw) || raw.length < 12 || raw.length > BOARD_COLS * BOARD_ROWS) return null;
   const seen = new Set<string>();
@@ -403,18 +406,19 @@ export function normalizeHouses(raw: S, defs: RoomDef[] = DEFAULT_ROOM_DEFS): Ho
     const key = `${c},${r}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    houses.push(h?.off ? { c, r, off: true } : { c, r });
+    houses.push(h?.gone ? { c, r, gone: true } : h?.off ? { c, r, off: true } : { c, r });
   }
   // Precisa sobrar caminho de verdade: pelo menos 12 casas ligadas
   // dentro de cômodos de pé, senão volta às casas do desenho.
-  const onCount = houses.filter((h) => !h.off && roomOfCellInDefs(defs, h.c, h.r) >= 0).length;
+  const onCount = houses.filter((h) => !h.off && !h.gone && roomOfCellInDefs(defs, h.c, h.r) >= 0).length;
   if (houses.length < 12 || onCount < 12) return null;
   // Casas dele, poucas como ele deixou, + só as soleiras que
   // faltam: caminho todo ligado, passagem entre vizinhos.
   return connectHouses(houses, defs);
 }
 export function tilesFromHouses(houses: HouseCell[], defs: RoomDef[] = DEFAULT_ROOM_DEFS): Tile[] {
-  return houses.map((h, id) => {
+  // Casa removida (gone) não vira quadrado nenhum no campo.
+  return houses.filter((h) => !h.gone).map((h, id) => {
     const room = roomOfCellInDefs(defs, h.c, h.r);
     return {
       id, c: h.c, r: h.r, room: room >= 0 ? room : 4,
@@ -1123,13 +1127,15 @@ export function detectiveQuestion(st: S, target: S): string {
   };
   return `${question} ${pressure[canonical] ?? "Olhe nos meus olhos e responda."}`;
 }
-// Who still sits for interrogation this round: every suspect, one by
-// one — except the interrogator, whoever is jailed, and the suspended
-// Detective (out of the game for two rounds, he interrogates nobody
-// and is interrogated by nobody).
+// Quem senta para a investigação/interrogação nesta rodada: todos
+// os suspeitos, um por um — INCLUSIVE quem está preso (Yuri: preso
+// não teve a rodada dele na investigação com o Detetive; preso
+// perde a vez de andar, mas senta diante do Detetive, responde e
+// joga os dados como todo mundo). Fora só o interrogador e o
+// Detetive suspenso (fora do jogo por duas rodadas).
 function interrogationQueueFor(st: S): string[] {
   return seatingOrder(st, st.roundStarterId ?? st.starterId)
-    .filter((p: S) => p.cred !== null && p.cred !== undefined && p.id !== st.detectiveId && !p.jailed && p.id !== suspendedId(st))
+    .filter((p: S) => p.cred !== null && p.cred !== undefined && p.id !== st.detectiveId && p.id !== suspendedId(st))
     .map((p: S) => p.id);
 }
 function ensureInterrogationState(st: S) {
@@ -1140,6 +1146,22 @@ function ensureInterrogationState(st: S) {
   }
   if (!Array.isArray(st.interrogationQueue)) st.interrogationQueue = interrogationQueueFor(st);
   if (!Array.isArray(st.interrogatedIds)) st.interrogatedIds = [];
+  // Mesa que já estava na interrogação quando a correção entrou (ou
+  // alguém preso no meio dela): quem falta sentar entra na fila na
+  // hora — preso incluído, sem esperar a próxima rodada.
+  if (st.phase === "interrogacao") {
+    const sitting = st.interrogation?.targetId;
+    const missing = interrogationQueueFor(st).filter((id: string) =>
+      id !== sitting && !st.interrogationQueue.includes(id) && !st.interrogatedIds.includes(id));
+    if (missing.length) {
+      st.interrogationQueue.push(...missing);
+      const jailedNames = missing
+        .map((id: string) => st.players.find((x: S) => x.id === id))
+        .filter((x: S) => x?.jailed).map((x: S) => x.name);
+      if (jailedNames.length)
+        log(st, `⛓️ ${jailedNames.join(", ")} está preso, mas senta para a investigação com o Detetive nesta rodada — preso também é interrogado.`, "event");
+    }
+  }
 }
 function newProof(st: S, def: string, room: number, original: boolean, behindDoor?: string) {
   const proof = { id: uid(), def, room, status: "hidden", holder: null, behindDoor: behindDoor ?? null, found: false, original, deliveredOnce: false };
@@ -1408,7 +1430,9 @@ function advanceTurn(st: S, first = false) {
     st.moveRoll = null;
     st.encounterWith = null; st.encounterChoices = null; st.encounterInfo = null; st.pendingEntry = false;
     pruneEncounterPairs(st);
-    openIntervention(st, `antes da vez de ${p.name} continuar`);
+    // Sem pausa perguntando (Yuri, 29/12): o botão "Você quer
+    // intervir?" fica na tela e cada um aperta na hora que quiser;
+    // a vez anda sem parar para perguntar para todo mundo.
     return;
   }
   st.currentId = null;
@@ -1435,7 +1459,7 @@ function beginInterrogation(st: S) {
     endRound(st);
     return;
   }
-  log(st, `🕵️ Interrogação: ${det?.name}${falseDet ? ` (${det?.personality}), o falso Detetive` : ", o Detetive"}, interroga um por um — ${st.interrogationQueue.length} jogador(es). Para cada um, puxa uma carta do topo do baralho do Detetive embaralhado e faz a pergunta olhando nos olhos.`, "event");
+  log(st, `🕵️ Interrogação: ${det?.name}${falseDet ? ` (${det?.personality}), o falso Detetive` : ", o Detetive"}, interroga um por um — ${st.interrogationQueue.length} jogador(es). Para cada um, puxa uma carta do topo do baralho do Detetive embaralhado e faz a pergunta olhando nos olhos.${st.interrogationQueue.some((id: string) => st.players.find((x: S) => x.id === id)?.jailed) ? " Quem está preso também senta para a investigação." : ""}`, "event");
   addStoryScene(st, {
     title: "Acabou a brincadeira: roda de investigação",
     text: `A luminária acendeu sobre a mesa. ${det?.name}${falseDet ? `, ${det?.personality}, assumindo como falso Detetive,` : ", o Detetive,"} chamou um por um: ${st.interrogationQueue.map((id: string) => st.players.find((x: S) => x.id === id)?.name).filter(Boolean).join(", ")}. Para cada interrogado, uma carta verde nova do topo do baralho embaralhado — e uma pergunta olhando nos olhos.`,
@@ -2107,7 +2131,7 @@ function refreshEncounterAfterCard(st: S) {
 // Menos na investigação (a janela nunca abre lá). Quem pode
 // intervir responde usando a carta de Ação (1 por pessoa por
 // rodada) ou passando; quando todos responderam, o jogo continua.
-function openIntervention(st: S, reason: string) {
+export function openIntervention(st: S, reason: string) {
   if (st.intervention || st.phase === "interrogacao") return;
   if (st.phase === "turnos" && st.turnStep === "investigar") return;
   const waitingIds = st.players
@@ -2151,7 +2175,8 @@ function startEncounter(st: S, p: S, other: S, occupants: S[]) {
   st.encounterChoices = null;
   st.encounterInfo = { entrantId: p.id, withId: other.id, room: p.room, roomName: room, text };
   log(st, `⚔️ Encontro em ${room}: ${text}`);
-  openIntervention(st, `antes de rolar os dados do encontro em ${room}`);
+  // Sem pausa antes dos dados: quem quiser intervir aperta o botão
+  // na tela enquanto o encontro é explicado (o ritmo dá tempo).
 }
 function maybeEncounter(st: S, p: S, entered: boolean) {
   pruneEncounterPairs(st);
@@ -2540,7 +2565,13 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       const meta = ACTION_CARDS[card.def] as CardDef;
       const mode = a.mode === "resposta" || a.mode === "rebate" ? a.mode : "acao";
       if (mode !== "acao" && meta.kind !== "acao-resposta") return "Esta carta é só de Ação, não pode ser usada como Resposta nem para rebater.";
-      if (st.rebate && !(mode === "rebate" && st.rebate.toId === p.id))
+      // Intervenção na treta (Yuri): apertou intervir enquanto o
+      // outro lia a carta — a carta de quem interveio entra depois
+      // que ele falou e ANTES de o alvo responder/rebater. Só o
+      // alvo do rebate é que responde pelo rebate, não intervém.
+      const pendingRebate = st.rebate ? { ...st.rebate } : null;
+      const interveningBeforeReply = !!pendingRebate && mode === "acao" && p.id !== pendingRebate.toId;
+      if (st.rebate && !(mode === "rebate" && st.rebate.toId === p.id) && !interveningBeforeReply)
         return `Esperando ${playerById(st, st.rebate.toId)?.name ?? "o outro jogador"} rebater ou passar primeiro.`;
       const roleErr = canUseCard(st, p, card.def);
       if (roleErr) return roleErr;
@@ -2628,6 +2659,11 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
           { cards: [played], room: roomName(st, p.room), confronto,
             actors: alvoP && alvoP.id !== p.id ? [actorOf(p), actorOf(alvoP)] : undefined });
       }
+      if (interveningBeforeReply && pendingRebate) {
+        const firstBy = playerById(st, pendingRebate.fromId);
+        const replyBy = playerById(st, pendingRebate.toId);
+        log(st, `⚔️ ${p.name} interveio enquanto ${firstBy?.name ?? "o outro"} lia a carta ${pendingRebate.card?.name ?? ""}: a carta de ${p.name} (${meta.name}${alvoTexto}) entra agora, antes de ${replyBy?.name ?? "o outro"} responder. A história segue, carta usada em quem foi usada.`, "event");
+      }
       const cardResult = playActionCard(st, p, card.def, alvoP?.id, alvo2P?.id);
       if (cardResult.recorded) {
         const storyTarget = mode === "rebate" && !alvoP && rebateFirst ? playerById(st, rebateFirst.byId) : alvoP;
@@ -2648,6 +2684,23 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       if (confronto) {
         st.rebate = { seq: st.seq, fromId: p.id, toId: alvoP?.id ?? p.id, room: p.room, card: played };
         log(st, `⚔️ Confronto em ${roomName(st, p.room)}: ${alvoP?.name} pode rebater com uma carta de Resposta, ou passar.`, "event");
+      }
+      if (st.rebate) {
+        const replyTarget = playerById(st, st.rebate.toId);
+        if (replyTarget && (st.round <= (replyTarget.silencedUntil ?? -1) || replyTarget.jailed)) {
+          const firstCard = st.rebate.card;
+          st.rebate = null;
+          log(st, `🤐 ${replyTarget.name} ${replyTarget.jailed ? "foi preso" : "foi silenciado"} antes de responder à carta ${firstCard?.name ?? ""}: não pode falar nem rebater. O efeito vale nele e a história segue.`, "bad");
+          addStoryScene(st, {
+            title: `${replyTarget.name} não pôde responder`,
+            text: `A intervenção entrou antes da resposta e ${replyTarget.name}, ${replyTarget.personality ?? "o convidado"}, ficou ${replyTarget.jailed ? "preso" : "em Silêncio Forçado"} diante da mesa. A carta ${firstCard?.name ?? ""} de ${firstCard?.byName ?? ""} ficou valendo sem rebate.`,
+            outcome: `${replyTarget.name} não fala nem rebate nesta rodada.`,
+            room: roomName(st, replyTarget.room), mode: "sem-rebate", confronto: true,
+            actor: storyPerson(p, personalityLine(st, p, "carta")),
+            target: storyPerson(replyTarget, personalityLine(st, replyTarget, "alvo")),
+            prompt: `A mesa viu ${replyTarget.name} calado à força: quem aproveita o silêncio dele?`,
+          });
+        }
       }
       refreshEncounterAfterCard(st);
       if (st.intervention && mode === "acao")
@@ -2717,7 +2770,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       st.interrogatedIds.push(target.id);
       target.interrogateNext = false;
       const falseDet = st.detectiveId !== st.originalDetectiveId;
-      log(st, `🪑 ${target.name} (${target.personality}) sentou para o interrogatório em ${roomName(st, target.room)}. ${st.interrogatedIds.length} de ${st.interrogatedIds.length + st.interrogationQueue.length} interrogado(s) nesta rodada.`, "event");
+      log(st, `🪑 ${target.name} (${target.personality})${target.jailed ? " ⛓️ preso, mas senta para a investigação" : ""} sentou para o interrogatório em ${roomName(st, target.room)}. ${st.interrogatedIds.length} de ${st.interrogatedIds.length + st.interrogationQueue.length} interrogado(s) nesta rodada.`, "event");
       // One fresh card from the top of the shuffled Detective deck
       // for THIS player — flipped in front of the table and applied
       // to him. The Detective never chooses which card comes.

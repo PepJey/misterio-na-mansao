@@ -3467,3 +3467,352 @@ html, body, .stage, .stage * {
   white-space: normal; overflow: hidden; text-overflow: clip;
   overflow-wrap: anywhere;
 }
+
+/* ================================================================
+   29/12 — quatro pedidos do Yuri:
+   1) preso senta na investigação (motor);
+   2) carta de Evento lida em voz alta + botão 🔊 Ouvir o Evento;
+   3) INTERVIR grande no meio, piscando, durante a treta;
+   4) PRÉVIA das bolinhas dos personagens com o número da
+      credibilidade, do lado do painel verde (acima dele na
+      coluna direita do palco = ao lado dele no telefone deitado),
+      com Gostei / Não deixar — definitivo só com o toque dele.
+   Medidas do palco 1280x720 (no telefone escala ~0,55).
+   ================================================================ */
+
+/* ---- Bolinhas de credibilidade (prévia) ---- */
+.area-cardfull {
+  display: flex; flex-direction: column; gap: .45rem;
+  min-height: 0;
+}
+.cred-balls-slot { flex: 0 0 auto; min-width: 0; }
+.cardfull-slot { flex: 1 1 auto; min-height: 0; display: flex; }
+.cardfull-slot .card-full-panel { flex: 1; min-height: 0; height: auto; }
+.cred-balls {
+  border: 2px solid rgba(201,162,39,.55);
+  border-radius: 1rem;
+  background: linear-gradient(to bottom, rgba(36,26,8,.92), rgba(16,11,4,.94));
+  padding: .45rem .55rem .55rem;
+  box-shadow: 0 10px 24px rgba(0,0,0,.45);
+}
+.cred-balls-preview {
+  border-style: dashed;
+  border-color: #ffd94d;
+  box-shadow: 0 0 0 3px rgba(255,217,77,.18), 0 10px 24px rgba(0,0,0,.45);
+}
+.cred-balls-title {
+  margin: 0 0 .35rem;
+  display: flex; align-items: center; gap: .5rem; flex-wrap: wrap;
+  font-family: var(--font-display); font-weight: 900;
+  font-size: 15px; letter-spacing: .14em; color: #ffd94d; line-height: 1.1;
+}
+.cred-balls-badge {
+  font-size: 12.5px; letter-spacing: .06em;
+  background: #ffd94d; color: #241a08;
+  border-radius: 9999px; padding: 2px 10px;
+}
+.cred-balls-row {
+  list-style: none; margin: 0; padding: 0;
+  display: flex; gap: .4rem; align-items: flex-start;
+}
+.cred-ball {
+  flex: 1 1 0; min-width: 0; max-width: 78px;
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  text-align: center;
+}
+.cred-ball-face {
+  position: relative; display: block;
+  width: 100%; max-width: 64px; aspect-ratio: 1;
+  border: 3px solid var(--accent); border-radius: 50%;
+  background: radial-gradient(circle at 50% 35%, #2c2110, #120b05 78%);
+  box-shadow: 0 6px 16px rgba(0,0,0,.55);
+}
+.cred-ball-face .character-face {
+  width: 100% !important; height: 100% !important;
+  border-radius: 50%;
+}
+.cred-ball-face .character-mood-badge { display: none; }
+.cred-ball-num {
+  position: absolute; right: -7px; bottom: -7px; z-index: 2;
+  min-width: 30px; height: 30px; padding: 0 5px;
+  display: grid; place-items: center;
+  border-radius: 9999px;
+  background: linear-gradient(to bottom, #f0c94a, #b8860b);
+  border: 2.5px solid #fff3cf;
+  color: #241a08;
+  font-family: var(--font-display); font-weight: 900; font-size: 19px; line-height: 1;
+  box-shadow: 0 4px 12px rgba(0,0,0,.6);
+}
+.cred-ball-num-lowest {
+  background: linear-gradient(to bottom, #e0524a, #9e2b25);
+  border-color: #ffd9d2; color: #fff;
+}
+.cred-ball-jailed {
+  position: absolute; left: -6px; top: -8px; z-index: 2;
+  font-size: 17px; filter: drop-shadow(0 2px 3px rgba(0,0,0,.8));
+}
+.cred-ball-name {
+  max-width: 100%;
+  font-family: var(--font-display); font-weight: 900; font-size: 14.5px; line-height: 1.12;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cred-ball-lowest .cred-ball-face {
+  box-shadow: 0 0 0 3px rgba(224,82,74,.55), 0 6px 16px rgba(0,0,0,.55);
+}
+.cred-ball-actor .cred-ball-face {
+  box-shadow: 0 0 0 3px rgba(255,217,77,.85), 0 6px 16px rgba(0,0,0,.55);
+  animation: cred-ball-actor-pulse 1.1s ease-in-out infinite alternate;
+}
+@keyframes cred-ball-actor-pulse {
+  from { filter: brightness(1); }
+  to { filter: brightness(1.18); }
+}
+/* Mesa cheia (6+): bolinha menor, nome some, número continua. */
+.cred-balls-many .cred-ball-name { display: none; }
+.cred-balls-many .cred-ball-num {
+  min-width: 24px; height: 24px; font-size: 15.5px; right: -5px; bottom: -5px;
+}
+.cred-balls-actions {
+  display: flex; gap: .5rem; margin-top: .5rem;
+}
+.cred-balls-approve, .cred-balls-reject {
+  flex: 1; min-height: 52px; cursor: pointer;
+  border-radius: .85rem; padding: .45rem .5rem;
+  font-family: var(--font-display); font-weight: 900; font-size: 17px; line-height: 1.15;
+}
+.cred-balls-approve {
+  border: 3px solid #7be495;
+  background: linear-gradient(to bottom, #2e9e5b, #17653a); color: #fff;
+  box-shadow: 0 8px 20px rgba(0,0,0,.5);
+}
+.cred-balls-reject {
+  flex: 0 0 34%;
+  border: 2px solid var(--border);
+  background: rgba(0,0,0,.35); color: var(--dim);
+}
+.cred-balls-approve:active, .cred-balls-reject:active { transform: scale(.98); }
+@media (prefers-reduced-motion: reduce) {
+  .cred-ball-actor .cred-ball-face { animation: none; }
+}
+
+/* ---- INTERVIR grande piscando no meio da treta ---- */
+.front-cta-btn-blink {
+  border-color: #fff3cf;
+  background: linear-gradient(to bottom, #ffe066, #e8a90c);
+  font-size: 46px; min-height: 122px;
+  animation: intervir-blink .55s ease-in-out infinite alternate;
+}
+@keyframes intervir-blink {
+  /* Só brilho e halo, sem mudar de tamanho: o toque firma. */
+  from {
+    filter: brightness(1);
+    box-shadow: 0 12px 34px rgba(0,0,0,.7), 0 0 0 4px rgba(255,217,77,.35), 0 0 18px rgba(255,217,77,.45);
+  }
+  to {
+    filter: brightness(1.22);
+    box-shadow: 0 12px 34px rgba(0,0,0,.7), 0 0 0 7px rgba(255,217,77,.65), 0 0 44px rgba(255,217,77,.9);
+  }
+}
+.card-full-intervening {
+  border-color: #ffd94d !important;
+  box-shadow: 0 0 0 4px rgba(255,217,77,.45), 0 0 34px rgba(255,217,77,.35), 0 10px 24px rgba(0,0,0,.45) !important;
+  animation: intervir-panel-pulse .7s ease-in-out infinite alternate;
+}
+@keyframes intervir-panel-pulse {
+  from { filter: brightness(1); }
+  to { filter: brightness(1.1); }
+}
+.card-full-intervene-hint {
+  margin: 0; text-align: center;
+  background: rgba(36,26,8,.92); color: #ffe9a8;
+  border: 2px solid #ffd94d; border-radius: .8rem;
+  padding: .45rem .6rem; font-size: 16.5px; line-height: 1.3;
+}
+.card-full-back-pause {
+  display: inline-block; margin-left: .5rem; cursor: pointer;
+  color: #ffd94d; font-weight: 900; text-decoration: underline;
+  text-underline-offset: 3px; background: none; border: 0; font-size: inherit;
+}
+.card-full-use-blink {
+  animation: intervir-blink .55s ease-in-out infinite alternate;
+  border: 3px solid #fff3cf;
+}
+.rebate-blink-btn {
+  animation: intervir-blink .55s ease-in-out infinite alternate;
+}
+.rebate-blink-btn:disabled { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .front-cta-btn-blink, .card-full-intervening,
+  .card-full-use-blink, .rebate-blink-btn { animation: none; }
+}
+
+/* ---- Ouvir o Evento lido em voz alta ---- */
+.card-scene-listen {
+  min-height: 60px; cursor: pointer;
+  padding: .55rem 1.6rem; border-radius: 9999px;
+  border: 3px solid #ffd94d;
+  background: rgba(36,26,8,.95); color: #ffe9a8;
+  font-family: var(--font-display); font-weight: 900; font-size: 22px;
+  box-shadow: 0 8px 22px rgba(0,0,0,.5);
+  animation: scene-btn-in .5s ease-out both;
+}
+.card-scene-listen.is-reading {
+  background: linear-gradient(to bottom, #f0c94a, #b8860b); color: #241a08;
+  animation: intervir-blink .7s ease-in-out infinite alternate;
+}
+.stage .card-scene-actions { flex-wrap: wrap; }
+@media (prefers-reduced-motion: reduce) {
+  .card-scene-listen, .card-scene-listen.is-reading { animation: none; }
+}
+
+/* ---- Evento: prosseguindo em 2s depois da leitura ---- */
+.card-scene-ok-proceeding {
+  animation: intervir-blink .55s ease-in-out infinite alternate;
+}
+@media (prefers-reduced-motion: reduce) {
+  .card-scene-ok-proceeding { animation: none; }
+}
+
+/* ---- Credibilidade no meu personagem + delta grande ---- */
+.bottom-character-portrait { position: relative; }
+.my-cred-badge {
+  position: absolute; right: -14px; bottom: -8px; z-index: 35;
+  min-width: 58px; height: 42px; padding: 0 10px;
+  display: grid; place-items: center;
+  border-radius: 9999px;
+  background: linear-gradient(to bottom, #f0c94a, #b8860b);
+  border: 3px solid #fff3cf; color: #241a08;
+  font-family: var(--font-display); font-weight: 900; font-size: 24px; line-height: 1;
+  box-shadow: 0 8px 22px rgba(0,0,0,.65);
+  pointer-events: none;
+}
+.cred-splash {
+  position: fixed; inset: 0; z-index: 60;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 6px; pointer-events: none; text-align: center;
+  animation: cred-splash-in 2.6s ease-out both;
+}
+.cred-splash-delta {
+  font-family: var(--font-display); font-weight: 900; font-size: 150px; line-height: 1;
+  text-shadow: 0 10px 34px rgba(0,0,0,.85), 0 0 54px rgba(0,0,0,.55);
+}
+.cred-splash-up .cred-splash-delta { color: #4ade80; }
+.cred-splash-down .cred-splash-delta { color: #ff6b5e; }
+.cred-splash-sub {
+  font-family: var(--font-display); font-weight: 900; font-size: 30px; color: #f3e5c3;
+  background: rgba(16,11,4,.88); border: 2px solid rgba(255,217,77,.6);
+  border-radius: 9999px; padding: 8px 26px;
+  box-shadow: 0 10px 30px rgba(0,0,0,.7);
+}
+@keyframes cred-splash-in {
+  0% { opacity: 0; transform: scale(.6) translateY(30px); }
+  14% { opacity: 1; transform: scale(1.08) translateY(0); }
+  24% { transform: scale(1); }
+  78% { opacity: 1; }
+  100% { opacity: 0; transform: scale(1.04) translateY(-18px); }
+}
+.cred-ball-delta {
+  position: absolute; right: -9px; top: -11px; z-index: 3;
+  min-width: 34px; height: 30px; padding: 0 6px;
+  display: grid; place-items: center; border-radius: 9999px;
+  font-family: var(--font-display); font-weight: 900; font-size: 18px; line-height: 1;
+  border: 2.5px solid #fff; box-shadow: 0 5px 14px rgba(0,0,0,.65);
+  animation: cred-ball-delta-pop .45s cubic-bezier(.2,1.6,.4,1) both;
+}
+.cred-ball-delta-up { background: #2e9e5b; color: #fff; }
+.cred-ball-delta-down { background: #c0392b; color: #fff; }
+@keyframes cred-ball-delta-pop {
+  from { opacity: 0; transform: scale(.4) translateY(8px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cred-splash, .cred-ball-delta { animation: none; }
+}
+
+/* ---- Acontecendo agora + transições mais suaves ---- */
+.area-board { position: relative; }
+.happening-now {
+  position: absolute; left: .55rem; bottom: .55rem; z-index: 18;
+  max-width: min(640px, 63%);
+  text-align: left; cursor: pointer;
+  border: 2px solid rgba(201,162,39,.65);
+  border-left: 8px solid #c9a227;
+  border-radius: 1rem;
+  background: linear-gradient(to right, rgba(16,11,4,.94), rgba(16,11,4,.82));
+  color: var(--text);
+  padding: .5rem .8rem .55rem .6rem;
+  box-shadow: 0 14px 36px rgba(0,0,0,.65);
+  backdrop-filter: blur(3px);
+}
+.happening-now-inner {
+  display: flex; align-items: center; gap: .65rem; min-width: 0;
+  animation: happening-slide .55s cubic-bezier(.2,1.2,.3,1) both;
+}
+@keyframes happening-slide {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: none; }
+}
+.happening-now-face {
+  flex: 0 0 auto; display: block; width: 56px; height: 56px;
+  border: 3px solid var(--accent); border-radius: 50%; overflow: hidden;
+  background: radial-gradient(circle at 50% 35%, #2c2110, #120b05 78%);
+  box-shadow: 0 6px 18px rgba(0,0,0,.6);
+}
+.happening-now-face .character-face { width: 100% !important; height: 100% !important; }
+.happening-now-face .character-mood-badge { display: none; }
+.happening-now-text {
+  display: flex; flex-direction: column; gap: 1px; min-width: 0; line-height: 1.22;
+}
+.happening-now-kicker {
+  font-family: var(--font-display); font-weight: 900; font-size: 12.5px;
+  letter-spacing: .14em; color: #ffd94d; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.happening-now-actor {
+  font-family: var(--font-display); font-weight: 900; font-size: 21px; line-height: 1.15;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.happening-now-next { color: var(--dim); font-size: 16px; }
+.happening-now-latest {
+  font-size: 16.5px; color: #efe3c8;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.happening-now:active { transform: scale(.99); }
+.instruction-box { transition: background-color .6s ease, border-color .6s ease; }
+.cred-ball-face { transition: box-shadow .5s ease, border-color .5s ease; }
+.cred-balls { transition: border-color .5s ease, box-shadow .5s ease; }
+@media (prefers-reduced-motion: reduce) {
+  .happening-now-inner { animation: none; }
+  .instruction-box, .cred-ball-face, .cred-balls { transition: none; }
+}
+
+/* ---- Botão "Você quer intervir?" na tela, sem pausa ---- */
+.intervene-float {
+  position: fixed; left: 50%; bottom: 16px; z-index: 46;
+  transform: translateX(-50%);
+  display: flex; align-items: center; gap: 12px;
+  animation: happening-slide .45s cubic-bezier(.2,1.2,.3,1) both;
+}
+.intervene-float-btn {
+  min-height: 92px; cursor: pointer;
+  padding: 16px 40px; border-radius: 24px;
+  border: 4px solid #fff3cf;
+  background: linear-gradient(to bottom, #ffe066, #e8a90c);
+  color: #241a08;
+  font-family: var(--font-display); font-weight: 900; font-size: 36px; line-height: 1.12;
+  animation: intervir-blink .55s ease-in-out infinite alternate;
+}
+.intervene-float-btn:disabled { opacity: .55; animation: none; cursor: wait; }
+.intervene-float-pass, .intervene-float-dismiss {
+  min-height: 64px; cursor: pointer;
+  padding: 10px 22px; border-radius: 9999px;
+  border: 2px solid rgba(255,217,77,.7);
+  background: rgba(16,11,4,.92); color: #f3e5c3;
+  font-family: var(--font-display); font-weight: 900; font-size: 21px;
+  box-shadow: 0 10px 28px rgba(0,0,0,.65);
+}
+.intervene-float-dismiss { color: var(--dim); border-color: var(--border); }
+@media (prefers-reduced-motion: reduce) {
+  .intervene-float, .intervene-float-btn { animation: none; }
+}

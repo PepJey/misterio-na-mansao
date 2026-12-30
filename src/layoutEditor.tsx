@@ -124,7 +124,8 @@ export const LAYOUT_BLOCKS: Record<string, [string, string][]> = {
     ["header", "Cabeçalho e botões"], ["board", "Mapa"],
     ["action", "Ação da vez"], ["credibilidade", "Credibilidade"],
     ["bottom", "Provas e minhas cartas"], ["personagem", "Personagem no canto"],
-    ["cardfull", "Carta inteira"], ["frente", "Ação no meio da tela"],
+    ["cardfull", "Carta inteira"], ["bolinhas", "Bolinhas de credibilidade (prévia)"],
+    ["frente", "Ação no meio da tela"],
   ],
   inicial: [
     ["arte", "Arte e título"], ["formulario", "Nome e criar mesa"],
@@ -216,7 +217,7 @@ function normalizeHousesLayout(raw: S): S[] | null {
     const key = `${c},${r}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    houses.push(h?.off ? { c, r, off: true } : { c, r });
+    houses.push(h?.gone ? { c, r, gone: true } : h?.off ? { c, r, off: true } : { c, r });
   }
   return houses.length >= 12 ? houses : null;
 }
@@ -653,7 +654,19 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
     return room >= 0 ? (roomDefs[room]?.name ?? ROOM_NAMES[room]) : "vão sem cômodo";
   };
   const onInRoom = (list: S[], room: number) =>
-    list.filter((h: S) => !h.off && roomOfCell(h.c, h.r, roomDefs) === room).length;
+    list.filter((h: S) => !h.off && !h.gone && roomOfCell(h.c, h.r, roomDefs) === room).length;
+  // Casa que se vê no quadrado: removida (gone) é quadrado vazio.
+  const visibleHouseAt = (c: number, r: number) => {
+    const h = houseAt(c, r);
+    return h && !h.gone ? h : undefined;
+  };
+  // Casa verde de passagem (↔): quem cria é a ligação automática
+  // do caminho, não está na lista dele — por isso o Remover não
+  // funcionava nela. Ela também pode ser removida (vira gone e
+  // a ligação automática contorna, nunca a recria).
+  const isSoleiraAt = (c: number, r: number) =>
+    !!cfg.houses && !visibleHouseAt(c, r)
+    && connectHouses(houses, roomDefs).some((h: S) => h.c === c && h.r === r && !h.off && !h.gone);
   const applyHouses = (list: S[], msg: string) => {
     setHouseHistory((prev) => [...prev.slice(-29), houses]);
     setHouseMsg(msg);
@@ -661,28 +674,46 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
   };
   const houseTap = (c: number, r: number) => {
     const key = `${c},${r}`;
-    const house = houseAt(c, r);
+    const house = visibleHouseAt(c, r);
     const room = roomOfCell(c, r, roomDefs);
     const roomLabel = roomNameAt(c, r);
     if (houseTool === "adicionar") {
       if (room < 0) { setHouseMsg("Aí é vão sem cômodo (ou cômodo removido): casa aí não entra no caminho. Adicione dentro de um cômodo de pé."); return; }
-      if (house) { setHouseMsg(`Já tem uma casa aí, em ${roomLabel}.`); return; }
-      applyHouses([...houses, { c, r }], `Casa adicionada em ${roomLabel}. Toque em 💾 Salvar para valer no jogo.`);
+      if (house || isSoleiraAt(c, r)) { setHouseMsg(`Já tem uma casa aí, em ${roomLabel}.`); return; }
+      applyHouses(
+        [...houses.filter((h: S) => !(h.c === c && h.r === r)), { c, r }],
+        `Casa adicionada em ${roomLabel}. Toque em 💾 Salvar para valer no jogo.`);
       setSelHouse(key);
       return;
     }
     if (houseTool === "remover") {
-      if (!house) { setHouseMsg("Aí não tem casa para remover."); return; }
-      if (!house.off && onInRoom(houses, room) <= 1) {
+      const soleira = !house && isSoleiraAt(c, r);
+      if (!house && !soleira) { setHouseMsg("Aí não tem casa para remover."); return; }
+      // Última casa ligada do cômodo (contando as verdes de
+      // passagem) não sai: prova e peão precisam onde pisar.
+      const connected = cfg.houses ? connectHouses(houses, roomDefs) : houses;
+      if (!(house?.off) && onInRoom(connected, room) <= 1) {
         setHouseMsg(`Não dá para remover: é a última casa ligada de ${roomLabel}. Adicione outra casa no cômodo antes.`);
         return;
       }
-      applyHouses(houses.filter((h: S) => h !== house), `Casa removida de ${roomLabel}. Toque em 💾 Salvar para valer no jogo.`);
+      // Remover grava o quadrado como gone: a casa some e a
+      // ligação automática nunca a recria (nem verde ↔) — se
+      // precisar ligar o caminho, contorna por outro quadrado.
+      applyHouses(
+        [...houses.filter((h: S) => !(h.c === c && h.r === r)), { c, r, gone: true }],
+        soleira
+          ? `Casa verde de passagem (↔) removida de ${roomLabel} — ela não volta sozinha. Toque em 💾 Salvar para valer no jogo.`
+          : `Casa removida de ${roomLabel} — ela não volta sozinha. Toque em 💾 Salvar para valer no jogo.`);
       if (selHouse === key) setSelHouse("");
       return;
     }
     if (houseTool === "caminho") {
-      if (!house) { setHouseMsg("Aí não tem casa. Use Adicionar casa primeiro."); return; }
+      if (!house) {
+        setHouseMsg(isSoleiraAt(c, r)
+          ? "Essa é a casa verde de passagem (↔) que liga o caminho. Para tirar ela, use 🗑️ Remover casa."
+          : "Aí não tem casa. Use Adicionar casa primeiro.");
+        return;
+      }
       if (!house.off && onInRoom(houses, room) <= 1) {
         setHouseMsg(`Não dá para desligar: é a última casa ligada de ${roomLabel}.`);
         return;
@@ -702,12 +733,17 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
         : `Casa de ${roomLabel} pegada. Agora toque no quadrado vazio para onde ela vai — ou arraste.`);
       return;
     }
-    if (!selHouse) { setHouseMsg("Toque primeiro numa casa marrom para pegar e mover."); return; }
+    if (!selHouse) {
+      setHouseMsg(isSoleiraAt(c, r)
+        ? "Essa é a casa verde de passagem (↔): ela liga o caminho sozinha e não se move. Para tirar, use 🗑️ Remover casa."
+        : "Toque primeiro numa casa marrom para pegar e mover.");
+      return;
+    }
     const [sc = 0, sr = 0] = selHouse.split(",").map(Number);
     moveHouseTo(sc, sr, c, r);
   };
   const moveHouseTo = (sc: number, sr: number, c: number, r: number) => {
-    const moving = houseAt(sc, sr);
+    const moving = visibleHouseAt(sc, sr);
     if (!moving) { setSelHouse(""); return; }
     const room = roomOfCell(c, r, roomDefs);
     const fromRoom = roomOfCell(sc, sr, roomDefs);
@@ -716,7 +752,9 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
       setHouseMsg(`Não dá para tirar daí: é a última casa ligada de ${roomDefs[fromRoom]?.name}.`);
       return;
     }
-    const next = houses.map((h: S) => h === moving ? { c, r, ...(h.off ? { off: true } : {}) } : h);
+    const next = houses
+      .filter((h: S) => !(h.gone && h.c === c && h.r === r))
+      .map((h: S) => h === moving ? { c, r, ...(h.off ? { off: true } : {}) } : h);
     applyHouses(next, `Casa movida para ${roomDefs[room]?.name}. Toque em 💾 Salvar para valer no jogo.`);
     setSelHouse(`${c},${r}`);
   };
@@ -725,7 +763,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
     const [sc = 0, sr = 0] = selHouse.split(",").map(Number);
     const c = sc + dc, r = sr + dr;
     if (c < 0 || c > 23 || r < 0 || r > 14) { setHouseMsg("A casa já está na borda do campo."); return; }
-    if (houseAt(c, r)) { setHouseMsg("Já tem uma casa nesse quadrado."); return; }
+    if (visibleHouseAt(c, r) || isSoleiraAt(c, r)) { setHouseMsg("Já tem uma casa nesse quadrado."); return; }
     houseTap(c, r);
   };
   const houseDragRef = useRef<S>(null);
@@ -741,18 +779,19 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
     const r = Math.floor((ly / Math.max(h, 1)) * 15);
     return c >= 0 && c < 24 && r >= 0 && r < 15 ? { c, r } : null;
   };
-  const housesOn = houses.filter((h: S) => !h.off && roomOfCell(h.c, h.r, roomDefs) >= 0);
-  const housesOff = houses.length - housesOn.length;
+  const housesOn = houses.filter((h: S) => !h.off && !h.gone && roomOfCell(h.c, h.r, roomDefs) >= 0);
+  const housesOff = houses.filter((h: S) => h.off).length;
+  const housesGone = houses.filter((h: S) => h.gone).length;
   // Soleiras automáticas (Yuri: poucos quadrados, mas caminho
   // ligado): a prévia mostra as casas de passagem que o jogo
   // põe onde falta ligação entre cômodos vizinhos — o que ele
   // vê aqui é o campo que vale na partida.
   const connectedHouses: S[] = cfg.houses ? connectHouses(houses, roomDefs) : houses;
-  const ownHouseKeys = new Set(houses.filter((h: S) => !h.off).map((h: S) => `${h.c},${h.r}`));
+  const ownHouseKeys = new Set(houses.filter((h: S) => !h.off && !h.gone).map((h: S) => `${h.c},${h.r}`));
   const soleiraKeys = new Set(connectedHouses
-    .filter((h: S) => !h.off && !ownHouseKeys.has(`${h.c},${h.r}`))
+    .filter((h: S) => !h.off && !h.gone && !ownHouseKeys.has(`${h.c},${h.r}`))
     .map((h: S) => `${h.c},${h.r}`));
-  const houseTiles = connectedHouses.map((h: S) => {
+  const houseTiles = connectedHouses.filter((h: S) => !h.gone).map((h: S) => {
     const room = roomOfCell(h.c, h.r, roomDefs);
     return { c: h.c, r: h.r, room: Math.max(0, room), off: !!h.off || room < 0 };
   });
@@ -761,7 +800,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
       onPointerDown={(e) => {
         if (houseTool !== "mover") return;
         const cell = houseCellFromEvent(e, e.currentTarget as HTMLElement);
-        if (cell && houseAt(cell.c, cell.r)) houseDragRef.current = cell;
+        if (cell && visibleHouseAt(cell.c, cell.r)) houseDragRef.current = cell;
       }}
       onPointerUp={(e) => {
         const from = houseDragRef.current;
@@ -769,7 +808,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
         if (houseTool !== "mover" || !from) return;
         const cell = houseCellFromEvent(e, e.currentTarget as HTMLElement);
         if (!cell || (cell.c === from.c && cell.r === from.r)) return;
-        if (houseAt(cell.c, cell.r)) { setHouseMsg("Já tem uma casa nesse quadrado — solte num quadrado vazio."); return; }
+        if (visibleHouseAt(cell.c, cell.r) || isSoleiraAt(cell.c, cell.r)) { setHouseMsg("Já tem uma casa nesse quadrado — solte num quadrado vazio."); return; }
         houseDragDoneRef.current = Date.now();
         moveHouseTo(from.c, from.r, cell.c, cell.r);
       }}>
@@ -783,7 +822,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
       ))}
       <div className="house-editor-grid">
         {Array.from({ length: 15 }, (_, r) => Array.from({ length: 24 }, (_, c) => {
-          const house = houseAt(c, r);
+          const house = visibleHouseAt(c, r);
           const key = `${c},${r}`;
           const soleira = soleiraKeys.has(key);
           const roomLabel = roomNameAt(c, r);
@@ -1207,6 +1246,28 @@ const dieMock = (value: number, size: number) => {
         </div>
       </div>
       ), { gridArea: "bottom" })}
+      <div style={{ gridArea: "cardfull", display: "flex", flexDirection: "column", gap: 6, minHeight: 0 }}>
+      {stageBlock("partida", "bolinhas", (
+      <div style={{ border: "2px dashed #ffd94d", borderRadius: 14, background: "rgba(36,26,8,.92)", padding: "6px 8px 8px" }}>
+        <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(11), letterSpacing: 2, color: "#ffd94d" }}>
+          ⭐ CREDIBILIDADE <span style={{ background: "#ffd94d", color: "#241a08", borderRadius: 999, padding: "1px 8px", letterSpacing: 0 }}>PRÉVIA</span>
+        </p>
+        <div style={{ display: "flex", gap: 6, marginTop: 5 }}>
+          {[["Helena", 6, "#9e2b25"], ["Rafael", 4, "#3a6ea5"], ["Big3", 2, "#e0524a"]].map(([n, v, c]) => (
+            <span key={n as string} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 2, minWidth: 0 }}>
+              <span style={{ position: "relative", width: 46, height: 46, borderRadius: "50%", border: `3px solid ${c}`, background: "radial-gradient(circle at 50% 35%, #2c2110, #120b05 78%)", display: "grid", placeItems: "center", fontSize: 20 }}>🎭
+                <span style={{ position: "absolute", right: -6, bottom: -6, minWidth: 24, height: 24, borderRadius: 999, background: v === 2 ? "#9e2b25" : "linear-gradient(to bottom,#f0c94a,#b8860b)", color: v === 2 ? "#fff" : "#241a08", border: "2px solid #fff3cf", display: "grid", placeItems: "center", fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(13) }}>{v}</span>
+              </span>
+              <strong style={{ fontFamily: "var(--font-display)", fontSize: fs(11), color: c as string }}>{n}</strong>
+            </span>
+          ))}
+        </div>
+        <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+          <span style={{ flex: 1, textAlign: "center", background: "linear-gradient(to bottom,#2e9e5b,#17653a)", color: "#fff", border: "2px solid #7be495", borderRadius: 10, padding: "6px 4px", fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12) }}>✅ Gostei — deixar assim</span>
+          <span style={{ textAlign: "center", border: "2px solid var(--border)", color: "var(--dim)", borderRadius: 10, padding: "6px 10px", fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12) }}>✕ Não deixar</span>
+        </div>
+      </div>
+      ))}
       {stageBlock("partida", "cardfull", (
       <div style={{ display: "flex", alignItems: "center", gap: 4, background: "radial-gradient(120% 70% at 50% 0%, rgba(74,222,128,.28), transparent 60%), linear-gradient(to bottom,#17653a,#0d4023 55%,#082b17)", border: "2px solid #2fbf71", borderRadius: 16, padding: 8, boxShadow: "inset 0 1px 0 rgba(255,255,255,.18), 0 10px 24px rgba(0,0,0,.45)", minHeight: 0, height: "100%" }}>
         <span aria-hidden style={{ color: "#4ade80", fontSize: 30, fontWeight: 900 }}>‹</span>
@@ -1217,12 +1278,14 @@ const dieMock = (value: number, size: number) => {
         </div>
         <span aria-hidden style={{ color: "#4ade80", fontSize: 30, fontWeight: 900 }}>›</span>
       </div>
-      ), { gridArea: "cardfull" })}
+      ), { flex: "1 1 auto", minHeight: 0 })}
+      </div>
       {stageBlock("partida", "frente", (
         <div style={{ background: "var(--surface)", border: "2px solid var(--accent)", borderRadius: 16, padding: "24px 14px 10px", textAlign: "center", boxShadow: "0 14px 34px rgba(0,0,0,.55)" }}>
           <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(15) }}>⏸️ Pausa antes da vez de Yuri</p>
           <p style={{ fontSize: fs(12), color: "var(--dim)" }}>Alguém vai usar alguma carta?</p>
-          <span style={{ display: "inline-block", marginTop: 7, background: "var(--accent)", color: "var(--on-accent)", borderRadius: 999, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(13) }}>▶️ NÃO VOU INTERVIR — CONTINUAR</span>
+          <span style={{ display: "inline-block", marginTop: 7, background: "linear-gradient(to bottom,#ffe066,#e8a90c)", color: "#241a08", border: "3px solid #fff3cf", borderRadius: 16, padding: "10px 22px", fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(19), boxShadow: "0 0 26px rgba(255,217,77,.8)" }}>⚔️ INTERVIR</span>
+          <span style={{ display: "inline-block", marginTop: 7, marginLeft: 6, background: "var(--surface2)", color: "var(--dim)", borderRadius: 999, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12) }}>▶️ NÃO VOU INTERVIR</span>
         </div>
       ), { position: "absolute", left: "30%", top: "38%", width: 340, zIndex: 8 })}
     </div>
@@ -1942,12 +2005,13 @@ const dieMock = (value: number, size: number) => {
               <p className="layout-editor-note">
                 {houseTool === "mover" && "Arraste uma casa marrom para um quadrado vazio, ou toque nela e depois no destino. As setas movem a casa selecionada."}
                 {houseTool === "adicionar" && "Toque num quadrado vazio (com +) para criar uma casa nova ali."}
-                {houseTool === "remover" && "Toque numa casa para apagar ela do campo."}
+                {houseTool === "remover" && "Toque numa casa para apagar ela do campo — vale também nas verdes de passagem (↔): removida, ela não volta sozinha."}
                 {houseTool === "caminho" && "Toque numa casa para desligar o caminho (X vermelho: o peão não pisa nem atravessa). Toque de novo para ligar."}
               </p>
               <p className="layout-editor-note" role="status">
-                {houses.length} casas suas no campo · {housesOn.length} ligadas
+                {housesOn.length + housesOff} casas suas no campo · {housesOn.length} ligadas
                 {housesOff ? ` · ${housesOff} desligada(s)` : ""}
+                {housesGone ? ` · ${housesGone} removida(s)` : ""}
                 {soleiraKeys.size
                   ? ` · ✅ caminho ligado com ${soleiraKeys.size} casa(s) de passagem (↔) entre os cômodos: nenhuma casa ilhada, dá para andar pela mansão inteira.`
                   : " · ✅ caminho todo ligado, dá para andar pela mansão inteira."}
@@ -1971,7 +2035,7 @@ const dieMock = (value: number, size: number) => {
               </div>
               <p className="layout-editor-note">
                 Cada cômodo guarda pelo menos 1 casa ligada, para prova e peão sempre terem onde pisar.
-                Pode deixar poucos quadrados: onde faltar ligação entre cômodos vizinhos, o jogo põe só as casas de passagem (↔) do caminho mais curto — nenhuma casa fica ilhada.
+                Pode deixar poucos quadrados: onde faltar ligação entre cômodos vizinhos, o jogo põe só as casas de passagem (↔) do caminho mais curto — nenhuma casa fica ilhada. E casa removida (inclusive a verde ↔) nunca volta sozinha: se precisar ligar, o caminho contorna por outro quadrado.
                 Depois de mexer, toque em <strong>💾 Salvar</strong> lá em cima.
               </p>
             </div>

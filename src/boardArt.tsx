@@ -243,13 +243,16 @@ function connectAllComponents(
 // passagem entre cômodos vizinhos. Cômodo de pé sem nenhuma casa
 // ganha uma no centro, ligada ao caminho.
 export function connectHouses(
-  houses: { c: number; r: number; off?: boolean }[], defs: RoomDef[],
-): { c: number; r: number; off?: boolean }[] {
+  houses: { c: number; r: number; off?: boolean; gone?: boolean }[], defs: RoomDef[],
+): { c: number; r: number; off?: boolean; gone?: boolean }[] {
   const cells = new Map<string, PathCell>();
   const blocked = new Set<string>();
   for (const h of houses) {
     const room = roomOfCellInDefs(defs, h.c, h.r);
-    if (h.off || room < 0) { if (h.off) blocked.add(pathKey(h.c, h.r)); continue; }
+    // gone = casa removida pelo Yuri no editor (inclusive a verde
+    // de passagem ↔): não desenha, não pisa e a ligação automática
+    // nunca a recria — contorna por outro quadrado se precisar.
+    if (h.off || h.gone || room < 0) { if (h.off || h.gone) blocked.add(pathKey(h.c, h.r)); continue; }
     cells.set(pathKey(h.c, h.r), { c: h.c, r: h.r, room });
   }
   defs.forEach((d, i) => {
@@ -261,7 +264,7 @@ export function connectHouses(
   });
   for (const [a, b] of neighborRoomPairs(defs)) addRoomSoleira(cells, defs, a, b, blocked, undefined, 4);
   connectAllComponents(cells, defs, blocked);
-  const own = new Set(houses.filter((h) => !h.off).map((h) => pathKey(h.c, h.r)));
+  const own = new Set(houses.filter((h) => !h.off && !h.gone).map((h) => pathKey(h.c, h.r)));
   const added = [...cells.values()]
     .filter((c) => !own.has(pathKey(c.c, c.r)))
     .map((c) => ({ c: c.c, r: c.r }));
@@ -380,7 +383,7 @@ export function MansionBoardArt({
 }) {
   const defs = roomDefsOrDefault(rooms);
   const cells = tiles && tiles.length && typeof tiles[0]?.c === "number"
-    ? tiles.map((t: S) => ({ c: t.c as number, r: t.r as number, room: t.room as number, off: !!t.off }))
+    ? tiles.filter((t: S) => !t.gone).map((t: S) => ({ c: t.c as number, r: t.r as number, room: t.room as number, off: !!t.off }))
     : boardTileCells(defs).map((t) => ({ ...t, off: false }));
   // viewBox em px de casa: 100 por casa, folha 2400 x 1500.
   const cw = 100, ch = 100;
