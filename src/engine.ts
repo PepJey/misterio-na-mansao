@@ -517,7 +517,7 @@ const ACTION_CARDS: Record<string, CardDef> = {
   evidencia_clara: { name: "Evidência Clara", text: "Ganhe +3 de credibilidade e o jogador apontado perde 2.", kind: "acao-resposta", target: "outro", copies: 1 },
   manipulacao: { name: "Manipulação", text: "Você não ganha nem perde credibilidade nesta rodada.", kind: "acao-resposta", copies: 1 },
   substituicao: { name: "Substituição", text: "Troque de lugar (cômodo) com outro jogador.", kind: "acao", target: "outro", copies: 1 },
-  fuga: { name: "Fuga Estratégica", text: "Escape da situação: cancele silêncio e bloqueio sobre você. Não entra na biografia.", kind: "acao-resposta", copies: 3 },
+  fuga: { name: "Fuga Estratégica", text: "Carta de Ação: escape da situação e cancele silêncio e bloqueio sobre você. A fuga entra na história como cena de distração.", kind: "acao-resposta", copies: 3 },
   pistas_falsas: { name: "Pistas Falsas", text: "Plante pistas falsas: você perde 2 de credibilidade depois que a rodada acabar.", kind: "acao", copies: 2 },
   troca_lugares: { name: "Troca de Lugares", text: "Troque de cômodo com outro jogador.", kind: "acao-resposta", target: "outro", copies: 1 },
   silencio: { name: "Silêncio Forçado", text: "Um jogador fica sem falar por uma rodada (não vota nem responde).", kind: "acao-resposta", target: "outro", copies: 3 },
@@ -684,7 +684,9 @@ export const playerById = (st: S, id: string) => st.players.find((p: S) => p.id 
 // interpretam no próprio bate-papo, então a história continua sendo
 // RPG, não só um registro frio. Segredos continuam segredos: a cena
 // só conta o que a mesa já viu (nunca papel secreto nem prova
-// escondida), e a Fuga Estratégica continua fora da biografia.
+// escondida). Tudo entra na história, sem exceção (Yuri): até a
+// Fuga Estratégica, que é carta de Ação (não habilidade), entra
+// como cena gerada — distração na mesa, personagem aproveita e corre.
 export const PERSONALITY_LINES: Record<string, Record<string, string[]>> = {
   "A Viúva Elegante": {
     carta: ["Não confundam meu silêncio com fraqueza. Esta é a minha resposta.", "O luto me ensinou a esperar… e a escolher a hora de ferir."],
@@ -842,6 +844,46 @@ function personalityLine(st: S, p: S, moment: string): string {
     + [...String(p?.name ?? "")].reduce((n: number, c: string) => n + c.charCodeAt(0), 0);
   return personalityLineFor(p?.personality, moment, seed);
 }
+// Intervenção (Yuri): CINCO frases universais, sorteadas conforme
+// a carta usada e a história — não uma frase por carta do jogo.
+// A voz continua sendo a da personalidade de quem interveio.
+export const INTERVENTION_PHRASES = [
+  "Eu protesto! Olhem bem para ele: essa história não fecha.",
+  "Eu protesto! Não vou deixar o meu nome cair nesta mesa.",
+  "Eu protesto! Chega de conversa: agora a cena muda.",
+  "Eu protesto! Antes que a cena feche, eu mudo o rumo dela.",
+  "Eu protesto! Tem prova nesta história que ninguém está vendo.",
+];
+const INTERVENTION_PHRASE_BY_CARD: Record<string, number> = {
+  evidencia_clara: 0, desconfianca: 0, troca_suspeito: 0, revelacao_parcial: 0,
+  interrogatorio_extra: 0, intuicao: 0, desvio: 0, testemunho_falso: 0,
+  falsa_acusacao: 1, informante: 1, confissao: 1, alibi: 1,
+  troca_identidade: 1, manipulacao: 1, efeito_domino: 1, duvida_fatal: 1,
+  silencio: 2, falso_testemunho: 2, mudanca_ordem: 2, ultima_reviravolta: 2,
+  fuga: 3, substituicao: 3, troca_lugares: 3, escolha_dupla: 3, troca_discreta: 3,
+  roubo_pista: 4, esconder_pista: 4, destruicao: 4, forjar_prova: 4,
+  descoberta_tardia: 4, pistas_falsas: 4,
+};
+export function interventionPhraseFor(def: string, seed = 0): string {
+  const idx = INTERVENTION_PHRASE_BY_CARD[def];
+  return INTERVENTION_PHRASES[idx ?? Math.abs(Math.floor(seed)) % INTERVENTION_PHRASES.length] as string;
+}
+// Só UM intervém por cena (Yuri): a cena é a etapa atual da mesa
+// (rodada + fase + de quem é a etapa + passo). Colocou a carta de
+// intervenção, ninguém mais intervém até a etapa virar outra cena.
+function interventionSceneKey(st: S): string {
+  const stageId = st.phase === "evento" ? `${st.drawerId ?? ""}:${st.eventDrawn ? 1 : 0}`
+    : st.phase === "turnos" ? String(st.currentId ?? "")
+    : st.phase === "discussao" ? String(st.discussionQueue?.[0] ?? "")
+    : st.phase === "descarte" ? String(st.discardQueue?.[0] ?? "")
+    : st.phase === "votacaoEvento" ? String(st.voteEvent?.deciderId ?? st.detectiveId ?? "")
+    : "";
+  return `${st.round ?? 0}|${st.phase}|${st.turnStep ?? ""}|${stageId}`;
+}
+function intervenedThisScene(st: S): S {
+  const last = st.lastIntervention;
+  return last && last.sceneKey === interventionSceneKey(st) ? last : null;
+}
 const storyPerson = (p: S, quote?: string) => p ? {
   id: p.id, name: p.name, personality: p.personality ?? null,
   color: p.color, quote: quote ?? null,
@@ -874,6 +916,7 @@ function addStoryScene(st: S, opts: S): S {
     room: opts.room ?? null,
     mode: opts.mode ?? null,
     confronto: !!opts.confronto,
+    silencePhrase: !!opts.silencePhrase,
     actor,
     target,
     target2: opts.target2 ?? null,
@@ -893,7 +936,7 @@ const CARD_STORY_BEATS: Record<string, string> = {
   evidencia_clara: "{actor} bateu a evidência na mesa, apontando para {target} sem piscar.",
   manipulacao: "{actor} sorriu de canto e deixou a mesa falar — nada tocaria sua credibilidade nesta rodada.",
   substituicao: "Num piscar de olhos, {actor} e {target} trocaram de lugar, e a mansão pareceu girar.",
-  fuga: "{actor} desapareceu da situação antes que a mesa entendesse.",
+  fuga: "Um copo caiu e se espatifou no chão: todos se distraíram por alguns minutos, e {actor} aproveitou a distração dos amigos e correu.",
   pistas_falsas: "Pegadas novas surgiram pela mansão… e nem todas eram verdadeiras.",
   troca_lugares: "{actor} puxou {target} para uma troca de lugares que bagunçou o mapa da noite.",
   silencio: "{actor} ergueu a mão e {target} foi condenado ao silêncio diante de todos.",
@@ -1057,6 +1100,9 @@ function credExtremes(st: S) {
 }
 function applyCred(st: S, p: S, delta: number, why: string) {
   if (!p || p.cred === null || p.cred === undefined || delta === 0) return;
+  // Preso é investigado, mas a credibilidade dele fica CONGELADA
+  // (Yuri): nenhuma carta ou ação aumenta nem diminui enquanto preso.
+  if (p.jailed) { log(st, `⛓️ ${p.name} está preso: credibilidade congelada em ${p.cred} — ${why} não ${delta > 0 ? "aumenta" : "diminui"} nada enquanto ele estiver preso.`); return; }
   if (p.frozenRound === st.round) { log(st, `${p.name} está sob Manipulação e não ${delta > 0 ? "ganhou" : "perdeu"} credibilidade (${why}).`); return; }
   p.cred = Math.max(0, Math.min(12, p.cred + delta));
   log(st, `${p.name} ${delta > 0 ? "ganhou" : "perdeu"} ${Math.abs(delta)} de credibilidade (${why}). Agora tem ${p.cred}.`, delta > 0 ? "good" : "bad");
@@ -1181,7 +1227,7 @@ export function freshLobby(hostName: string, houses?: S, rooms?: S): S {
     detectiveDeck: [], detectiveDiscard: [],
     direction: 1, starterId: null, drawerId: null, turnOrder: [], turnIndex: 0,
     currentId: null, turnStep: null, moveRoll: null, lastEvent: null, lastDice: null, lastScene: null, rebate: null, spectatorChat: [],
-    encounterWith: null, encounterChoices: null, encounterInfo: null, encounterPairs: [], pendingEntry: false, intervention: null, interveneHold: null,
+    encounterWith: null, encounterChoices: null, encounterInfo: null, encounterPairs: [], pendingEntry: false, intervention: null, interveneHold: null, lastIntervention: null, botInterveneCheckedSeq: 0,
     discussionQueue: [], discardQueue: [], interrogation: null,
     interrogationQueue: [], interrogatedIds: [], detectiveBonusCard: false, lastQuestionIdx: -1,
     votes: {}, voteEvent: null, extraRoundUsed: false, extraRound: false,
@@ -1211,7 +1257,7 @@ export function startMatch(st: S) {
   st.storySceneCount = 0;
   st.biography = []; st.votes = {}; st.wantsVote = {}; st.winner = null;
   st.arrestedId = null; st.finalStory = null; st.lastEvent = null; st.lastScene = null; st.rebate = null;
-  st.encounterWith = null; st.encounterChoices = null; st.encounterInfo = null; st.encounterPairs = []; st.pendingEntry = false; st.intervention = null; st.interveneHold = null;
+  st.encounterWith = null; st.encounterChoices = null; st.encounterInfo = null; st.encounterPairs = []; st.pendingEntry = false; st.intervention = null; st.interveneHold = null; st.lastIntervention = null; st.botInterveneCheckedSeq = 0;
   const detId = st.detectiveChoice && playerById(st, st.detectiveChoice) ? st.detectiveChoice : st.hostId;
   st.detectiveId = detId; st.originalDetectiveId = detId; st.suspendedUntil = -1;
   const others = st.players.filter((p: S) => p.id !== detId);
@@ -1854,17 +1900,34 @@ function playActionCard(st: S, p: S, def: string, targetId?: string, target2Id?:
     case "substituicao": case "troca_lugares":
       if (target) { [p.room, target.room] = [target.room, p.room]; [p.tile, target.tile] = [target.tile, p.tile]; log(st, `${p.name} trocou de lugar com ${target.name}: agora está em ${roomName(st, p.room)}.`); }
       break;
-    case "fuga":
+    case "fuga": {
+      // Fuga é carta de Ação (não habilidade) e ENTRA na história
+      // como cena gerada (Yuri): distração na mesa, ele corre.
       p.silencedUntil = -1; p.blockedRound = -1; p.lockedRound = -1;
-      recorded = false;
-      notice(p, `Fuga Estratégica: você escapou da situação e nada foi registrado na biografia nem na história do bate-papo. Você, como ${p.personality ?? "seu personagem"}: “${personalityLine(st, p, "rebate")}”`);
+      const distracoes = [
+        `Caiu um copo no meio da mesa e todos se distraíram com o barulho: ${p.name} aproveitou a distração dos amigos e correu.`,
+        `Os personagens ficaram distraídos por alguns minutos discutindo a cena, e ${p.name} fugiu sem ninguém segurar.`,
+        `Uma bandeja despencou no corredor, todas as cabeças viraram — e ${p.name} aproveitou e correu.`,
+      ];
+      log(st, `🏃 ${pick(distracoes)} A Fuga Estratégica cancelou silêncio e bloqueio sobre ${p.name}, e a cena entrou na história.`, "event");
       break;
+    }
     case "pistas_falsas":
       st.endRoundEffects.push({ playerId: p.id, delta: -2, label: "Pistas Falsas descobertas" });
       log(st, `${p.name} plantou pistas falsas pela mansão...`);
       break;
     case "silencio":
-      if (target) { target.silencedUntil = st.round + 1; log(st, `${target.name} ficou em Silêncio Forçado por uma rodada: não fala, não responde, não vota.`, "bad"); }
+      if (target) {
+        target.silencedUntil = st.round + 1;
+        log(st, `${target.name} ficou em Silêncio Forçado por uma rodada: não fala, não responde, não vota. ${target.name}: “Prefiro ficar em silêncio.”`, "bad");
+        // Silenciar cancela a resposta NA HORA (Yuri): se ele era o
+        // próximo a responder na discussão, a vez dele cai agora.
+        if (st.phase === "discussao" && st.discussionQueue?.[0] === target.id) {
+          st.discussionQueue.shift();
+          log(st, `🤐 A resposta de ${target.name} foi cancelada na hora pelo silêncio — a discussão segue sem ele.`, "bad");
+          if (!st.discussionQueue.length) beginInterrogation(st);
+        }
+      }
       break;
     case "roubo_pista":
       if (target && target.proofs.length) {
@@ -1933,8 +1996,13 @@ function playActionCard(st: S, p: S, def: string, targetId?: string, target2Id?:
     }
     case "duvida_fatal":
       if (target && target2 && target.cred !== null && target2.cred !== null) {
-        [target.cred, target2.cred] = [target2.cred, target.cred];
-        log(st, `Dúvida Fatal: ${target.name} e ${target2.name} trocaram a credibilidade. Agora ${target.name} tem ${target.cred} e ${target2.name} tem ${target2.cred}.`, "event");
+        if (target.jailed || target2.jailed) {
+          const preso = target.jailed ? target : target2;
+          log(st, `⛓️ Dúvida Fatal não mexeu em ninguém: ${preso.name} está preso e a credibilidade dele está congelada em ${preso.cred}.`, "event");
+        } else {
+          [target.cred, target2.cred] = [target2.cred, target.cred];
+          log(st, `Dúvida Fatal: ${target.name} e ${target2.name} trocaram a credibilidade. Agora ${target.name} tem ${target.cred} e ${target2.name} tem ${target2.cred}.`, "event");
+        }
       }
       break;
     case "efeito_domino": {
@@ -2557,6 +2625,8 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       if (!["turnos", "evento", "discussao", "descarte", "votacaoEvento"].includes(st.phase))
         return "A partida ainda não está em jogo para intervir com carta de Ação.";
       if (st.rebate?.toId === p.id) return "Você é quem responde ao confronto: rebate ou passa no painel do rebate.";
+      const jaInterveio = intervenedThisScene(st);
+      if (jaInterveio) return `Nesta cena já interveio ${jaInterveio.byName} — só um intervém por cena. Na próxima cena libera.`;
       if (p.jailed || p.id === suspendedId(st)) return "Quem está preso ou suspenso não intervém nesta rodada.";
       if (p.usedAction) return "Você já usou sua carta de Ação nesta rodada — é 1 por pessoa por rodada.";
       if (p.noActionRound === st.round) return "Apagão: você perdeu a carta de Ação nesta rodada.";
@@ -2632,6 +2702,11 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         if (["lobby", "fim", "direcao"].includes(st.phase))
           return "A partida ainda não está em jogo para intervir com carta de Ação.";
         if (p.jailed || p.id === suspendedId(st)) return "Quem está preso ou suspenso não intervém nesta rodada.";
+        const ownActionStep = st.phase === "turnos" && st.currentId === p.id && st.turnStep === "acao";
+        if (!ownActionStep) {
+          const jaInterveio = intervenedThisScene(st);
+          if (jaInterveio) return `Nesta cena já interveio ${jaInterveio.byName} — só um intervém por cena. Na próxima cena libera.`;
+        }
         if (p.usedAction) return "Você já usou sua carta de Ação nesta rodada — é 1 por pessoa por rodada.";
         if (p.noActionRound === st.round) return "Apagão: você perdeu a carta de Ação nesta rodada.";
         p.usedAction = true;
@@ -2663,11 +2738,17 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         && !alvoP.jailed && alvoP.id !== suspendedId(st)
         && st.round > (alvoP.silencedUntil ?? -1);
       const roomBefore = p.room;
+      const interventionPhrase = intervening ? interventionPhraseFor(card.def, st.seq ?? 0) : null;
+      if (intervening) {
+        st.lastIntervention = { sceneKey: interventionSceneKey(st), byId: p.id, byName: p.name, def: card.def, phrase: interventionPhrase };
+        log(st, `✋ ${p.name} interveio nesta cena com ${meta.name}: “${interventionPhrase}” Só um intervém por cena — a próxima intervenção espera a próxima cena.`, "event");
+      }
       let rebateFirst: S = null;
       let rebateRoom = p.room;
       const played: S = { def: card.def, name: meta.name, text: meta.text, kind: meta.kind, byId: p.id, byName: p.name, byPersonality: p.personality ?? null, byColor: p.color, mode,
         targetId: alvoP?.id ?? null, targetName: alvoP?.name ?? null, targetPersonality: alvoP?.personality ?? null,
-        target2Id: alvo2P?.id ?? null, target2Name: alvo2P?.name ?? null, target2Personality: alvo2P?.personality ?? null };
+        target2Id: alvo2P?.id ?? null, target2Name: alvo2P?.name ?? null, target2Personality: alvo2P?.personality ?? null,
+        interventionPhrase };
       p.hand.splice(idx, 1);
       st.actionDiscard.push(card);
       if (mode === "rebate") {
@@ -2692,6 +2773,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
             ? `${p.name} ${intervening ? "interveio e jogou" : "jogou"} ${meta.name} em ${alvoP?.name}, no mesmo cômodo. ${alvoP?.name} pode rebater.`
             : `${p.name} ${intervening ? "interveio com a carta" : "jogou a carta"} ${meta.name}${alvoTexto}.`,
           { cards: [played], room: roomName(st, p.room), confronto,
+            interventionPhrase, interventionBy: intervening ? actorOf(p) : null,
             actors: alvoP && alvoP.id !== p.id ? [actorOf(p), actorOf(alvoP)] : undefined });
       }
       if (interveningBeforeReply && pendingRebate) {
@@ -2708,7 +2790,8 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
           outcomes: cardResult.outcomes, confronto, intervening, first: rebateFirst,
         });
         played.storySeq = story.seq;
-        played.quote = story.actor?.quote ?? null;
+        if (interventionPhrase && story.actor) story.actor.quote = interventionPhrase;
+        played.quote = interventionPhrase ?? story.actor?.quote ?? null;
         played.reaction = story.target?.quote ?? null;
         played.outcome = story.outcome;
         if (st.lastScene) {
@@ -2725,14 +2808,15 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         if (replyTarget && (st.round <= (replyTarget.silencedUntil ?? -1) || replyTarget.jailed)) {
           const firstCard = st.rebate.card;
           st.rebate = null;
-          log(st, `🤐 ${replyTarget.name} ${replyTarget.jailed ? "foi preso" : "foi silenciado"} antes de responder à carta ${firstCard?.name ?? ""}: não pode falar nem rebater. O efeito vale nele e a história segue.`, "bad");
+          log(st, `🤐 ${replyTarget.name} ${replyTarget.jailed ? "foi preso" : "foi silenciado"} antes de responder à carta ${firstCard?.name ?? ""}: a resposta foi cancelada na hora, não pode falar nem rebater. ${replyTarget.name}: “Prefiro ficar em silêncio.” O efeito vale nele e a história segue.`, "bad");
           addStoryScene(st, {
             title: `${replyTarget.name} não pôde responder`,
             text: `A intervenção entrou antes da resposta e ${replyTarget.name}, ${replyTarget.personality ?? "o convidado"}, ficou ${replyTarget.jailed ? "preso" : "em Silêncio Forçado"} diante da mesa. A carta ${firstCard?.name ?? ""} de ${firstCard?.byName ?? ""} ficou valendo sem rebate.`,
             outcome: `${replyTarget.name} não fala nem rebate nesta rodada.`,
             room: roomName(st, replyTarget.room), mode: "sem-rebate", confronto: true,
             actor: storyPerson(p, personalityLine(st, p, "carta")),
-            target: storyPerson(replyTarget, personalityLine(st, replyTarget, "alvo")),
+            target: storyPerson(replyTarget, "Prefiro ficar em silêncio."),
+            silencePhrase: true,
             prompt: `A mesa viu ${replyTarget.name} calado à força: quem aproveita o silêncio dele?`,
           });
         }
@@ -3063,6 +3147,112 @@ function maybeFinishVoting(st: S) {
     log(st, "Empate na menor credibilidade: o Detetive escolhe quem prender.");
   }
 }
+// Robô estratégico (Yuri): intervém por NECESSIDADE, não toda
+// hora — criar vantagem, baixar a credibilidade de quem está
+// muito alto, se salvar quando está por baixo, ajudar aliado
+// (ou não fazer aliança e deixar cair). Sem motivo, fica na dele.
+const BOT_NEGATIVE = ["evidencia_clara", "troca_suspeito", "desconfianca",
+  "revelacao_parcial", "interrogatorio_extra", "intuicao", "desvio", "silencio"];
+const BOT_SELF_POSITIVE = ["evidencia_clara", "falsa_acusacao", "informante",
+  "confissao", "alibi", "troca_identidade"];
+function botPlayable(st: S, p: S, mode: string): S[] {
+  return p.hand.filter((c: S) => !canUseCard(st, p, c.def)
+    && (mode === "acao" || ACTION_CARDS[c.def]?.kind === "acao-resposta"));
+}
+function chooseBotPlay(st: S, p: S, mode: string, strategicOnly: boolean): S {
+  const playable = botPlayable(st, p, mode);
+  if (!playable.length) return null;
+  const has = (defs: string[]) => playable.find((c: S) => defs.includes(c.def));
+  const suspectsAlive = st.players.filter((x: S) => x.id !== p.id && x.cred !== null && !x.jailed);
+  const leader = suspectsAlive.slice().sort((a: S, b: S) => b.cred - a.cred)[0] ?? null;
+  const lowestOther = suspectsAlive.slice().sort((a: S, b: S) => a.cred - b.cred)[0] ?? null;
+  const myCred = p.cred;
+  // Silenciar quem vai responder/rebater: cancela a resposta na
+  // hora — só vale se quem responde está forte na mesa.
+  if (st.rebate && st.rebate.toId !== p.id) {
+    const replyTarget = st.players.find((x: S) => x.id === st.rebate.toId);
+    const silencio = has(["silencio"]);
+    if (silencio && replyTarget && !replyTarget.jailed
+      && (replyTarget.cred === null || replyTarget.cred >= 6)
+      && Math.random() < 0.75)
+      return { card: silencio, targetId: replyTarget.id,
+        reason: `silenciar ${replyTarget.name} antes da resposta e cancelar o rebate dele` };
+  }
+  // Baixar quem está com credibilidade muito alta.
+  const leaderThreat = leader && (leader.cred >= 8
+    || (myCred !== null && myCred !== undefined && leader.cred - myCred >= 3));
+  if (leaderThreat) {
+    const card = has(BOT_NEGATIVE);
+    if (card && Math.random() < 0.8)
+      return { card, targetId: leader.id,
+        reason: `baixar a credibilidade de ${leader.name}, que está muito alta (${leader.cred})` };
+    const duvida = has(["duvida_fatal"]);
+    if (duvida && lowestOther && lowestOther.id !== leader.id && Math.random() < 0.6)
+      return { card: duvida, targetId: leader.id, target2Id: lowestOther.id,
+        reason: `trocar a credibilidade de ${leader.name} (${leader.cred}) com a de ${lowestOther.name} (${lowestOther.cred})` };
+  }
+  // Se salvar: credibilidade por baixo é risco de prisão.
+  if (myCred !== null && myCred !== undefined && myCred <= 2) {
+    const card = has(BOT_SELF_POSITIVE.filter((d) => d !== "evidencia_clara" || leader));
+    if (card && Math.random() < 0.85)
+      return { card, targetId: card.def === "evidencia_clara" ? leader?.id : undefined,
+        reason: `se salvar: a credibilidade dele está em ${myCred}, perto da prisão` };
+    const domino = has(["efeito_domino"]);
+    if (domino && Math.random() < 0.7)
+      return { card: domino, reason: "efeito dominó para sair de baixo sem se expor" };
+    const fuga = has(["fuga"]);
+    if (fuga && (st.round <= (p.silencedUntil ?? -1) || p.blockedRound === st.round))
+      return { card: fuga, reason: "fugir do silêncio/bloqueio para voltar ao jogo" };
+  }
+  // Aliança: ajudar quem está caindo — às vezes. Às vezes ele
+  // prefere não fazer aliança e deixar o outro cair.
+  if (lowestOther && lowestOther.cred <= 2 && leader && lowestOther.id !== leader.id) {
+    const domino = has(["efeito_domino"]);
+    if (domino && Math.random() < 0.5)
+      return { card: domino, reason: `fazer aliança e levantar ${lowestOther.name}, que está em ${lowestOther.cred}` };
+  }
+  if (strategicOnly) return null;
+  // Na própria vez, sem motivo estratégico, joga pouco: guardar a
+  // carta também é estratégia. E nunca mira preso (congelado) nem
+  // derruba quem já está no chão sem necessidade.
+  if (Math.random() >= 0.18) return null;
+  const card = pick(playable);
+  if (!card) return null;
+  const meta = ACTION_CARDS[card.def];
+  const pool = suspectsAlive.filter((x: S) => !(BOT_NEGATIVE.includes(card.def) && x.cred <= 2));
+  const target = meta?.target ? pick(pool.length ? pool : suspectsAlive) : null;
+  const target2 = meta?.target === "dois"
+    ? pick(suspectsAlive.filter((x: S) => x.id !== target?.id)) : null;
+  return { card, targetId: target?.id, target2Id: target2?.id, reason: "jogada da vez dele" };
+}
+// Intervenção de robô fora da vez dele: avalia UMA vez por cena
+// nova (carta/Evento/dado/etapa), só com motivo estratégico, só
+// um por cena e nunca na investigação — igual a todo mundo.
+function botInterveneStep(st: S): boolean {
+  if (st.interveneHold || st.intervention) return false;
+  if (!["turnos", "evento", "discussao", "descarte", "votacaoEvento"].includes(st.phase)) return false;
+  if (st.phase === "interrogacao" || (st.phase === "turnos" && st.turnStep === "investigar")) return false;
+  if (intervenedThisScene(st)) return false;
+  const sceneSeq = Math.max(st.lastScene?.seq ?? 0, st.lastEvent?.seq ?? 0, st.lastDice?.seq ?? 0);
+  const checkedKey = `${sceneSeq}|${st.phase}|${st.currentId ?? ""}|${st.turnStep ?? ""}|${st.rebate?.seq ?? 0}`;
+  if (st.botInterveneCheckedKey === checkedKey) return false;
+  st.botInterveneCheckedKey = checkedKey;
+  for (const p of shuffle<S>(st.players.filter((x: S) => x.bot))) {
+    if (p.jailed || p.id === suspendedId(st) || p.usedAction) continue;
+    if (p.noActionRound === st.round) continue;
+    if (st.rebate?.toId === p.id) continue;
+    if (st.phase === "turnos" && st.currentId === p.id && st.turnStep === "acao") continue;
+    const play = chooseBotPlay(st, p, "acao", true);
+    if (!play) continue;
+    const err = doAct(st, p, "playCard", { uid: play.card.uid, mode: "acao",
+      targetId: play.targetId, target2Id: play.target2Id });
+    if (!err) {
+      log(st, `🤖 ${p.name} (robô) interveio por estratégia: ${play.reason}.`, "event");
+      return true;
+    }
+  }
+  return false;
+}
 // ---------------------------------------------------------------- bots
 // Um passo de robô por vez: a camada online espaça os passos
 // para a câmera acompanhar o robô andando (runBots é o modo
@@ -3070,7 +3260,7 @@ function maybeFinishVoting(st: S) {
 export function botStep(st: S): boolean {
   if (st.interveneHold) return false; // jogo parado: quem apertou INTERVIR está escolhendo a carta
   const actor = currentActor(st);
-  if (!actor || !actor.bot) return false;
+  if (!actor || !actor.bot) return botInterveneStep(st);
   const p = actor;
   const others = st.players.filter((x: S) => x.id !== p.id);
   const suspOthers = others.filter((x: S) => x.cred !== null);
@@ -3092,13 +3282,10 @@ export function botStep(st: S): boolean {
   if (st.intervention?.waitingIds?.includes(p.id)) {
     // Robô na pausa: às vezes intervém com a carta de Ação dele
     // (1 por rodada), senão passa — nunca trava a mesa.
-    const playable = p.hand.filter((c: S) => !canUseCard(st, p, c.def));
-    const card = playable.length && Math.random() < 0.22 ? pick(playable) : null;
-    if (card) {
-      const target = pick(suspOthers.length ? suspOthers : others);
-      const target2 = pick(suspOthers.filter((x: S) => x.id !== target?.id));
-      const err = doAct(st, p, "playCard", { uid: card.uid, mode: "acao", targetId: target?.id, target2Id: target2?.id });
-      if (!err) return true;
+    const play = chooseBotPlay(st, p, "acao", true);
+    if (play) {
+      const err = doAct(st, p, "playCard", { uid: play.card.uid, mode: "acao", targetId: play.targetId, target2Id: play.target2Id });
+      if (!err) { log(st, `🤖 ${p.name} (robô) interveio por estratégia: ${play.reason}.`, "event"); return true; }
     }
     doAct(st, p, "passIntervention", {});
     return true;
@@ -3145,14 +3332,12 @@ export function botStep(st: S): boolean {
         return true;
       }
       if (st.turnStep === "encontro") { doAct(st, p, "rollEncounter", {}); return true; }
-      // acao: maybe play a card
-      if (!p.usedAction && p.noActionRound !== st.round && Math.random() < 0.55) {
-        const playable = p.hand.filter((c: S) => !canUseCard(st, p, c.def));
-        const card = pick(playable);
-        if (card) {
-          const target = pick(suspOthers.length ? suspOthers : others);
-          const target2 = pick(suspOthers.filter((x: S) => x.id !== target?.id));
-          const err = doAct(st, p, "playCard", { uid: card.uid, mode: "acao", targetId: target?.id, target2Id: target2?.id });
+      // acao: carta só com motivo estratégico (ou raramente);
+      // guardar a carta também é estratégia do robô.
+      if (!p.usedAction && p.noActionRound !== st.round) {
+        const play = chooseBotPlay(st, p, "acao", false);
+        if (play) {
+          const err = doAct(st, p, "playCard", { uid: play.card.uid, mode: "acao", targetId: play.targetId, target2Id: play.target2Id });
           if (!err) return true;
         }
       }
@@ -3160,12 +3345,10 @@ export function botStep(st: S): boolean {
       return true;
     }
     case "discussao": {
-      if (!p.usedResponse && Math.random() < 0.35) {
-        const playable = p.hand.filter((c: S) => !canUseCard(st, p, c.def) && ACTION_CARDS[c.def]?.kind === "acao-resposta");
-        const card = pick(playable);
-        if (card) {
-          const target = pick(suspOthers.length ? suspOthers : others);
-          const err = doAct(st, p, "playCard", { uid: card.uid, mode: "resposta", targetId: target?.id });
+      if (!p.usedResponse) {
+        const play = chooseBotPlay(st, p, "resposta", false);
+        if (play) {
+          const err = doAct(st, p, "playCard", { uid: play.card.uid, mode: "resposta", targetId: play.targetId, target2Id: play.target2Id });
           if (!err) return true;
         }
       }
@@ -3264,6 +3447,7 @@ export function viewFor(st: S, me: S) {
     roundStarterId: st.roundStarterId ?? null, drawerId: st.drawerId,
     eventDrawn: !!st.eventDrawn, currentId: st.currentId, turnStep: st.turnStep, encounterWith: st.encounterWith ?? null,
     encounterChoices: st.encounterChoices ?? null, encounterInfo: st.encounterInfo ?? null, intervention: st.intervention ?? null, interveneHold: st.interveneHold ?? null,
+    intervenedThisScene: intervenedThisScene(st),
     moveRoll: st.moveRoll, rebate: st.rebate ?? null,
     reachable: st.phase === "turnos" && st.turnStep === "destino" && actor
       ? [...new Set(reachableTiles(st, actor.tile, st.moveRoll ?? 0).map((t) => tilesFor(st)[t]?.room))]

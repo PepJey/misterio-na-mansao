@@ -3978,3 +3978,51 @@ html, body, .stage, .stage * {
 .event-rpg-caption { width: min(92%, 980px); }
 .event-rpg-center { padding-bottom: 176px; }
 .intervene-hold-banner { width: min(92%, 760px); }
+
+/* Pular narração discreto (Yuri): só aparece se a narração
+   passar do tempo dela — pequeno, no canto, sem gritar. */
+.narration-skip {
+  position: fixed;
+  right: 14px;
+  bottom: 14px;
+  z-index: 90;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(201, 162, 39, .55);
+  background: rgba(20, 14, 6, .82);
+  color: #e8d9ae;
+  font-size: 13px;
+  font-weight: 700;
+  opacity: .85;
+}
+.narration-skip-event { position: static; margin-top: 8px; }
+
+/* Mini mapa do meu personagem no modo mão (mesa na TV). */
+.mini-map-mine {
+  position: relative;
+  margin-top: 8px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid rgba(201, 162, 39, .5);
+  max-height: 150px;
+}
+.mini-map-mine-img { display: block; width: 100%; height: 150px; object-fit: cover; }
+.mini-map-mine-pawn {
+  position: absolute;
+  width: 16px; height: 16px;
+  border-radius: 50%;
+  border: 3px solid #ffd94d;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 3px rgba(0,0,0,.55), 0 0 14px rgba(255,217,77,.9);
+  animation: minimap-blink 1.1s ease-in-out infinite;
+}
+.mini-map-mine-label {
+  position: absolute;
+  left: 8px; bottom: 8px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(20, 14, 6, .85);
+  color: #efe3c8;
+  font-size: 13px;
+  font-weight: 800;
+}

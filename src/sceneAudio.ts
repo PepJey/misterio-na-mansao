@@ -31,11 +31,56 @@ let current: HTMLAudioElement | null = null;
 let queue: Promise<boolean> = Promise.resolve(true);
 let generation = 0;
 
-function enqueue(task: (gen: number) => Promise<boolean>): Promise<boolean> {
+// Narração programada para todos (Yuri): a tela sabe QUANDO a
+// fala começa e quando termina de verdade (fim do áudio/da voz,
+// não timer fixo) — botão sincronizado espera esse fim. Se a
+// narração bugar e passar do tempo dela, aparece o botão pular
+// discreto, que chama skipNarration e destrava a fila na hora.
+let activeTasks = 0;
+let activeExpectedMs = 0;
+let currentFinish: (() => void) | null = null;
+const narrationListeners = new Set<(busy: boolean, expectedMs: number) => void>();
+function notifyNarration() {
+  const busy = activeTasks > 0;
+  narrationListeners.forEach((cb) => { try { cb(busy, activeExpectedMs); } catch { /* ignore */ } });
+}
+export function subscribeNarration(cb: (busy: boolean, expectedMs: number) => void): () => void {
+  narrationListeners.add(cb);
+  cb(activeTasks > 0, activeExpectedMs);
+  return () => { narrationListeners.delete(cb); };
+}
+// Tempo esperado da fala pelo tamanho do texto (voz pausada):
+// o botão pular só aparece depois desse tempo, se ainda falar.
+export function expectedSpeechMs(text: string): number {
+  return Math.min(60000, 2500 + text.length * 82);
+}
+export function isNarrating(): boolean { return activeTasks > 0; }
+export function skipNarration() {
+  generation += 1;
+  stopEventSpeech();
+  if (current) {
+    try { current.pause(); current.currentTime = 0; } catch { /* ignore */ }
+    current = null;
+  }
+  const finish = currentFinish;
+  currentFinish = null;
+  finish?.();
+}
+
+function enqueue(task: (gen: number) => Promise<boolean>, expectedMs = 14000): Promise<boolean> {
   const gen = generation;
+  activeTasks += 1;
+  activeExpectedMs += expectedMs;
+  notifyNarration();
   const run = async (): Promise<boolean> => {
-    if (gen !== generation) return false;
-    try { return await task(gen); } catch { return false; }
+    try {
+      if (gen !== generation) return false;
+      return await task(gen);
+    } catch { return false; } finally {
+      activeTasks = Math.max(0, activeTasks - 1);
+      activeExpectedMs = activeTasks > 0 ? Math.max(0, activeExpectedMs - expectedMs) : 0;
+      notifyNarration();
+    }
   };
   queue = queue.then(run, run);
   return queue;
@@ -47,6 +92,9 @@ export function stopSceneClips() {
     try { current.pause(); current.currentTime = 0; } catch { /* ignore */ }
     current = null;
   }
+  const finish = currentFinish;
+  currentFinish = null;
+  finish?.();
   queue = Promise.resolve(false);
   stopEventSpeech();
 }
@@ -69,9 +117,12 @@ export function playSceneClip(
       if (done) return;
       done = true;
       if (current === audio) current = null;
+      if (currentFinish === skipFinish) currentFinish = null;
       hooks?.onEnd?.();
       resolve(ok && gen === generation);
     };
+    const skipFinish = () => finish(false);
+    currentFinish = skipFinish;
     audio.onended = () => finish(true);
     audio.onerror = () => finish(false);
     hooks?.onStart?.();
@@ -156,9 +207,19 @@ function speakPhrases(
     const speechGen = speechGeneration;
     let i = 0;
     let started = false;
+    let settled = false;
+    const settle = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (currentFinish === skipFinish) currentFinish = null;
+      resolve(ok);
+    };
+    const skipFinish = () => settle(false);
+    currentFinish = skipFinish;
     const next = () => {
-      if (gen !== generation || speechGen !== speechGeneration) { resolve(false); return; }
-      if (i >= phrases.length) { hooks?.onEnd?.(); resolve(true); return; }
+      if (settled) return;
+      if (gen !== generation || speechGen !== speechGeneration) { settle(false); return; }
+      if (i >= phrases.length) { hooks?.onEnd?.(); settle(true); return; }
       const phrase = phrases[i] as string;
       const utter = new SpeechSynthesisUtterance(phrase);
       const voice = pickVoice(kind);
@@ -177,7 +238,7 @@ function speakPhrases(
       try {
         window.speechSynthesis.resume();
         window.speechSynthesis.speak(utter);
-      } catch { resolve(false); }
+      } catch { settle(false); }
     };
     next();
   });
@@ -191,7 +252,7 @@ export function speakNarration(
   if (!eventSpeechSupported() || !text.trim()) return false;
   const phrases = splitPhrases(text);
   if (!phrases.length) return false;
-  void enqueue((gen) => speakPhrases(phrases, kind, gen, hooks));
+  void enqueue((gen) => speakPhrases(phrases, kind, gen, hooks), expectedSpeechMs(text));
   return true;
 }
 
@@ -201,85 +262,124 @@ export function speakEventCard(text: string, hooks?: NarrationHooks): boolean {
   return speakNarration(text, "narrador", hooks);
 }
 
-// Boas-vindas da tela inicial (Yuri): entrou, voz alegre
-// "Seja bem-vindo ao Mistério da Mansão!", depois o narrador de
-// voz grossa apresenta o RPG. Uma fala só, na fila — a segunda
-// voz só entra quando a primeira termina.
+// Boas-vindas TODA vez que abre o jogo (Yuri): voz alegre
+// "Seja bem-vindo a Mistério da Mansão!", depois o narrador de
+// voz grossa explica o mecanismo do jogo e chama: "chame seus
+// amigos e jogue esse RPG incrível, comece clicando em criar
+// mesa". Uma fala só, na fila — a segunda voz só entra quando a
+// primeira termina. Quem quiser silencia nas configurações.
+export const WELCOME_LINES = [
+  "Seja bem-vindo a Mistério da Mansão!",
+  "Eu sou o narrador. Aqui, um de vocês é o Assassino, um é o Detetive, e todos escondem segredos.",
+  "Vocês andam pela mansão, acham provas, usam cartas de Ação e de Resposta, são interrogados pelo Detetive e, no final, votam em quem vai preso.",
+  "Chame seus amigos e jogue esse RPG incrível. Comece clicando em criar mesa.",
+];
 export function speakWelcome(hooks?: NarrationHooks): boolean {
   if (!eventSpeechSupported()) return false;
   void enqueue(async (gen) => {
     const okAlegre = await speakPhrases(
-      ["Seja bem-vindo ao Mistério da Mansão!"], "alegre", gen,
+      [WELCOME_LINES[0] as string], "alegre", gen,
       { onStart: hooks?.onStart },
     );
     if (gen !== generation) return false;
     const okNarrador = await speakPhrases(
-      [
-        "Eu sou o narrador desta história.",
-        "Uma mansão, um crime, e um assassino sentado à mesa.",
-        "Escreva seu nome, crie a mesa, e que comece a investigação.",
-      ],
+      WELCOME_LINES.slice(1),
       "narrador", gen,
     );
     hooks?.onEnd?.();
     return okAlegre && okNarrador;
-  });
+  }, expectedSpeechMs(WELCOME_LINES.join(" ")));
   return true;
 }
 
 // Apertou INTERVIR (Yuri): o Detetive anuncia "Alguém está
-// intervindo!" e o personagem protesta com a frase e a VOZ dele —
-// uma voz para cada uma das 10 personalidades, tipo casamento:
-// "Eu protesto!" no meio do jogo. Na fila única, sem sobrepor.
-export const INTERVENE_PHRASES: Record<string, { phrase: string; pitch: number; rate: number; female: boolean }> = {
-  "A Viúva Elegante": { phrase: "Um momento. Eu protesto, com toda a elegância.", pitch: 1.05, rate: 0.9, female: true },
-  "O Mordomo Fiel": { phrase: "Com licença! Eu protesto, em nome desta casa.", pitch: 0.85, rate: 0.92, female: false },
-  "A Jornalista Curiosa": { phrase: "Espera aí! Eu protesto, e isso vai para a matéria!", pitch: 1.25, rate: 1.05, female: true },
-  "O Médico da Família": { phrase: "Parem. Eu protesto, e vamos aos fatos.", pitch: 0.8, rate: 0.9, female: false },
-  "O Herdeiro Arrogante": { phrase: "Eu protesto! Vocês sabem com quem estão falando?", pitch: 0.95, rate: 1.0, female: false },
-  "A Governanta Silenciosa": { phrase: "Eu protesto... e eu vi coisas nesta casa.", pitch: 0.95, rate: 0.85, female: true },
-  "O Padre Visitante": { phrase: "Eu protesto, meus filhos. Que a verdade apareça.", pitch: 0.75, rate: 0.88, female: false },
-  "A Atriz Famosa": { phrase: "Eu protesto! Queridos, parem a cena: agora é a minha vez!", pitch: 1.35, rate: 1.02, female: true },
-  "A Herdeira Rebelde": { phrase: "Eu protesto! Ninguém me cala nesta casa.", pitch: 1.2, rate: 1.05, female: true },
-  "O Sobrinho Ambicioso": { phrase: "Eu protesto! Isso muda tudo, inclusive a herança.", pitch: 1.0, rate: 1.02, female: false },
-  "O Detetive": { phrase: "Eu protesto. Alguém aqui está mentindo.", pitch: 0.7, rate: 0.9, female: false },
+// intervindo!" e o jogo para. A frase do personagem é uma das
+// CINCO frases universais, sorteada conforme a carta usada e a
+// história (motor do jogo) — falada com a VOZ da personalidade
+// dele, tipo casamento: "Eu protesto!" no meio do jogo.
+export const INTERVENTION_PHRASES = [
+  "Eu protesto! Olhem bem para ele: essa história não fecha.",
+  "Eu protesto! Não vou deixar o meu nome cair nesta mesa.",
+  "Eu protesto! Chega de conversa: agora a cena muda.",
+  "Eu protesto! Antes que a cena feche, eu mudo o rumo dela.",
+  "Eu protesto! Tem prova nesta história que ninguém está vendo.",
+];
+export const PERSONALITY_VOICES: Record<string, { pitch: number; rate: number; female: boolean }> = {
+  "A Viúva Elegante": { pitch: 1.05, rate: 0.9, female: true },
+  "O Mordomo Fiel": { pitch: 0.85, rate: 0.92, female: false },
+  "A Jornalista Curiosa": { pitch: 1.25, rate: 1.05, female: true },
+  "O Médico da Família": { pitch: 0.8, rate: 0.9, female: false },
+  "O Herdeiro Arrogante": { pitch: 0.95, rate: 1.0, female: false },
+  "A Governanta Silenciosa": { pitch: 0.95, rate: 0.85, female: true },
+  "O Padre Visitante": { pitch: 0.75, rate: 0.88, female: false },
+  "A Atriz Famosa": { pitch: 1.35, rate: 1.02, female: true },
+  "A Herdeira Rebelde": { pitch: 1.2, rate: 1.05, female: true },
+  "O Sobrinho Ambicioso": { pitch: 1.0, rate: 1.02, female: false },
+  "O Detetive": { pitch: 0.7, rate: 0.9, female: false },
 };
 
-export function intervenePhrase(personality: string | null | undefined): string {
-  return (personality && INTERVENE_PHRASES[personality]?.phrase)
-    || "Eu protesto! Agora é a minha vez.";
+function speakAsCharacter(
+  personality: string | null | undefined,
+  phrase: string,
+  gen: number,
+): Promise<boolean> {
+  const spec = (personality && PERSONALITY_VOICES[personality]) || null;
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const settle = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (currentFinish === skipFinish) currentFinish = null;
+      resolve(ok && gen === generation);
+    };
+    const skipFinish = () => settle(false);
+    currentFinish = skipFinish;
+    const utter = new SpeechSynthesisUtterance(phrase);
+    const voice = pickVoice(spec?.female ? "alegre" : "narrador");
+    utter.lang = voice?.lang || "pt-BR";
+    if (voice) utter.voice = voice;
+    utter.pitch = spec?.pitch ?? 1;
+    utter.rate = spec?.rate ?? 0.98;
+    utter.volume = 1;
+    utter.onend = () => settle(true);
+    utter.onerror = () => settle(false);
+    try {
+      window.speechSynthesis.resume();
+      window.speechSynthesis.speak(utter);
+    } catch { settle(false); }
+  });
 }
 
+// Apertou o botão: só o anúncio do Detetive (a frase vem depois,
+// conforme a carta que ele colocar).
 export function speakIntervention(
-  personality: string | null | undefined,
+  _personality?: string | null | undefined,
   hooks?: NarrationHooks,
 ): boolean {
   if (!eventSpeechSupported()) return false;
-  const spec = (personality && INTERVENE_PHRASES[personality]) || null;
   void enqueue(async (gen) => {
-    // Primeiro o Detetive anuncia, depois o personagem protesta
-    // com a voz dele. Uma fala de cada vez, na fila.
-    await speakPhrases(["Alguém está intervindo!"], "narrador", gen,
+    const ok = await speakPhrases(["Alguém está intervindo!"], "narrador", gen,
       { onStart: hooks?.onStart });
-    if (gen !== generation) return false;
-    const phrase = spec?.phrase ?? "Eu protesto! Agora é a minha vez.";
-    const ok = await new Promise<boolean>((resolve) => {
-      const utter = new SpeechSynthesisUtterance(phrase);
-      const voice = pickVoice(spec?.female ? "alegre" : "narrador");
-      utter.lang = voice?.lang || "pt-BR";
-      if (voice) utter.voice = voice;
-      utter.pitch = spec?.pitch ?? 1;
-      utter.rate = spec?.rate ?? 0.98;
-      utter.volume = 1;
-      utter.onend = () => resolve(true);
-      utter.onerror = () => resolve(false);
-      try {
-        window.speechSynthesis.resume();
-        window.speechSynthesis.speak(utter);
-      } catch { resolve(false); }
-    });
     hooks?.onEnd?.();
     return ok;
-  });
+  }, expectedSpeechMs("Alguém está intervindo!"));
+  return true;
+}
+
+// Colocou a carta: o personagem fala a frase universal daquela
+// carta/história com a voz da personalidade dele. Vale também
+// para o "Prefiro ficar em silêncio." de quem foi silenciado.
+export function speakCharacterPhrase(
+  personality: string | null | undefined,
+  phrase: string,
+  hooks?: NarrationHooks,
+): boolean {
+  if (!eventSpeechSupported() || !phrase.trim()) return false;
+  void enqueue(async (gen) => {
+    hooks?.onStart?.();
+    const ok = await speakAsCharacter(personality, phrase, gen);
+    hooks?.onEnd?.();
+    return ok;
+  }, expectedSpeechMs(phrase));
   return true;
 }
