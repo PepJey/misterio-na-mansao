@@ -99,16 +99,16 @@ export function SceneOverlay({ scene, onClose }: S) {
     if (!cards.length) {
       // Título com explicação (rodada: quem puxa o Evento) fica
       // tempo de ler antes de sumir — um passo de cada vez.
-      const ms = scene.text ? Math.min(6500, 3600 + String(scene.text).length * 22) : 3200;
+      const ms = scene.text ? Math.min(9000, 4800 + String(scene.text).length * 34) : 4200;
       const t = setTimeout(() => closeRef.current(), ms);
       return () => clearTimeout(t);
     }
-    const readMs = Math.min(7200, 2800
-      + cards.reduce((n: number, c: S) => n + String(c.text ?? "").length, 0) * 30
-      + String(scene.story?.outcome ?? "").length * 14);
-    const t1 = setTimeout(() => setStage("explica"), 1250);
-    const t2 = setTimeout(() => setStage("ok"), 1250 + readMs);
-    const t3 = setTimeout(() => closeRef.current(), 1250 + readMs + 3800);
+    const readMs = Math.min(11000, 4200
+      + cards.reduce((n: number, c: S) => n + String(c.text ?? "").length, 0) * 48
+      + String(scene.story?.outcome ?? "").length * 22);
+    const t1 = setTimeout(() => setStage("explica"), 1800);
+    const t2 = setTimeout(() => setStage("ok"), 1800 + readMs);
+    const t3 = setTimeout(() => closeRef.current(), 1800 + readMs + 5200);
     return () => { clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scene.seq, scene.kind]);

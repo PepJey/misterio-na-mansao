@@ -1181,7 +1181,7 @@ export function freshLobby(hostName: string, houses?: S, rooms?: S): S {
     detectiveDeck: [], detectiveDiscard: [],
     direction: 1, starterId: null, drawerId: null, turnOrder: [], turnIndex: 0,
     currentId: null, turnStep: null, moveRoll: null, lastEvent: null, lastDice: null, lastScene: null, rebate: null, spectatorChat: [],
-    encounterWith: null, encounterChoices: null, encounterInfo: null, encounterPairs: [], pendingEntry: false, intervention: null,
+    encounterWith: null, encounterChoices: null, encounterInfo: null, encounterPairs: [], pendingEntry: false, intervention: null, interveneHold: null,
     discussionQueue: [], discardQueue: [], interrogation: null,
     interrogationQueue: [], interrogatedIds: [], detectiveBonusCard: false, lastQuestionIdx: -1,
     votes: {}, voteEvent: null, extraRoundUsed: false, extraRound: false,
@@ -1211,7 +1211,7 @@ export function startMatch(st: S) {
   st.storySceneCount = 0;
   st.biography = []; st.votes = {}; st.wantsVote = {}; st.winner = null;
   st.arrestedId = null; st.finalStory = null; st.lastEvent = null; st.lastScene = null; st.rebate = null;
-  st.encounterWith = null; st.encounterChoices = null; st.encounterInfo = null; st.encounterPairs = []; st.pendingEntry = false; st.intervention = null;
+  st.encounterWith = null; st.encounterChoices = null; st.encounterInfo = null; st.encounterPairs = []; st.pendingEntry = false; st.intervention = null; st.interveneHold = null;
   const detId = st.detectiveChoice && playerById(st, st.detectiveChoice) ? st.detectiveChoice : st.hostId;
   st.detectiveId = detId; st.originalDetectiveId = detId; st.suspendedUntil = -1;
   const others = st.players.filter((p: S) => p.id !== detId);
@@ -2297,6 +2297,14 @@ export function addRobot(st: S) {
 }
 export function doAct(st: S, p: S, type: string, a: S): string | null {
   const actor = currentActor(st);
+  // Apertou INTERVIR, o jogo PARA (Yuri, 30/12): a etapa atual
+  // congela onde está, ele escolhe entre as 3 cartas grandes sem
+  // pressa, e a carta dele entra como a PRÓXIMA etapa da fila —
+  // a antiga etapa 2 vira 3, a 3 vira 4, nenhuma se perde. Nada
+  // anda (nem robô, nem outro jogador) até ele colocar a carta
+  // ou voltar sem intervir; aí a cena atual continua de onde parou.
+  if (st.interveneHold && !(p.id === st.interveneHold.byId && (type === "playCard" || type === "cancelIntervene")))
+    return `⏸️ Jogo parado: ${st.interveneHold.byName} apertou INTERVIR e está escolhendo a carta. A cena continua quando a carta entrar.`;
   if (st.rebate && type !== "playCard" && type !== "passRebate")
     return `Esperando ${st.players.find((x: S) => x.id === st.rebate.toId)?.name ?? "o outro jogador"} rebater ou passar primeiro.`;
   if (st.intervention && !["playCard", "passIntervention", "passRebate"].includes(type))
@@ -2541,6 +2549,32 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       startEncounter(st, p, target, roomOccupants(st, p));
       return null;
     }
+    case "holdIntervene": {
+      if (st.interveneHold) return `⏸️ ${st.interveneHold.byName} já parou o jogo para intervir.`;
+      const investigatingHold = st.phase === "interrogacao"
+        || (st.phase === "turnos" && st.turnStep === "investigar");
+      if (investigatingHold) return "Na hora da investigação ninguém intervém com carta de Ação.";
+      if (!["turnos", "evento", "discussao", "descarte", "votacaoEvento"].includes(st.phase))
+        return "A partida ainda não está em jogo para intervir com carta de Ação.";
+      if (st.rebate?.toId === p.id) return "Você é quem responde ao confronto: rebate ou passa no painel do rebate.";
+      if (p.jailed || p.id === suspendedId(st)) return "Quem está preso ou suspenso não intervém nesta rodada.";
+      if (p.usedAction) return "Você já usou sua carta de Ação nesta rodada — é 1 por pessoa por rodada.";
+      if (p.noActionRound === st.round) return "Apagão: você perdeu a carta de Ação nesta rodada.";
+      if (!p.hand.some((c: S) => !canUseCard(st, p, c.def)))
+        return "Nenhuma carta da sua mão dá para jogar agora.";
+      st.seq = (st.seq ?? 0) + 1;
+      st.interveneHold = { seq: st.seq, byId: p.id, byName: p.name,
+        phase: st.phase, turnStep: st.turnStep ?? null, actorId: actor?.id ?? null };
+      log(st, `⏸️ ${p.name} apertou INTERVIR — jogo PARADO. ${p.name} escolhe entre as 3 cartas, sem pressa: a carta dele entra como a próxima etapa e as seguintes só empurram uma pra frente, nenhuma se perde.`, "event");
+      return null;
+    }
+    case "cancelIntervene": {
+      if (!st.interveneHold || st.interveneHold.byId !== p.id)
+        return "Nenhuma intervenção sua parando o jogo agora.";
+      st.interveneHold = null;
+      log(st, `▶️ ${p.name} voltou sem intervir — o jogo continua da cena onde parou.`);
+      return null;
+    }
     case "passIntervention": {
       if (!st.intervention) return "Nenhuma pausa de intervenção agora.";
       if (!st.intervention.waitingIds.includes(p.id)) return "Você já respondeu a pausa.";
@@ -2570,6 +2604,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       // que ele falou e ANTES de o alvo responder/rebater. Só o
       // alvo do rebate é que responde pelo rebate, não intervém.
       const pendingRebate = st.rebate ? { ...st.rebate } : null;
+      const wasInterveneHold = st.interveneHold?.byId === p.id;
       const interveningBeforeReply = !!pendingRebate && mode === "acao" && p.id !== pendingRebate.toId;
       if (st.rebate && !(mode === "rebate" && st.rebate.toId === p.id) && !interveningBeforeReply)
         return `Esperando ${playerById(st, st.rebate.toId)?.name ?? "o outro jogador"} rebater ou passar primeiro.`;
@@ -2709,6 +2744,12 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       if (mode === "resposta" && st.phase === "discussao") {
         st.discussionQueue.shift();
         if (!st.discussionQueue.length) beginInterrogation(st);
+      }
+      if (wasInterveneHold) {
+        // Colocou a carta: destrava e a cena atual continua, com a
+        // carta dele inserida na fila logo depois da etapa atual.
+        st.interveneHold = null;
+        log(st, `▶️ ${p.name} colocou a carta ${meta.name}${alvoTexto} — ela entrou na fila como a próxima etapa e a cena continua de onde parou.`, "event");
       }
       return null;
     }
@@ -3027,6 +3068,7 @@ function maybeFinishVoting(st: S) {
 // para a câmera acompanhar o robô andando (runBots é o modo
 // instantâneo, usado só pelo vigia anti-travamento).
 export function botStep(st: S): boolean {
+  if (st.interveneHold) return false; // jogo parado: quem apertou INTERVIR está escolhendo a carta
   const actor = currentActor(st);
   if (!actor || !actor.bot) return false;
   const p = actor;
@@ -3221,7 +3263,7 @@ export function viewFor(st: S, me: S) {
     detectiveChoice: st.detectiveChoice, starterId: st.starterId,
     roundStarterId: st.roundStarterId ?? null, drawerId: st.drawerId,
     eventDrawn: !!st.eventDrawn, currentId: st.currentId, turnStep: st.turnStep, encounterWith: st.encounterWith ?? null,
-    encounterChoices: st.encounterChoices ?? null, encounterInfo: st.encounterInfo ?? null, intervention: st.intervention ?? null,
+    encounterChoices: st.encounterChoices ?? null, encounterInfo: st.encounterInfo ?? null, intervention: st.intervention ?? null, interveneHold: st.interveneHold ?? null,
     moveRoll: st.moveRoll, rebate: st.rebate ?? null,
     reachable: st.phase === "turnos" && st.turnStep === "destino" && actor
       ? [...new Set(reachableTiles(st, actor.tile, st.moveRoll ?? 0).map((t) => tilesFor(st)[t]?.room))]

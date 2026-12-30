@@ -16,7 +16,7 @@ const FIELDS = {
 };
 import {
   playSceneClip, stopSceneClips, SCENE_CLIP_LABELS, SCENE_CLIP_RATE,
-  speakEventCard, stopEventSpeech, eventSpeechSupported,
+  speakEventCard, speakWelcome, speakIntervention, intervenePhrase, splitPhrases, stopEventSpeech, eventSpeechSupported,
   type SceneClipKey,
 } from "./sceneAudio";
 import { noirMusic, duckMusicForSpeech, resetSpeechDuck } from "./noirMusic";
@@ -606,6 +606,31 @@ function AppScreens({ layout, savedLayout, onEditLayout }: S) {
   const [notice, setNotice] = useState("");
   const [tvCode, setTvCode] = useState<string | null>(() => invitedTvCode() || null);
   const [homeMode, setHomeMode] = useState<"jogar" | "tv">("jogar");
+  // Boas-vindas narradas (Yuri): entrou na tela inicial, no
+  // primeiro toque a voz alegre recebe — "Seja bem-vindo ao
+  // Mistério da Mansão!" — e depois o narrador de voz grossa
+  // apresenta o RPG. Uma vez por abertura; o botão 🔊 repete.
+  const welcomeDone = useRef(false);
+  const playWelcome = () => {
+    welcomeDone.current = true;
+    try { sessionStorage.setItem("mansao-boas-vindas", "1"); } catch { /* ignore */ }
+    speakWelcome({
+      onStart: () => duckMusicForSpeech(true),
+      onEnd: () => duckMusicForSpeech(false),
+    });
+  };
+  useEffect(() => {
+    if (session || tvCode) return;
+    let already = false;
+    try { already = sessionStorage.getItem("mansao-boas-vindas") === "1"; } catch { /* ignore */ }
+    let audioOff = false;
+    try { audioOff = localStorage.getItem("mansao-audios-cenas") === "0"; } catch { /* ignore */ }
+    if (already || audioOff || welcomeDone.current) return;
+    const onFirstTap = () => { if (!welcomeDone.current) playWelcome(); };
+    window.addEventListener("pointerdown", onFirstTap, { once: true });
+    return () => window.removeEventListener("pointerdown", onFirstTap);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, tvCode]);
   const [transmitOpen, setTransmitOpen] = useState(false);
   const [homeBusy, setHomeBusy] = useState(false);
   const [notFound, setNotFound] = useState<string | null>(null);
@@ -814,7 +839,7 @@ function AppScreens({ layout, savedLayout, onEditLayout }: S) {
             mesa salva ou modo do navegador. Fica preso ao palco,
             no mesmo lugar e proporção em qualquer tela. */}
         <p className="home-version-badge">
-          teste pré-oficial 1 · preso na investigação, Evento lido, intervir sem pausa, bolinhas (prévia)
+          teste pré-oficial 1 · intervir para o jogo, narrador e legenda no Evento, boas-vindas narradas, bolinhas (prévia)
         </p>
         <main className="home-main mx-auto max-w-md px-4 pb-10">
           <div data-lb="inicial:arte" className="home-hero relative -mx-4 overflow-hidden">
@@ -824,6 +849,11 @@ function AppScreens({ layout, savedLayout, onEditLayout }: S) {
               <p className="candle text-2xl" aria-hidden>🕯️</p>
               <h1 className="layout-title font-display font-black tracking-wide text-[#efe3c8] drop-shadow">{layout.texts.title || DEFAULT_LAYOUT.texts.title}</h1>
               <p className="text-base italic text-[var(--dim)]">{layout.texts.subtitle || DEFAULT_LAYOUT.texts.subtitle}</p>
+              <button type="button" onClick={playWelcome}
+                aria-label="Ouvir as boas-vindas: voz alegre e depois o narrador"
+                className="mt-1.5 rounded-full border border-[var(--accent)] bg-black/60 px-4 py-1.5 font-display text-sm font-black text-[var(--accent)]">
+                🔊 Boas-vindas
+              </button>
             </div>
           </div>
 
@@ -1066,10 +1096,10 @@ function clipForStoryScene(scene: S): SceneClipKey | null {
 function useSceneAudio(st: S) {
   const [on, setOn] = useState(() => {
     try {
-      const saved = localStorage.getItem("mansao-audios-cenas");
-      if (saved !== null) return saved === "1";
-      return localStorage.getItem("mansao-narracao") === "1";
-    } catch { return false; }
+      // Tem que ter narrador (Yuri): ligado por padrão, só desliga
+      // se ele desligar no botão.
+      return localStorage.getItem("mansao-audios-cenas") !== "0";
+    } catch { return true; }
   });
   const seenStorySeq = useRef<number | null>(null);
   const seenPauseKey = useRef<string>("");
@@ -1099,19 +1129,19 @@ function useSceneAudio(st: S) {
     const finalIsNew = !!finalKey && finalKey !== seenFinalKey.current;
     seenFinalKey.current = finalKey;
     if (!on) return;
-    for (const scene of fresh) {
-      const clip = clipForStoryScene(scene);
-      // Evento: quem lê é a voz na tela da carta (EventOverlay).
-      if (clip && !(scene.mode === "evento" && eventSpeechSupported())) play(clip);
-      if (scene.mode === "final" && st?.winner) {
-        play(st.winner === "detetive" ? "vitoriaDetetive" : "vitoriaAssassino");
-      }
-    }
-    if (pauseIsNew) play("intervencao");
-    if (finalIsNew && !fresh.some((m: S) => m.mode === "final")) {
-      play("prisao");
-      play(st.winner === "detetive" ? "vitoriaDetetive" : "vitoriaAssassino");
-    }
+    // Uma cena por vez (Yuri): se várias cenas chegaram juntas,
+    // toca só o áudio da cena mais importante — nada de monte de
+    // narração uma em cima da outra atrasando a história.
+    const priority: SceneClipKey[] = ["prisao", "votacaoFinal", "interrogacaoEmocao",
+      "confrontoEmocao", "pistaEncontrada", "inicioRodada", "eventoEmocao"];
+    const clips = fresh
+      .map((scene: S) => clipForStoryScene(scene))
+      // Evento: quem lê é o narrador na cena da carta (EventOverlay).
+      .filter((clip: S) => clip && !(clip === "eventoEmocao" && eventSpeechSupported()));
+    const chosen = priority.find((key) => clips.includes(key));
+    if (chosen) play(chosen);
+    else if (finalIsNew) play("prisao");
+    void pauseIsNew;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [st?.chat, st?.intervention, st?.phase, st?.winner, on]);
   const toggle = () => {
@@ -1304,10 +1334,10 @@ function DiceOverlay({ dice, onClose, onExit }: { dice: S; onClose: () => void; 
     // movimento é curto: mostra, fecha e o peão anda na tela.
     const spinMs = dice.kind === "movimento" ? 900 : 1100;
     const winnerMs = dice.kind === "movimento" ? 1750 : dice.kind === "confronto" ? 2200 : 2550;
-    const closeMs = dice.kind === "pista" ? 9000
-      : dice.kind === "movimento" ? 3500
-      : dice.kind === "interrogacao" ? 5600
-      : dice.kind === "confronto" ? 4400 : 6200;
+    const closeMs = dice.kind === "pista" ? 11000
+      : dice.kind === "movimento" ? 4800
+      : dice.kind === "interrogacao" ? 7500
+      : dice.kind === "confronto" ? 6000 : 8000;
     const t1 = setTimeout(() => { clearInterval(spin); setStage("dois"); }, spinMs);
     const t2 = setTimeout(() => setStage("vencedor"), winnerMs);
     const t3 = setTimeout(() => closeRef.current(), closeMs);
@@ -2184,10 +2214,9 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   const [seenDiceSeq, setSeenDiceSeq] = useState(() => st.lastDice?.seq ?? 0);
   const [seenSceneSeq, setSeenSceneSeq] = useState(() => st.lastScene?.seq ?? 0);
   const [credGiveAll, setCredGiveAll] = useState(true);
-  // INTERVIR no meio da tela (Yuri): clicou no botão grande
-  // piscando, o painel do meio sai da frente e ele escolhe a carta
-  // no painel verde, que fica piscando até jogar ou voltar.
-  const [interveneChoosingKey, setInterveneChoosingKey] = useState("");
+  // INTERVIR (Yuri): apertou o botão grande piscando, o jogo
+  // PARA para todo mundo e as 3 cartas dele aparecem grandes
+  // (IntervenePicker) até ele colocar uma ou voltar.
   const [interveneDismissedKey, setInterveneDismissedKey] = useState("");
   // Prévia das bolinhas: só vira definitivo com o toque do Yuri.
   const [ballsDecision, setBallsDecision] = useState<string>(() => {
@@ -2221,15 +2250,37 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   }, [me.cred]);
   const sceneAudio = useSceneAudio(st);
   const music = useMusic(st);
+  // Apertou INTERVIR: o Detetive anuncia "Alguém está
+  // intervindo!" e o personagem protesta com a frase e a voz
+  // da personalidade dele — na fila única, sem sobrepor.
+  const holdSeqRef = useRef(0);
+  useEffect(() => {
+    const hold = st.interveneHold;
+    if (!hold || hold.seq === holdSeqRef.current) return;
+    holdSeqRef.current = hold.seq;
+    if (!sceneAudio.on) return;
+    const holder = st.players.find((x: S) => x.id === hold.byId);
+    speakIntervention(holder?.personality, {
+      onStart: () => duckMusicForSpeech(true),
+      onEnd: () => duckMusicForSpeech(false),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [st.interveneHold?.seq, sceneAudio.on]);
   const myTurn = st.actorId === me.id;
   const actor = st.players.find((p: S) => p.id === st.actorId);
   const detectiveP = st.players.find((p: S) => p.id === st.detectiveId);
   const overlay = nextOverlay(st, seenEventSeq, seenDiceSeq, seenSceneSeq);
-  const eventOpen = overlay === "event";
-  const diceOpen = overlay === "dice";
+  // Apertou INTERVIR, o jogo PARA (Yuri): a cena atual congela
+  // onde está (não fecha, não some, não avança) enquanto ele
+  // escolhe entre as 3 cartas grandes; colocou a carta, ela
+  // entra como a próxima etapa da fila e a cena continua.
+  const interveneHold = st.interveneHold ?? null;
+  const iHoldIntervene = interveneHold?.byId === me.id;
+  const eventOpen = overlay === "event" && !interveneHold;
+  const diceOpen = overlay === "dice" && !interveneHold;
   // Título grande animado (rodada, acabou a brincadeira, votação,
   // prisão, carta): na ordem em que aconteceu, some sozinho.
-  const sceneOpen = overlay === "scene";
+  const sceneOpen = overlay === "scene" && !interveneHold;
   // Áudio da cena: quem toca é o useSceneAudio, a partir da cena da história.
 
 
@@ -2332,21 +2383,23 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   const myPlayerNow = st.players.find((x: S) => x.id === me.id);
   const investigatingNow = st.phase === "interrogacao"
     || (st.phase === "turnos" && st.turnStep === "investigar");
-  const canInterveneNow = !investigatingNow && st.rebate?.toId !== me.id
+  const canInterveneNow = !interveneHold && !investigatingNow && st.rebate?.toId !== me.id
     && ["turnos", "evento", "discussao", "descarte", "votacaoEvento"].includes(st.phase)
     && !me.jailed && !myPlayerNow?.usedAction && !myPlayerNow?.noAction
     && (me.hand ?? []).some((c: S) => !me.canPlay?.[c.uid])
     && !(st.phase === "turnos" && myTurn && st.turnStep === "acao");
-  const choosingInterveneCard = interveneChoosingKey === "anytime" && canInterveneNow;
+  const choosingInterveneCard = iHoldIntervene;
   const interveneDismissKey = `${st.round}-${st.phase}-${st.turnStep === "encontro" ? "encontro" : "normal"}`;
   const chooseIntervene = () => {
-    // Apertou enquanto o outro lia a carta: a cena dele fecha para
-    // mim e minha carta entra antes de o outro responder.
-    if (sceneOpen && st.lastScene) setSeenSceneSeq(st.lastScene.seq);
-    // Já deixa selecionada a primeira carta que dá para jogar.
+    // Apertou INTERVIR: o jogo para na hora, para todo mundo e
+    // para os robôs. A cena atual fica congelada embaixo e as
+    // minhas 3 cartas aparecem grandes para eu escolher sem
+    // pressa; colocando a carta, ela entra como a próxima etapa
+    // da fila (a antiga 2 vira 3, a 3 vira 4 — nenhuma se perde)
+    // e a cena continua de onde parou.
     const idx = (me.hand ?? []).findIndex((c: S) => !me.canPlay?.[c.uid]);
     if (idx >= 0) { setSelCardIdx(idx); setTargetId(""); setTarget2Id(""); }
-    setInterveneChoosingKey("anytime");
+    doAct("holdIntervene");
   };
   let frontTitle = "";
   let frontHint = "";
@@ -2421,7 +2474,13 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
     const t = setTimeout(() => setHiddenBannerKey(frontKey), 3400);
     return () => clearTimeout(t);
   }, [frontBannerOnly, frontKey]);
-  const frontVisible = !!frontTitle && !(frontBannerOnly && hiddenBannerKey === frontKey);
+  const [frontReadyKey, setFrontReadyKey] = useState("");
+  useEffect(() => {
+    if (!frontTitle) return;
+    const t = setTimeout(() => setFrontReadyKey(frontKey), 800);
+    return () => clearTimeout(t);
+  }, [frontKey, frontTitle]);
+  const frontVisible = !!frontTitle && frontReadyKey === frontKey && !interveneHold && !(frontBannerOnly && hiddenBannerKey === frontKey);
   const showInterveneFloat = canInterveneNow && !choosingInterveneCard
     && (!overlayOpen || sceneOpen) && !drawer && !frontVisible
     && (iAmWaitingIntervention || interveneDismissedKey !== interveneDismissKey);
@@ -2542,7 +2601,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                   targetId={targetId} setTargetId={setTargetId}
                   target2Id={target2Id} setTarget2Id={setTarget2Id}
                   choosingIntervene={choosingInterveneCard}
-                  onBackToPause={() => setInterveneChoosingKey("")}
+                  onBackToPause={() => doAct("cancelIntervene")}
                   doAct={doAct} />
                 </div>)}
               </div>
@@ -2550,6 +2609,17 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
           </>
         )}
       </main>
+      {iHoldIntervene && (
+        <IntervenePicker key={interveneHold.seq} st={st} busy={busy} doAct={doAct} />
+      )}
+      {interveneHold && !iHoldIntervene && (
+        <div className="intervene-hold-banner" role="status"
+          aria-label={`Jogo parado: ${interveneHold.byName} apertou intervir e está escolhendo a carta`}>
+          ⏸️ <strong>JOGO PARADO</strong> — {interveneHold.byName} apertou INTERVIR:{" "}
+          “{intervenePhrase(st.players.find((x: S) => x.id === interveneHold.byId)?.personality)}”
+          Ele está escolhendo a carta; a cena continua quando ela entrar.
+        </div>
+      )}
       {credSplash && (
         <div key={credSplash.key} className={`cred-splash ${credSplash.delta > 0 ? "cred-splash-up" : "cred-splash-down"}`}
           role="status" aria-label={`Sua credibilidade ${credSplash.delta > 0 ? "subiu" : "caiu"} ${Math.abs(credSplash.delta)}: agora é ${credSplash.cred}`}>
@@ -2609,7 +2679,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
         <VotingScene st={st} me={me} doAct={doAct} busy={busy}
           onClose={() => setVoteSceneOpen(false)} />
       )}
-      {!sceneOpen && !eventOpen && !diceOpen && st.rebate?.toId === me.id && (
+      {!interveneHold && !sceneOpen && !eventOpen && !diceOpen && st.rebate?.toId === me.id && (
         <RebatePrompt key={st.rebate.seq} st={st} doAct={doAct} busy={busy} />
       )}
       {drawer && (
@@ -3695,7 +3765,7 @@ function CardFullPanel({ st, selIdx, onSelect, targetId, setTargetId, target2Id,
         </div>
         {choosingIntervene && (
           <p className="card-full-intervene-hint" role="status">
-            ⚔️ <strong>Intervindo:</strong> escolha a carta nas setas{needTarget || needTwo ? ", o alvo," : ""} e toque no botão piscando.
+            ⏸️ <strong>Jogo parado:</strong> escolha uma das suas cartas grandes e coloque — a cena continua depois dela.
             <button type="button" className="card-full-back-pause" onClick={onBackToPause}
               aria-label="Voltar sem intervir agora">← voltar</button>
           </p>
@@ -3752,6 +3822,96 @@ function CardFullPanel({ st, selIdx, onSelect, targetId, setTargetId, target2Id,
       <button type="button" aria-label="Próxima carta" onClick={() => step(1)}
         className="card-full-arrow" disabled={hand.length < 2}>›</button>
     </section>
+  );
+}
+
+// Apertou INTERVIR, o jogo parou (Yuri): as 3 cartas da mão
+// GRANDES na tela, sem pressa nenhuma — a cena atual está
+// congelada embaixo. Escolheu, colocou: a carta entra como a
+// próxima etapa da fila e a cena continua. Voltar sem intervir
+// destrava e a cena segue de onde parou.
+function IntervenePicker({ st, busy, doAct }: S) {
+  const me = st.me;
+  const hand: S[] = me.hand ?? [];
+  const firstPlayable = hand.find((c: S) => !me.canPlay?.[c.uid]);
+  const [selUid, setSelUid] = useState<string>(firstPlayable?.uid ?? hand[0]?.uid ?? "");
+  const [targetId, setTargetId] = useState("");
+  const [target2Id, setTarget2Id] = useState("");
+  const card = hand.find((c: S) => c.uid === selUid) ?? null;
+  const others = st.players.filter((p: S) => p.id !== me.id);
+  const suspects = others.filter((p: S) => p.cred !== null);
+  const pool = card?.target === "suspeito" ? suspects : others;
+  const needTarget = card?.target === "outro" || card?.target === "suspeito";
+  const needTwo = card?.target === "dois";
+  const blocked = card ? me.canPlay?.[card.uid] : null;
+  const targetOk = (!needTarget || targetId) && (!needTwo || (targetId && target2Id && targetId !== target2Id));
+  return (
+    <div className="intervene-picker" role="dialog" aria-modal="true"
+      aria-label="Jogo parado: você apertou intervir. Escolha uma das suas três cartas grandes para colocar.">
+      <p className="intervene-picker-title" role="status">⏸️ JOGO PARADO — VOCÊ VAI INTERVIR</p>
+      <p className="intervene-picker-protest" role="status">
+        ✋ “{intervenePhrase(me.personality)}”
+        <span>{me.name}{me.personality ? ` · ${me.personality}` : ""}</span>
+      </p>
+      <p className="intervene-picker-hint">
+        A cena parou onde estava, sem pressa. Escolha uma das suas 3 cartas:
+        ela entra como a próxima etapa e a cena continua depois dela.
+      </p>
+      <div className="intervene-picker-cards">
+        {hand.map((c: S) => {
+          const cBlocked = me.canPlay?.[c.uid];
+          const selected = c.uid === selUid;
+          return (
+            <div key={c.uid}
+              className={`layout-card intervene-big-card ${c.def === "cumplice" ? "layout-card-dark" : ""} ${selected ? "intervene-big-card-selected" : ""} ${cBlocked ? "intervene-big-card-blocked" : ""}`}>
+              <button type="button" disabled={!!cBlocked || busy}
+                aria-label={`Escolher a carta ${c.name} para intervir${selected ? " (escolhida)" : ""}`}
+                aria-pressed={selected}
+                onClick={() => { setSelUid(c.uid); setTargetId(""); setTarget2Id(""); }}
+                className="intervene-big-card-main">
+                <span className="intervene-big-kind" aria-hidden>{c.kind === "acao-resposta" ? "⚔️🛡️" : "⚔️"}</span>
+                <span className="intervene-big-name">{c.name}</span>
+                <span className="intervene-big-text">{c.text}</span>
+                <span className="intervene-big-tag">
+                  {c.kind === "acao-resposta" ? "[Ação/Resposta]" : "[só Ação]"}{c.role ? ` · só ${c.role}` : ""}
+                </span>
+                {cBlocked && <span className="intervene-big-blocked">{cBlocked}</span>}
+              </button>
+              {selected && !cBlocked && (needTarget || needTwo) && (
+                <div className="intervene-big-targets">
+                  <select aria-label="Jogador alvo da carta de intervenção" value={targetId}
+                    onChange={(e) => setTargetId(e.target.value)}>
+                    <option value="">{needTwo ? "Primeiro jogador…" : "Em quem usar?"}</option>
+                    {pool.map((x: S) => <option key={x.id} value={x.id}>{x.name} — {x.personality ?? ""}{x.cred !== null ? ` (⭐ ${x.cred})` : ""}</option>)}
+                  </select>
+                  {needTwo && (
+                    <select aria-label="Segundo jogador alvo da carta de intervenção" value={target2Id}
+                      onChange={(e) => setTarget2Id(e.target.value)}>
+                      <option value="">Segundo jogador…</option>
+                      {suspects.map((x: S) => <option key={x.id} value={x.id}>{x.name} (⭐ {x.cred})</option>)}
+                    </select>
+                  )}
+                </div>
+              )}
+              {selected && !cBlocked && (
+                <button type="button" disabled={busy || !targetOk}
+                  aria-label={`Colocar a carta ${c.name} e continuar a cena`}
+                  onClick={() => doAct("playCard", { uid: c.uid, mode: "acao", targetId: targetId || undefined, target2Id: target2Id || undefined })}
+                  className="intervene-place-btn">
+                  {busy ? "⏳ Colocando…" : needTarget && !targetOk ? "Escolha em quem usar ↑" : "⚔️ COLOCAR ESTA CARTA"}
+                </button>
+              )}
+            </div>
+          );
+        })}
+        {hand.length === 0 && <p className="intervene-picker-hint">Mão vazia — volte e o jogo continua.</p>}
+      </div>
+      <button type="button" disabled={busy} className="intervene-cancel-btn"
+        aria-label="Voltar sem intervir: o jogo continua da cena onde parou"
+        onClick={() => doAct("cancelIntervene")}>
+        ← Voltar sem intervir (o jogo continua)
+      </button>
+    </div>
   );
 }
 
@@ -3869,65 +4029,84 @@ function RebatePrompt({ st, doAct, busy }: S) {
 
 function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
   const ev = st.lastEvent;
-  // Cena da carta em ritmo pausado (Yuri): primeiro só a carta
-  // bonitinha sozinha na tela, sem nada por cima; depois o
-  // história explica o que ela faz (fala curta, uma informação de
-  // cada vez); só então aparece o OK pequeno. Nada gigante, nada
-  // vazando do fundo — o fundo é fechado e limpo.
-  const [stage, setStage] = useState<"carta" | "explica" | "ok">("carta");
-  // Só os dados rolados resolvendo ESTE Evento entram na carta
-  // (o motor marca ev.diceSeq), e pequenos, dentro dela.
+  // Cena de RPG do Evento (Yuri, 30/12): puxou, mostra a carta E
+  // a cena na tela — arte da mansão de fundo, a carta, a história
+  // se formando e a LEGENDA correndo embaixo, frase por frase,
+  // junto com o narrador de voz grossa. Uma cena por vez, sem
+  // pressa: o botão OK só aparece/ativa quando a narração
+  // termina (botão sincronizado com a fala); 2s depois prossegue.
+  const [stage, setStage] = useState<"carta" | "cena" | "ok">("carta");
   const dice = ev.diceSeq && st.lastDice?.seq === ev.diceSeq ? st.lastDice : null;
   const story = [...(st.chat ?? [])].reverse().find((m: S) =>
     m.kind === "historia" && m.mode === "evento" && m.card?.name === ev.name && m.round === st.round);
-  // Leitura em voz alta (Yuri): quem puxou, nome da carta, o que
-  // ela faz e o resultado — o que está acontecendo, lido na hora.
+  const narrationParts = [
+    ev.forVoting ? "Evento da votação final." : `Carta de Evento. ${ev.byName} puxou a carta.`,
+    `${ev.name}.`,
+    String(ev.text ?? ""),
+    ev.credCards?.length ? `Antes dela: ${ev.credCards.map((c: S) => c.label).join(", ")}.` : "",
+    dice ? `Dados: ${dice.rolls.map((r: S) => `${r.name} tirou ${r.value}`).join(", ")}.` : "",
+    story?.text ? String(story.text) : "",
+    story?.outcome ? `Resultado: ${story.outcome}` : "",
+  ].filter(Boolean);
+  const phrases = splitPhrases(narrationParts.join(" "));
+  const [phraseIdx, setPhraseIdx] = useState(-1);
   const [reading, setReading] = useState(false);
-  // Acabou a leitura, pode prosseguir (Yuri): 2 segundos depois de
-  // a voz terminar, a carta fecha e o jogo anda sozinho. Tocar em
-  // OK vai na hora; tocar em Ouvir de novo cancela e lê outra vez.
   const [proceeding, setProceeding] = useState(false);
   const proceedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const readWatchdog = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const captionTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const readStarted = useRef(false);
   const proceedRef = useRef<() => void>(() => {});
-  const cancelProceed = () => {
+  const clearTimers = () => {
     if (proceedTimer.current) clearTimeout(proceedTimer.current);
-    proceedTimer.current = null;
-    setProceeding(false);
+    if (readWatchdog.current) clearTimeout(readWatchdog.current);
+    if (captionTimer.current) clearInterval(captionTimer.current);
+    proceedTimer.current = null; readWatchdog.current = null; captionTimer.current = null;
   };
-  const readEvent = () => {
-    cancelProceed();
+  const finishNarration = () => {
+    setReading(false); duckMusicForSpeech(false);
+    setPhraseIdx(phrases.length - 1);
+    setStage("ok");
+    setProceeding(true);
+    if (proceedTimer.current) clearTimeout(proceedTimer.current);
+    proceedTimer.current = setTimeout(() => proceedRef.current(), 2000);
+  };
+  const readEvent = (speak = true) => {
+    clearTimers();
+    setProceeding(false);
     readStarted.current = false;
-    const parts = [
-      ev.forVoting ? "Evento da votação final." : `Carta de Evento. ${ev.byName} puxou a carta.`,
-      `${ev.name}.`,
-      String(ev.text ?? ""),
-      ev.credCards?.length ? `Antes dela: ${ev.credCards.map((c: S) => c.label).join(", ")}.` : "",
-      dice ? `Dados: ${dice.rolls.map((r: S) => `${r.name} tirou ${r.value}`).join(", ")}.` : "",
-      story?.outcome ? `Resultado: ${story.outcome}` : "",
-    ].filter(Boolean).join(" ");
-    const ok = speakEventCard(parts, {
+    setStage("cena");
+    const ok = speak && speakEventCard(narrationParts.join(" "), {
       onStart: () => {
         readStarted.current = true;
         if (readWatchdog.current) clearTimeout(readWatchdog.current);
         setReading(true); duckMusicForSpeech(true);
       },
-      onEnd: () => {
-        setReading(false); duckMusicForSpeech(false);
-        if (readWatchdog.current) clearTimeout(readWatchdog.current);
-        if (!readStarted.current) { setStage("ok"); return; }
-        setStage("ok");
-        setProceeding(true);
-        proceedTimer.current = setTimeout(() => proceedRef.current(), 2000);
-      },
+      // Legenda sincronizada: cada frase falada acende embaixo.
+      onPhrase: (i: number) => setPhraseIdx(i),
+      onEnd: () => { if (readStarted.current) finishNarration(); },
     });
-    if (!ok) { setReading(false); setStage("ok"); }
-    else {
-      // Voz bloqueada pelo aparelho: não trava a carta esperando.
+    if (!ok) {
+      // Sem voz no aparelho: a legenda corre sozinha, no ritmo de
+      // leitura, e o OK só entra no fim dela.
+      setPhraseIdx(0);
+      let i = 0;
+      captionTimer.current = setInterval(() => {
+        i += 1;
+        if (i >= phrases.length) {
+          if (captionTimer.current) clearInterval(captionTimer.current);
+          finishNarration();
+        } else setPhraseIdx(i);
+      }, 2600);
+    } else {
       readWatchdog.current = setTimeout(() => {
-        if (!readStarted.current) { setReading(false); setStage("ok"); }
-      }, 3000);
+        if (!readStarted.current) {
+          // Voz bloqueada pelo aparelho: legenda corre e não trava.
+          setReading(false);
+          setPhraseIdx(phrases.length - 1);
+          setStage("ok");
+        }
+      }, 3500);
     }
     return ok;
   };
@@ -3935,34 +4114,36 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
   readRef.current = readEvent;
   useEffect(() => {
     setStage("carta");
-    // Tempo 1: só a carta (nome). Tempo 2: a explicação e a cena
-    // da história aparecem. Tempo 3: o OK pequeno.
-    const explainMs = 1250;
-    const readMs = Math.min(5200, 2400 + String(ev.text ?? "").length * 42);
-    const t1 = setTimeout(() => setStage("explica"), explainMs);
-    const t2 = setTimeout(() => setStage("ok"), explainMs + readMs);
-    // Com os áudios ligados, a carta é lida sozinha assim que a
-    // explicação aparece. Desligados, só no botão 🔊 (toque dele).
-    const tRead = audioOn ? setTimeout(() => readRef.current(), explainMs + 250) : null;
+    setPhraseIdx(-1);
+    // Tempo 1: só a carta e a arte. Tempo 2: a cena entra e o
+    // narrador lê com a legenda correndo. Tempo 3 (só no fim da
+    // fala): o OK aparece.
+    const t1 = setTimeout(() => setStage("cena"), 1600);
+    // Áudios ligados: o narrador lê sozinho. Desligados: só a
+    // legenda corre (o botão 🔊 chama a voz quando ele quiser).
+    const tRead = setTimeout(() => readRef.current(audioOn), 1750);
+    const tCaption = null;
     return () => {
-      clearTimeout(t1); clearTimeout(t2);
+      clearTimeout(t1);
       if (tRead) clearTimeout(tRead);
-      if (proceedTimer.current) clearTimeout(proceedTimer.current);
-      if (readWatchdog.current) clearTimeout(readWatchdog.current);
+      if (tCaption) clearTimeout(tCaption);
+      clearTimers();
       stopEventSpeech(); setReading(false); setProceeding(false); resetSpeechDuck();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ev.seq]);
   const closeReading = (fn: () => void) => () => {
-    if (proceedTimer.current) clearTimeout(proceedTimer.current);
-    if (readWatchdog.current) clearTimeout(readWatchdog.current);
+    clearTimers();
     stopEventSpeech(); setReading(false); setProceeding(false); resetSpeechDuck(); fn();
   };
   proceedRef.current = closeReading(canAck ? onAck : onClose);
+  const caption = phraseIdx >= 0 ? phrases[phraseIdx] : null;
   return (
-    <div className="card-scene fixed inset-0 z-40" role="dialog" aria-modal="true"
+    <div className="event-rpg-scene fixed inset-0 z-40" role="dialog" aria-modal="true"
       aria-label={`Evento: ${ev.name}. ${ev.text}`}>
-      <div className="card-scene-center">
+      <img src={mansaoImg} alt="" aria-hidden className="event-rpg-art" />
+      <div className="event-rpg-shade" aria-hidden />
+      <div className="event-rpg-center">
         <div data-lb="evento:carta" className="layout-event-card card-scene-card card-flip-in">
           <p className="card-scene-kind">
             {ev.forVoting ? "🎩 Evento da votação" : `🎴 Evento · puxado por ${ev.byName}`}
@@ -3981,6 +4162,7 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
                 🎲 {dice.rolls.map((r: S) => `${r.name}: ${r.value}`).join(" · ")}
               </p>
             )}
+            {story?.title && <p className="card-scene-note">📖 {story.title}</p>}
             {story?.actor?.quote && (
               <p className="card-scene-note">
                 <strong style={{ color: story.actor.color }}>{story.actor.name}</strong>
@@ -3988,23 +4170,21 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
               </p>
             )}
             {story?.outcome && <p className="card-scene-note">Resultado: {story.outcome}</p>}
-            {story && <p className="card-scene-note">📖 Cena {story.sceneNo} entrou no bate-papo da história.</p>}
           </div>
         </div>
-        {/* O OK só aparece depois da explicação — pequeno. */}
         <div data-lb="evento:botoes" className="card-scene-actions">
           {stage !== "carta" && (
             <button type="button" onClick={() => readEvent()}
-              aria-label={reading ? "Lendo a carta de Evento em voz alta — tocar para ler de novo" : "Ouvir a carta de Evento lida em voz alta"}
+              aria-label={reading ? "O narrador está lendo o Evento — tocar para ouvir de novo" : "Ouvir o narrador ler o Evento de novo"}
               aria-pressed={reading}
               className={`card-scene-listen ${reading ? "is-reading" : ""}`}>
-              {reading ? "🔊 Lendo o Evento…" : proceeding ? "🔊 Ouvir de novo" : "🔊 Ouvir o Evento"}
+              {reading ? "🎙️ Narrador lendo…" : "🔊 Ouvir o narrador"}
             </button>
           )}
           {stage === "ok" && (
             <>
               <button type="button" onClick={closeReading(canAck ? onAck : onClose)}
-                aria-label={proceeding ? "Leitura acabou: prosseguindo em 2 segundos, tocar para ir agora" : undefined}
+                aria-label={proceeding ? "Narração acabou: prosseguindo em 2 segundos, tocar para ir agora" : undefined}
                 className={`card-scene-ok ${proceeding ? "card-scene-ok-proceeding" : ""}`}>
                 {proceeding ? "▶️ Prosseguindo em 2s…" : canAck ? "OK — todos viram" : "OK"}
               </button>
@@ -4017,6 +4197,21 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
             </>
           )}
         </div>
+      </div>
+      {/* Legenda correndo embaixo, junto com a voz do narrador. */}
+      <div className="event-rpg-caption" role="status"
+        aria-label={caption ? `Legenda da narração: ${caption}` : "Legenda da narração"}>
+        <span className="event-rpg-caption-who">🎙️ Narrador</span>
+        <span key={phraseIdx} className="event-rpg-caption-text">
+          {caption ?? (stage === "carta" ? `${ev.byName} puxou uma carta de Evento…` : "…")}
+        </span>
+        {phrases.length > 1 && phraseIdx >= 0 && (
+          <span className="event-rpg-caption-progress" aria-hidden>
+            {phrases.map((_: string, i: number) => (
+              <span key={i} className={i <= phraseIdx ? "is-on" : ""} />
+            ))}
+          </span>
+        )}
       </div>
     </div>
   );
@@ -4221,7 +4416,7 @@ function RulesText() {
       <p><strong>Credibilidade</strong> inicial é o número do dado, na cartela junto da personalidade. Zerou: voz de prisão, uma rodada sem jogar — <strong>mas preso também senta para a investigação com o Detetive</strong>, responde e joga os dados como todo mundo. Na saída, dado contra o Detetive e fica com a diferença (empatou/perdeu, volta com 1), protegido na rodada do retorno e na seguinte.</p>
       <p><strong>Rodadas e provas = jogadores menos o Detetive.</strong> Quem tira maior dado começa e escolhe o sentido; a cada rodada o começo anda, e quem começa puxa o Evento no início — cada suspeito puxa um Evento na partida.</p>
       <p><strong>Cartas de Credibilidade</strong> (+1/−1/+2/−2) moram no baralho de Evento: saiu uma, aplica em quem puxou e puxa outra até sair Evento de verdade. Se o Detetive puxar, ele escolhe dar para todos ou não.</p>
-      <p><strong>Mão de 3 cartas e intervenção sem pausa:</strong> o jogo <strong>não para perguntando</strong> — o botão <strong>⚔️ Você quer intervir?</strong> fica na tela, piscando, e cada um aperta <strong>na hora que quiser</strong>. Jogador pode <strong>intervir a qualquer momento</strong> com a carta de Ação — na vez dos outros, no Evento, na discussão — <strong>menos na hora da investigação</strong> (interrogação e investigar a prova), quando não tem intervenção. Continua <strong>1 carta de Ação por pessoa por rodada</strong>: intervir gasta a sua; quem não for intervir passa na pausa, e quando todos responderam o jogo continua. A carta jogada aparece limpa na tela <strong>dizendo quem usou e em quem foi usada</strong> (carta sem jogador alvo diz isso também), na tela, na cena da história do bate-papo e na biografia; se foi em quem está no mesmo cômodo, abre o rebate e as duas aparecem lado a lado, cada uma com seu alvo. Além da Ação, por rodada cabe 1 carta como Resposta (na discussão ou rebatendo). Depois compra o que falta para 3; se não usou nenhuma, descarta 1 obrigatoriamente.</p>
+      <p><strong>Mão de 3 cartas e intervenção sem pausa:</strong> o botão <strong>⚔️ Você quer intervir?</strong> fica na tela, piscando, e cada um aperta <strong>na hora que quiser</strong> — <strong>apertou, o jogo para</strong>: a cena congela, suas <strong>3 cartas aparecem grandes</strong> para escolher sem pressa, e colocando a carta ela entra como a <strong>próxima etapa da fila</strong> (a antiga etapa 2 vira 3, a 3 vira 4, nenhuma se perde) e a cena continua de onde parou. Jogador pode <strong>intervir a qualquer momento</strong> com a carta de Ação — na vez dos outros, no Evento, na discussão — <strong>menos na hora da investigação</strong> (interrogação e investigar a prova), quando não tem intervenção. Continua <strong>1 carta de Ação por pessoa por rodada</strong>: intervir gasta a sua; quem não for intervir passa na pausa, e quando todos responderam o jogo continua. A carta jogada aparece limpa na tela <strong>dizendo quem usou e em quem foi usada</strong> (carta sem jogador alvo diz isso também), na tela, na cena da história do bate-papo e na biografia; se foi em quem está no mesmo cômodo, abre o rebate e as duas aparecem lado a lado, cada uma com seu alvo. Além da Ação, por rodada cabe 1 carta como Resposta (na discussão ou rebatendo). Depois compra o que falta para 3; se não usou nenhuma, descarta 1 obrigatoriamente.</p>
       <p><strong>Movimento no campo:</strong> os quadrados marrons desenhados na mansão são as casas, e cada jogador é uma estatueta/peão de xadrez de base quadrada na sua cor. O botão <strong>🎯 Focar</strong> dá zoom no cômodo onde você está — tocar de novo (<strong>⌂ Mapa todo</strong>) mostra a mansão inteira — e <strong>Seguir na minha vez</strong> acompanha você automaticamente. As casas são poucas, mas o caminho é todo ligado: onde faltar ligação entre cômodos vizinhos, entram só as casas de passagem do caminho mais curto, sem casa ilhada. <strong>Casas = dado:</strong> tirou 5, anda exatamente 5 casas (4=4, 3=3, 2=2, 1=1, 6=6) — não anda menos. Os destinos a exatamente esse número de casas acendem sozinhos em todas as direções, e tocar num mostra o caminho numerado 1, 2, 3, 4, 5 até ele. O destaque é só o contorno do quadrado, sem tampar o mapa: contorno dourado anda dentro do cômodo; contorno verde — ou tocar no nome verde do cômodo — fica dentro de outro cômodo. Não há porta para abrir: caminho livre pelos quadrados de dentro, é só parar numa casa do cômodo. Toque numa casa para ver o caminho e confirme em Andar/Entrar e andar — o peão anda casa a casa, uma vez só, sem voltar ao lugar e andar de novo. O cômodo onde ele parar é onde ele está para prova, encontro e votação.</p>
       <p><strong>Provas:</strong> 1 por cômodo, virada para baixo, cada uma com seu valor de dado (+ tirar mais, − tirar menos). Achou: esconda num cômodo ou entregue ao Detetive na interrogação por +1.</p>
       <p><strong>Encontro e confronto — só contam os cômodos:</strong> entrada (Hall da Escada) e jardim (Pátio da Fonte) não contam. O encontro acontece <strong>só quando alguém entra num cômodo ocupado — 1 vez</strong>: se na próxima rodada os dois ainda estiverem juntos no mesmo cômodo, <strong>não confronta de novo</strong>; só se alguém novo aparecer (entrar) é que tem encontro, e quem entrou <strong>escolhe um</strong> dos que já estavam lá para confrontar. Antes de rolar, a tela explica o que está valendo: se um dos dois estiver carregando a prova do crime, pode ser pego — rolem os dados e veremos o que acontece. Maior dado fica com a prova se o outro carregar; empate, os dois veem se o outro carrega; só os dois sabem o resultado sobre a prova. Robô contra robô segue a mesma ordem, um passo de cada vez: entra, explica, rola, e só então o próximo joga. Carta de Ação jogada em quem está no mesmo cômodo aparece limpa na tela e abre o <strong>rebate</strong>: o alvo pode rebater com 1 carta de Resposta (vale o efeito dela, gasta a Resposta da rodada) ou passar — rebatendo, as <strong>duas cartas aparecem lado a lado</strong> na tela de todos. No confronto aparecem <strong>quem está confrontando</strong>: os dois personagens como <strong>hologramas</strong>, as duas fotos projetadas frente a frente, com nome e personalidade — são <strong>10 personagens</strong>, um de cada personalidade, e o seu reage no canto com as expressões (alegre/confiante com credibilidade alta, nervoso roendo as unhas com credibilidade baixa, confronto, dado, evento, prisão e vitória).</p>
