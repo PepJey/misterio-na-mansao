@@ -5046,3 +5046,154 @@ html, body, .stage, .stage * {
 .mini-map-mine-pawn {
   width: 2.6%; height: auto; aspect-ratio: 1; border-width: 2px;
 }
+
+/* ================================================================
+   Reteste oficial 31/12 (1l) — falhas que sobraram:
+   (1) peões Sala de Estar/Banheiro sobre o rótulo, casa vazia;
+       dois na mesma casa, nenhum centrado (App: placa menor no
+       topo do cômodo, grupo de peões centrado no quadrado);
+   (2) SUA VEZ transitório cobrindo a fileira de baixo;
+   (3) banner do dado cobrindo destino/peão/Focar/Mapa todo;
+   (4) banner superior cobrindo a Biblioteca, minimapa a Cozinha;
+   (5) Fuga "Como Ação" cortado/sobrepondo;
+   (6) voltar sem intervir repetia dado+convite (App) e o
+       dropdown de alvo não selecionava (App: alvo por botões).
+   (3)+(4) Nada de aviso/controle por cima do mapa: onde estou,
+   aviso do dado/destino, zoom, Focar/Mapa todo e Seguir moram
+   numa barra EMBAIXO do mapa; minimapa só com a câmera
+   aproximada, pequeno. (2) SUA VEZ/intervir/acontecendo agora
+   compactos na coluna direita, abaixo da instrução e acima das
+   bolinhas — sem alcançar a fileira de baixo.
+   ================================================================ */
+.board-footer {
+  flex: none; display: flex; align-items: center; gap: 8px;
+  padding: 6px 2px 0; min-height: 52px; box-sizing: border-box;
+}
+.board-footer .board-focus-chip {
+  position: static; flex: 0 1 auto; max-width: 302px;
+  border-radius: 12px; padding: 6px 11px;
+  font-size: 13.5px; line-height: 1.22; pointer-events: none;
+}
+.board-footer-mid { flex: 1 1 auto; min-width: 0; }
+.board-dice-status {
+  margin: 0; border-radius: 12px; background: #241a08;
+  border: 1.5px solid rgba(201,162,39,.55);
+  padding: 6px 12px; text-align: center;
+  font-size: 14.5px; font-weight: 700; line-height: 1.25; color: #ffd94d;
+}
+.board-footer .board-legend {
+  margin: 0; text-align: center; font-size: 13px; font-style: italic;
+  color: var(--dim); line-height: 1.25;
+}
+.board-selected-bar {
+  display: flex; align-items: center; gap: 8px;
+  border-radius: 12px; border: 1.5px solid #c9a227; background: #241a08;
+  padding: 5px 8px 5px 12px;
+}
+.board-selected-bar p { flex: 1; min-width: 0; margin: 0; font-size: 14.5px; line-height: 1.22; }
+.board-andar-btn, .board-voltar-btn {
+  flex: none; min-height: 40px; padding: 6px 16px; border-radius: 11px;
+  font-family: var(--font-display); font-weight: 900; font-size: 15px; cursor: pointer;
+}
+.board-andar-btn { background: var(--accent); color: var(--on-accent); border: 2px solid var(--accent); }
+.board-voltar-btn { background: #241a08; color: var(--accent); border: 2px solid var(--accent); }
+.pc-layout .board-footer .board-controls,
+.board-footer .board-controls {
+  position: static; flex: none; display: flex; align-items: center;
+  gap: 6px; margin: 0; max-width: none; height: auto;
+}
+.board-zoom-btn {
+  width: 40px; height: 40px; min-height: 40px; border-radius: 9999px;
+  border: 1.5px solid #c9a227; background: rgba(18,11,5,.92);
+  color: #efe3c8; font-family: var(--font-display);
+  font-size: 20px; font-weight: 900; line-height: 1; cursor: pointer; padding: 0;
+}
+.board-focus-btn, .board-follow-btn {
+  min-height: 42px; padding: 6px 15px; border-radius: 11px; cursor: pointer;
+  font-family: var(--font-display); font-weight: 900; font-size: 15px;
+  white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.45);
+}
+.board-focus-btn { background: var(--accent); color: var(--on-accent); border: 2px solid var(--accent); }
+.board-focus-btn:disabled { opacity: .4; }
+.board-follow-btn { background: var(--surface); color: var(--text); border: 1.5px solid var(--border); }
+.board-follow-on { background: var(--emerald); color: #fff; border-color: var(--emerald); }
+.stage .board-minimap-zoomed { width: 132px; opacity: .94; }
+
+/* (2) Avisos compactos na coluna direita: abaixo da instrução,
+   acima das bolinhas/fileira de baixo. */
+.happening-now {
+  position: fixed; left: calc(76% + 14px); right: 10px; top: 132px; bottom: auto;
+  width: auto; max-width: none; padding: .45rem .7rem .5rem .55rem;
+  box-sizing: border-box;
+}
+.happening-now-face { width: 44px; height: 44px; }
+.happening-now-kicker { font-size: 11px; }
+.happening-now-actor { font-size: 18px; }
+.happening-now-next { font-size: 14px; }
+.happening-now-latest { font-size: 14.5px; line-height: 1.22; }
+.front-cta-docked { top: 132px; }
+.front-cta-docked .front-cta-panel { padding: 12px 14px 14px; border-radius: 18px; }
+.front-cta-docked .front-cta-title { font-size: 26px; }
+.front-cta-docked .front-cta-hint { font-size: 15px; margin-top: 5px; }
+.front-cta-docked .front-cta-btns { margin-top: 10px; }
+.front-cta-docked .front-cta-btn { min-height: 50px; font-size: 18px; padding: 8px 12px; }
+.front-cta-docked.front-cta-banner-only .front-cta-panel { padding: 10px 14px 12px; }
+.front-cta-docked.front-cta-banner-only .front-cta-title { font-size: 24px; }
+.front-cta-docked.front-cta-banner-only .front-cta-hint { font-size: 14.5px; margin-top: 4px; }
+.intervene-float { top: 132px; gap: 7px; }
+.intervene-float-btn { min-height: 52px; font-size: 20px; padding: 8px 12px; border-radius: 16px; }
+.intervene-float-pass, .intervene-float-dismiss {
+  min-height: 38px; font-size: 14.5px; padding: 5px 16px;
+}
+.intervene-float-over-dialog { top: 10px; width: 260px; max-width: 260px; }
+.intervene-float-over-dialog .intervene-float-btn { min-height: 48px; font-size: 18px; }
+
+/* (6) Alvo por botões com nome: toque escolhe, aceso = escolhido. */
+.target-picker { display: flex; flex-direction: column; gap: 5px; }
+.target-picker-label {
+  margin: 0; font-family: var(--font-display); font-weight: 900;
+  font-size: 12.5px; letter-spacing: .06em; color: #bbf7d0; line-height: 1.15;
+}
+.target-picker-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.target-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 38px; padding: 6px 11px; border-radius: 9999px;
+  border: 2px solid var(--border); background: var(--surface); color: var(--text);
+  font-family: var(--font-display); font-weight: 900; font-size: 14px;
+  line-height: 1.12; cursor: pointer; box-sizing: border-box;
+}
+.target-chip-dot { flex: none; width: 11px; height: 11px; border-radius: 9999px; border: 1.5px solid rgba(255,255,255,.75); }
+.target-chip-chosen {
+  background: var(--accent); color: var(--on-accent);
+  outline: 3px solid rgba(255,217,77,.55); outline-offset: 1px;
+}
+.target-chip:disabled { opacity: .32; cursor: not-allowed; }
+.card-full-targets .target-chip { min-height: 36px; font-size: 13.5px; padding: 5px 10px; }
+.intervene-big-targets .target-picker-label { color: #ffd94d; font-size: 14px; }
+.intervene-big-targets .target-chip { min-height: 44px; font-size: 16px; padding: 7px 13px; }
+.intervene-big-card-main { flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.intervene-big-targets, .intervene-place-btn { flex: none; }
+
+/* (5) Carta verde inteira sem corte nem sobreposição (Fuga
+   Estratégica: nome em 2 linhas + texto longo + 2 botões): quem
+   encolhe/roda é só a carta; alvo e botões sempre visíveis
+   embaixo dela, dentro do painel. */
+.pc-layout .card-full-body {
+  overflow: hidden; justify-content: safe center; gap: .4rem;
+}
+.pc-layout .card-full-card {
+  flex: 0 1 auto; min-height: 0; width: 100%; max-height: none;
+  overflow-y: auto; overflow-x: hidden; scrollbar-width: thin;
+  justify-content: flex-start; padding: .5rem .65rem .55rem;
+}
+.pc-layout .card-full-kind { font-size: .9rem; }
+.pc-layout .card-full-name { font-size: 1.08rem; line-height: 1.12; margin-top: .12rem; }
+.pc-layout .card-full-text { font-size: .88rem; line-height: 1.23; margin-top: .26rem; }
+.pc-layout .card-full-tag { font-size: .7rem; margin-top: .3rem; }
+.pc-layout .card-full-body:has(.card-full-targets) .card-full-name { font-size: 1rem; }
+.pc-layout .card-full-body:has(.card-full-targets) .card-full-text { font-size: .84rem; }
+.card-full-targets, .card-full-actions, .card-full-hint,
+.card-full-blocked, .card-full-intervene-hint {
+  width: 100%; margin-inline: 0; box-sizing: border-box;
+}
+.pc-layout .card-full-actions { width: 100%; margin: 0; }

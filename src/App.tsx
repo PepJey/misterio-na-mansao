@@ -2034,11 +2034,14 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
           </div>
           {/* room labels + crime + proofs + secret doors */}
           {st.rooms.map((roomName: string, room: number) => {
-            // Placa do cômodo no topo da peça (nome legível sem
-            // cobrir os móveis); cômodo removido não tem placa.
+            // Placa do cômodo colada no topo da peça, pequena
+            // (reteste 31/12: peão da Sala de Estar/Banheiro em
+            // cima do rótulo, com a casa marrom parecendo vazia):
+            // a placa fica acima da fileira de cima das casas e
+            // nunca embaixo do peão. Cômodo removido não tem placa.
             const def = roomDefsOrDefault(st.roomDefs)[room];
             if (!def || def.removed) return null;
-            const c = { x: ((def.x + def.w / 2) / 24) * 100, y: ((def.y + 0.36) / 15) * 100 };
+            const c = { x: ((def.x + def.w / 2) / 24) * 100, y: ((def.y + 0.27) / 15) * 100 };
             const proofs = st.proofsOnBoard.filter((pr: S) => pr.room === room);
             // Entrar no cômodo pelo nome: se alguma casa acesa fica
             // dentro dele, tocar no nome escolhe a casa mais perto.
@@ -2051,16 +2054,16 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
                   <button type="button" onClick={() => { if (!drag.current?.moved) setSelected(enterHere); }}
                     aria-label={`Entrar em ${roomName}: ${enterHere.dist} passo(s) pelas casas marrons`}
                     className="room-label block min-h-0 whitespace-nowrap rounded-md border-2 border-[#7be495] bg-[#0a1f10]/90 px-1.5 py-0.5 font-display font-black uppercase leading-tight tracking-widest text-[#c8ffd8]"
-                    style={{ fontSize: labelPx(0.5, 8, 12), borderWidth: thin(2) }}>
+                    style={{ fontSize: labelPx(0.42, 7, 10.5), borderWidth: thin(2) }}>
                     {roomName}
                   </button>
                 ) : (
-                  <span className="room-label pointer-events-none block whitespace-nowrap rounded-md border border-[#c9a227]/70 bg-[#120b05]/85 px-1.5 py-0.5 font-display font-black uppercase leading-tight tracking-widest text-[#f3e5c3] shadow-[0_2px_8px_rgba(0,0,0,.8)]" style={{ fontSize: labelPx(0.5, 8, 12) }}>
+                  <span className="room-label pointer-events-none block whitespace-nowrap rounded-md border border-[#c9a227]/70 bg-[#120b05]/85 px-1.5 py-0.5 font-display font-black uppercase leading-tight tracking-widest text-[#f3e5c3] shadow-[0_2px_8px_rgba(0,0,0,.8)]" style={{ fontSize: labelPx(0.42, 7, 10.5) }}>
                     {st.crimeRoom === room ? "🩸 " : ""}{roomName}
                   </span>
                 )}
                 {proofs.map((pr: S) => (
-                  <span key={pr.id} className="minimap-dot-pulse mt-0.5 block rounded border border-[#c9a227] bg-[#241a08]/90 px-1 font-bold leading-tight text-[#ffd94d]" style={{ fontSize: labelPx(0.5, 8.5, 12), borderWidth: thin(1.5) }}>
+                  <span key={pr.id} className="minimap-dot-pulse mt-0.5 block rounded border border-[#c9a227] bg-[#241a08]/90 px-1 font-bold leading-tight text-[#ffd94d]" style={{ fontSize: labelPx(0.42, 7, 10.5), borderWidth: thin(1.5) }}>
                     🔎 pista
                   </span>
                 ))}
@@ -2147,37 +2150,44 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
             if (!t) return null;
             const sameTile = st.players.filter((x: S) => pawnTile(x) === pawnTile(p));
             const pos = sameTile.findIndex((x: S) => x.id === p.id);
-            const cols = Math.ceil(Math.sqrt(sameTile.length));
-            const rows = Math.ceil(sameTile.length / cols);
             const mine = !!st.me && p.id === st.me.id;
             // Peão EXATAMENTE em cima da casa marrom (Yuri: às
-            // vezes ficava pra fora, bugado). Causas antigas: a
-            // figura era maior que a altura da casa e ancorada
-            // pela base no centro (cabeça fora do quadrado), o
-            // pb-[7%] empurrava o peão para cima (padding % é da
-            // largura da folha inteira) e, dividindo a casa, o
-            // deslocamento fixo jogava os peões para fora dela.
-            // Agora o botão É a casa (largura 1/24, altura 1/15 da
-            // folha, centro no centro da casa) e a figura cabe
-            // inteira dentro do quadrado marrom (84% da casa, que
-            // é o recuo do desenho). Dividindo, a casa se reparte
-            // em subcasas e cada peão fica dentro da sua parte —
-            // ninguém sai do quadrado, em nenhum cômodo.
+            // vezes ficava pra fora, bugado; reteste 31/12: dois
+            // na mesma casa, nenhum centrado). Sozinho, o peão fica
+            // no centro exato do quadrado. Dividindo a casa, o
+            // GRUPO fica centrado no quadrado marrom: os peões se
+            // juntam em volta do centro (par lado a lado encostado
+            // no meio, trio em triângulo, quatro em quadrado), cada
+            // figura inteira dentro do recuo de 8% do desenho —
+            // ninguém encosta na borda nem fica jogado para o canto
+            // da subcasa, em nenhum cômodo.
             const cellH = 100 / 15;
-            const subW = CELL_W / cols;
-            const subH = cellH / rows;
-            const offX = ((pos % cols) - (cols - 1) / 2) * subW;
-            const offY = (Math.floor(pos / cols) - (rows - 1) / 2) * subH;
-            // Altura da figura (% da subcasa) para a silhueta
-            // inteira ficar dentro do quadrado marrom (recuo de
-            // 8% do desenho), mesmo nas subcasas da borda quando
-            // vários peões dividem a casa: limite pela altura e
-            // pela largura (casa 1,305x mais larga que alta,
-            // figura 40x48). Sozinho: 84% da casa.
-            const figPct = Math.min(
-              100 - 16 * rows,
-              (0.84 - (cols - 1) / cols) * 156.5 * rows,
-            );
+            const n = sameTile.length;
+            // Posições em fração da casa, a partir do centro dela.
+            const spots: [number, number][] =
+              n <= 1 ? [[0, 0]]
+              : n === 2 ? [[-0.19, 0], [0.19, 0]]
+              : n === 3 ? [[-0.2, -0.17], [0.2, -0.17], [0, 0.18]]
+              : n === 4 ? [[-0.2, -0.19], [0.2, -0.19], [-0.2, 0.19], [0.2, 0.19]]
+              : (() => {
+                  const cols = Math.ceil(Math.sqrt(n));
+                  const rows = Math.ceil(n / cols);
+                  return Array.from({ length: n }, (_, i) => [
+                    ((i % cols) - (cols - 1) / 2) * (0.72 / cols),
+                    (Math.floor(i / cols) - (rows - 1) / 2) * (0.72 / rows),
+                  ] as [number, number]);
+                })();
+            const [fx = 0, fy = 0] = spots[pos] ?? [0, 0];
+            const offX = fx * CELL_W;
+            const offY = fy * cellH;
+            // Altura da figura (% da casa): sozinho quase enche o
+            // quadrado marrom; dividindo, encolhe o bastante para a
+            // silhueta inteira ficar dentro do recuo, com o grupo
+            // centrado. O botão segue sendo a casa inteira (toque
+            // fácil), centrado no mesmo ponto da figura.
+            const figPct = n <= 1 ? 82 : n === 2 ? 66 : n === 3 ? 48 : n === 4 ? 44 : n <= 6 ? 38 : 32;
+            const subW = CELL_W;
+            const subH = cellH;
             return (
               <button key={p.id} type="button"
                 aria-label={mine && myTurnDestino ? `Seu peão em ${st.rooms[p.room]} — toque para ver todas as direções do dado ${st.moveRoll}` : `Peão de ${p.name}${p.personality ? `, ${p.personality},` : ""} em ${st.rooms[p.room]}`}
@@ -2195,7 +2205,7 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
                     className="relative mx-auto block h-full w-auto" style={{ transform: "none" }} />
                   {p.jailed && <span aria-hidden className="absolute right-0 top-0 text-[9px] leading-none">⛓</span>}
                   {mine && (
-                    <span aria-hidden className="board-you-label" style={{ top: -cellPx * 0.55, fontSize: labelPx(0.42, 8, 12) }}>
+                    <span aria-hidden className="board-you-label" style={{ top: -cellPx * 0.4, fontSize: labelPx(0.36, 7, 10.5) }}>
                       VOCÊ ▼
                     </span>
                   )}
@@ -2204,27 +2214,12 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
             );
           })}
         </div>
-        <div role="status" className="board-focus-chip">
-          {camOnOther && actor
-            ? <>🎥 Vez de <strong>{actor.name}</strong> em {st.rooms[actor.room]} — câmera acompanhando</>
-            : focusPlayer && focusRoomName
-              ? <>📍 {st.me && focusPlayer.id === st.me.id ? "Você está" : `${focusPlayer.name} está`} em <strong>{focusRoomName}</strong>
-                  {nearby.length > 0 && <> · perto: {nearby.map((x: S) => x.name).join(", ")}</>}
-                  {myTurnDestino && reachRooms.length > 0 && <> · dado alcança: <span className="board-focus-reach">{reachRooms.join(", ")}</span></>}
-                </>
-              : <>📍 Mapa da mansão</>}
-        </div>
-        <div className="board-zoom-btns absolute right-2 top-2 z-40 flex flex-col gap-1.5">
-          <button type="button" aria-label="Aproximar o mapa" onClick={() => zoomStep(1.4)}
-            className="h-10 w-10 rounded-full border border-[#c9a227] bg-black/70 font-display text-xl font-bold text-[#efe3c8]">+</button>
-          <button type="button" aria-label="Afastar o mapa" onClick={() => zoomStep(1 / 1.4)}
-            className="h-10 w-10 rounded-full border border-[#c9a227] bg-black/70 font-display text-xl font-bold text-[#efe3c8]">−</button>
-          {/* "Mapa todo" só num lugar (reteste 31/12: duplicado no
-              topo e embaixo): fica no botão Focar/Mapa todo embaixo
-              do mapa; aqui em cima só +/− de zoom. */}
-        </div>
-        {/* minimap: whole mansion, pawns + reachable area, click to jump */}
-        <div aria-label="Mini mapa da mansão" className="board-minimap absolute bottom-2 left-2 z-40 w-[26%] overflow-hidden rounded-lg border-2 border-[#c9a227] bg-black/60 shadow-lg">
+        {/* Minimapa só quando a câmera aproxima (reteste 31/12:
+            com a mansão inteira na tela ele cobria a Cozinha à
+            toa). Aproximou, ele aparece pequeno no canto para
+            saber onde está e tocar para pular. */}
+        {scale > containScale + 0.02 && (
+        <div aria-label="Mini mapa da mansão" className="board-minimap board-minimap-zoomed absolute bottom-2 left-2 z-40 overflow-hidden rounded-lg border-2 border-[#c9a227] bg-black/60 shadow-lg">
           <div className="relative aspect-[209/100] w-full">
             <MansionBoardArt tiles={tiles} rooms={st.roomDefs} className="absolute inset-0 h-full w-full" />
             {reach.map((r: S) => {
@@ -2266,54 +2261,74 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
               }} />
           </div>
         </div>
-      </div>
-      <div className="board-controls mt-2 flex gap-2">
-        <button type="button" onClick={focusOnCharacter} disabled={!focusPlayer}
-          aria-pressed={focusedRoom !== null && focusedRoom === focusRoomNow}
-          aria-label={focusedRoom !== null && focusedRoom === focusRoomNow
-            ? "Voltar: mostrar o mapa todo"
-            : `Focar: zoom no cômodo onde ${st.me ? "você está" : "quem joga está"}${focusRoomNow !== null ? ` (${st.rooms[focusRoomNow]})` : ""}`}
-          className="flex-1 rounded-xl bg-[var(--accent)] px-3 py-2.5 font-display text-[15px] font-black text-[var(--on-accent)] disabled:opacity-40">
-          {focusedRoom !== null && focusedRoom === focusRoomNow
-            ? "⌂ Mapa todo"
-            : "🎯 Focar"}
-        </button>
-        {st.me && (
-          <button type="button" onClick={toggleFollow} aria-pressed={follow}
-            aria-label={follow ? "Desligar seguir meu personagem na minha vez" : "Ligar seguir meu personagem na minha vez"}
-            className={`rounded-xl px-3 py-2.5 font-display text-[15px] font-bold ${follow ? "bg-[var(--emerald)] text-white" : "border border-[var(--border)] bg-[var(--surface)]"}`}>
-            {follow ? "👁️ Seguindo" : "👁️ Seguir"}
-          </button>
         )}
       </div>
-      {myTurnDestino && !selected && (
-        <p className="mt-1.5 rounded-xl bg-[#241a08] px-3 py-2 text-center text-[15px] font-semibold leading-snug text-[#ffd94d]" role="status">
-          🎲 Tirou {st.moveRoll} = anda exatamente {st.moveRoll} casa(s), nem menos: destinos acesos em todas as direções a {st.moveRoll} casas — toque num e o caminho aparece numerado {Array.from({ length: st.moveRoll ?? 0 }, (_, i) => i + 1).join("-")}. Depois toque em <strong>Andar</strong>.
-        </p>
-      )}
-      {selected && (
-        <div className="mt-2 flex items-center gap-2 rounded-2xl border border-[#c9a227] bg-[#241a08] px-3 py-2.5">
-          <p className="flex-1 text-[16px] leading-snug">
-            {tiles[selected.tile]?.room !== myRoom
-              ? <>Entrar em <strong>{st.rooms[tiles[selected.tile]?.room]}</strong> — exatamente {selected.dist} casa(s): caminho {Array.from({ length: selected.dist }, (_, i) => i + 1).join(" → ")}.</>
-              : <>Andar dentro de <strong>{st.rooms[tiles[selected.tile]?.room]}</strong> — exatamente {selected.dist} casa(s): caminho {Array.from({ length: selected.dist }, (_, i) => i + 1).join(" → ")}.</>}
-          </p>
-          <button type="button" onClick={confirmMove}
-            className="rounded-xl bg-[var(--accent)] px-4 py-2.5 font-display font-black text-[var(--on-accent)]">
-            {tiles[selected.tile]?.room !== myRoom ? "Entrar e andar" : "Andar"}
-          </button>
-          <button type="button" onClick={() => setSelected(null)}
-            className="rounded-xl border-2 border-[var(--accent)] bg-[#241a08] px-3 py-2.5 font-display font-black text-[var(--accent)]">
-            ← Voltar
-          </button>
+      {/* Barra embaixo do mapa (reteste 31/12): onde estou, aviso
+          do dado/destino, Focar/Mapa todo, Seguir e zoom ficam
+          FORA do mapa — nada cobre Biblioteca, Cozinha, destino,
+          peão nem a fileira de baixo das casas. Na TV a barra
+          some (o mapa é a tela). */}
+      {!tv && (
+      <div className="board-footer">
+        <div role="status" className="board-focus-chip">
+          {camOnOther && actor
+            ? <>🎥 Vez de <strong>{actor.name}</strong> em {st.rooms[actor.room]}</>
+            : focusPlayer && focusRoomName
+              ? <>📍 {st.me && focusPlayer.id === st.me.id ? "Você está" : `${focusPlayer.name} está`} em <strong>{focusRoomName}</strong>
+                  {nearby.length > 0 && <> · perto: {nearby.map((x: S) => x.name).join(", ")}</>}
+                  {myTurnDestino && reachRooms.length > 0 && <> · dado alcança: <span className="board-focus-reach">{reachRooms.join(", ")}</span></>}
+                </>
+              : <>📍 Mapa da mansão</>}
         </div>
-      )}
-      {!myTurnDestino && (
-        <p className="board-legend mt-1 text-center text-sm italic text-[var(--dim)]">
-          Contorno piscando = onde {st.me ? "você está" : "está quem joga"} · 🔎 = pista para investigar ·
-          depois do dado, as casas alcançáveis ganham só contorno: dourado anda dentro do cômodo, verde fica dentro de outro cômodo.
-          Pinça ou +/− para zoom, arraste para mover.
-        </p>
+        <div className="board-footer-mid">
+          {selected ? (
+            <div className="board-selected-bar">
+              <p>
+                {tiles[selected.tile]?.room !== myRoom
+                  ? <>Entrar em <strong>{st.rooms[tiles[selected.tile]?.room]}</strong> — exatamente {selected.dist} casa(s): {Array.from({ length: selected.dist }, (_, i) => i + 1).join(" → ")}</>
+                  : <>Andar em <strong>{st.rooms[tiles[selected.tile]?.room]}</strong> — exatamente {selected.dist} casa(s): {Array.from({ length: selected.dist }, (_, i) => i + 1).join(" → ")}</>}
+              </p>
+              <button type="button" onClick={confirmMove} className="board-andar-btn">
+                {tiles[selected.tile]?.room !== myRoom ? "Entrar e andar" : "Andar"}
+              </button>
+              <button type="button" onClick={() => setSelected(null)} className="board-voltar-btn">
+                ← Voltar
+              </button>
+            </div>
+          ) : myTurnDestino ? (
+            <p className="board-dice-status" role="status">
+              🎲 Tirou {st.moveRoll} = anda exatamente {st.moveRoll} casa(s): toque num destino aceso, veja o caminho numerado e toque em <strong>Andar</strong>.
+            </p>
+          ) : (
+            <p className="board-legend">
+              Contorno piscando = onde {st.me ? "você está" : "está quem joga"} · 🔎 = pista · arraste ou pinça para zoom
+            </p>
+          )}
+        </div>
+        <div className="board-controls">
+          <button type="button" aria-label="Afastar o mapa" onClick={() => zoomStep(1 / 1.4)}
+            className="board-zoom-btn">−</button>
+          <button type="button" aria-label="Aproximar o mapa" onClick={() => zoomStep(1.4)}
+            className="board-zoom-btn">+</button>
+          <button type="button" onClick={focusOnCharacter} disabled={!focusPlayer}
+            aria-pressed={focusedRoom !== null && focusedRoom === focusRoomNow}
+            aria-label={focusedRoom !== null && focusedRoom === focusRoomNow
+              ? "Voltar: mostrar o mapa todo"
+              : `Focar: zoom no cômodo onde ${st.me ? "você está" : "quem joga está"}${focusRoomNow !== null ? ` (${st.rooms[focusRoomNow]})` : ""}`}
+            className="board-focus-btn">
+            {focusedRoom !== null && focusedRoom === focusRoomNow
+              ? "⌂ Mapa todo"
+              : "🎯 Focar"}
+          </button>
+          {st.me && (
+            <button type="button" onClick={toggleFollow} aria-pressed={follow}
+              aria-label={follow ? "Desligar seguir meu personagem na minha vez" : "Ligar seguir meu personagem na minha vez"}
+              className={`board-follow-btn ${follow ? "board-follow-on" : ""}`}>
+              {follow ? "👁️ Seguindo" : "👁️ Seguir"}
+            </button>
+          )}
+        </div>
+      </div>
       )}
     </section>
   );
@@ -2586,7 +2601,23 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
     && (me.hand ?? []).some((c: S) => !me.canPlay?.[c.uid])
     && !(st.phase === "turnos" && myTurn && st.turnStep === "acao");
   const choosingInterveneCard = iHoldIntervene || intervenePending;
-  const interveneDismissKey = `${st.round}|${st.phase}|${st.turnStep ?? ""}|${st.actorId ?? ""}|${st.lastScene?.seq ?? 0}|${st.lastEvent?.seq ?? 0}`;
+  // Cena = vez de quem está jogando nesta fase/rodada. Sem seq de
+  // dado/cena na chave: o dado fechar sozinho (auto-resolve) não
+  // faz o convite de intervir renascer na mesma cena (reteste
+  // 31/12: voltar sem intervir repetia dado + convite, confuso).
+  const interveneDismissKey = `${st.round}|${st.phase}|${st.actorId ?? ""}`;
+  const cancelInterveneBack = () => {
+    setIntervenePending(false);
+    if (intervenePendingTimer.current) clearTimeout(intervenePendingTimer.current);
+    // Voltou sem intervir: o dado/cena que já estava na tela NÃO
+    // repete do começo (ele já foi visto; o resultado fica no
+    // dado de baixo e no "acontecendo agora") e o convite some
+    // pelo resto desta cena. Intervir pelo painel verde continua.
+    if (st.lastDice) setSeenDiceSeq(st.lastDice.seq);
+    if (st.lastScene) setSeenSceneSeq(st.lastScene.seq);
+    setInterveneDismissedKey(interveneDismissKey);
+    doAct("cancelIntervene");
+  };
   const chooseIntervene = () => {
     // Apertou INTERVIR: o jogo para na hora, para todo mundo e
     // para os robôs. A cena atual fica congelada embaixo e as
@@ -2767,10 +2798,6 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                 {(!tvMode || (st.phase === "turnos" && st.turnStep === "destino" && myTurn)) && (
                   <Board st={st} onMove={onMove} holdPawnAnim={!!(eventOpen || diceOpen || sceneOpen)} />
                 )}
-                {st.phase !== "interrogacao" && !overlayOpen && !frontVisible && !drawer && !showInterveneFloat
-                  && !(st.phase === "turnos" && st.turnStep === "destino" && myTurn) && (
-                  <HappeningNow st={st} actor={actor} onOpenStory={() => setDrawer("mesa")} />
-                )}
               </div>
               <div data-lb={st.phase === "interrogacao" ? undefined : "partida:action"} className="area-right">
                 <header data-lb={st.phase === "interrogacao" ? undefined : "partida:header"} className="game-topbar" aria-label="Botões da mesa">
@@ -2847,7 +2874,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                   targetId={targetId} setTargetId={setTargetId}
                   target2Id={target2Id} setTarget2Id={setTarget2Id}
                   choosingIntervene={choosingInterveneCard}
-                  onBackToPause={() => doAct("cancelIntervene")}
+                  onBackToPause={cancelInterveneBack}
                   doAct={doAct} />
                 </div>)}
               </div>
@@ -2860,12 +2887,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
         <IntervenePicker key={interveneHold?.seq ?? "pending"} st={st}
           busy={busy || !iHoldIntervene} pending={!iHoldIntervene}
           doAct={(type: string, extra: S = {}) => {
-            if (type === "cancelIntervene") {
-              setIntervenePending(false);
-              // Voltou sem intervir: o convite não reaparece nesta
-              // cena cobrindo o mapa (reteste 31/12).
-              setInterveneDismissedKey(interveneDismissKey);
-            }
+            if (type === "cancelIntervene") { cancelInterveneBack(); return; }
             doAct(type, extra);
           }} />
       )}
@@ -2882,6 +2904,12 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
           <span className="cred-splash-delta">{credSplash.delta > 0 ? `+${credSplash.delta}` : credSplash.delta} ⭐</span>
           <span className="cred-splash-sub">sua credibilidade agora é {credSplash.cred}</span>
         </div>
+      )}
+      {/* Acontecendo agora fora da área do mapa (ela corta o que
+          passa dela): ancorado na coluna direita, compacto. */}
+      {st.phase !== "lobby" && st.phase !== "interrogacao" && !overlayOpen && !frontVisible && !drawer && !showInterveneFloat
+        && !(st.phase === "turnos" && st.turnStep === "destino" && myTurn) && (
+        <HappeningNow st={st} actor={actor} onOpenStory={() => setDrawer("mesa")} />
       )}
       {showInterveneFloat && (
         <div className={`intervene-float ${sceneOpen || diceOpen ? "intervene-float-over-dialog" : ""}`} role="region" aria-label="Intervir com carta de Ação quando quiser">
@@ -3957,6 +3985,35 @@ function BottomStrip({ st, layout, selIdx, onSelect, showCharacter, identityOpen
   );
 }
 
+// Alvo da carta por botões com nome (reteste 31/12: o dropdown
+// de alvo não selecionava no telefone — a lista nativa abre fora
+// do palco girado/escalado e o toque se perde). Tocar no nome
+// escolhe na hora, escolhido fica aceso; tocar de novo desmarca.
+function TargetPicker({ label, pool, value, onPick, excludeId }: S) {
+  return (
+    <div className="target-picker" role="group" aria-label={label}>
+      <p className="target-picker-label">{label}</p>
+      <div className="target-picker-row">
+        {pool.map((p: S) => {
+          const chosen = value === p.id;
+          const excluded = excludeId && excludeId === p.id;
+          return (
+            <button key={p.id} type="button" disabled={!!excluded}
+              aria-pressed={chosen}
+              aria-label={`${label}: ${p.name}${p.personality ? `, ${p.personality}` : ""}${p.cred !== null && p.cred !== undefined ? `, credibilidade ${p.cred}` : ""}${chosen ? " (escolhido)" : ""}`}
+              onClick={() => onPick(chosen ? "" : p.id)}
+              className={`target-chip ${chosen ? "target-chip-chosen" : ""}`}
+              style={{ borderColor: p.color }}>
+              <span className="target-chip-dot" style={{ background: p.color }} aria-hidden />
+              {p.name}{p.cred !== null && p.cred !== undefined ? ` ⭐${p.cred}` : ""}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function CardFullPanel({ st, selIdx, onSelect, targetId, setTargetId, target2Id, setTarget2Id, doAct, choosingIntervene, onBackToPause }: S) {
   const me = st.me;
   const hand: S[] = me.hand ?? [];
@@ -4016,15 +4073,11 @@ function CardFullPanel({ st, selIdx, onSelect, targetId, setTargetId, target2Id,
         {blocked && <p className="card-full-blocked">{blocked}</p>}
         {(needTarget || needTwo) && !blocked && (canAcao || canResposta) && (
           <div className="card-full-targets">
-            <select aria-label="Jogador alvo da carta" value={targetId} onChange={(e) => setTargetId(e.target.value)}>
-              <option value="">{needTwo ? "Primeiro jogador…" : "Em quem usar?"}</option>
-              {pool.map((p: S) => <option key={p.id} value={p.id}>{p.name} — {p.personality ?? ""}{p.cred !== null ? ` (⭐ ${p.cred})` : ""}</option>)}
-            </select>
+            <TargetPicker label={needTwo ? "Primeiro jogador" : "Em quem usar?"} pool={pool}
+              value={targetId} onPick={setTargetId} excludeId={needTwo ? target2Id : ""} />
             {needTwo && (
-              <select aria-label="Segundo jogador alvo da carta" value={target2Id} onChange={(e) => setTarget2Id(e.target.value)}>
-                <option value="">Segundo jogador…</option>
-                {suspects.map((p: S) => <option key={p.id} value={p.id}>{p.name} (⭐ {p.cred})</option>)}
-              </select>
+              <TargetPicker label="Segundo jogador" pool={suspects}
+                value={target2Id} onPick={setTarget2Id} excludeId={targetId} />
             )}
           </div>
         )}
@@ -4123,17 +4176,11 @@ function IntervenePicker({ st, busy, doAct, pending }: S) {
               </button>
               {selected && !cBlocked && (needTarget || needTwo) && (
                 <div className="intervene-big-targets">
-                  <select aria-label="Jogador alvo da carta de intervenção" value={targetId}
-                    onChange={(e) => setTargetId(e.target.value)}>
-                    <option value="">{needTwo ? "Primeiro jogador…" : "Em quem usar?"}</option>
-                    {pool.map((x: S) => <option key={x.id} value={x.id}>{x.name} — {x.personality ?? ""}{x.cred !== null ? ` (⭐ ${x.cred})` : ""}</option>)}
-                  </select>
+                  <TargetPicker label={needTwo ? "Primeiro jogador" : "Em quem usar?"} pool={pool}
+                    value={targetId} onPick={setTargetId} excludeId={needTwo ? target2Id : ""} />
                   {needTwo && (
-                    <select aria-label="Segundo jogador alvo da carta de intervenção" value={target2Id}
-                      onChange={(e) => setTarget2Id(e.target.value)}>
-                      <option value="">Segundo jogador…</option>
-                      {suspects.map((x: S) => <option key={x.id} value={x.id}>{x.name} (⭐ {x.cred})</option>)}
-                    </select>
+                    <TargetPicker label="Segundo jogador" pool={suspects}
+                      value={target2Id} onPick={setTarget2Id} excludeId={targetId} />
                   )}
                 </div>
               )}
@@ -4239,19 +4286,11 @@ function RebatePrompt({ st, doAct, busy }: S) {
         )}
         {card && (needTarget || needTwo) && !myPlayer?.usedResponse && (
           <div className="mt-3 flex flex-col gap-2">
-            <select aria-label="Jogador alvo do rebate" value={targetId}
-              onChange={(e) => setTargetId(e.target.value)}
-              className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[16px]">
-              <option value="">{needTwo ? "Primeiro jogador…" : "Em quem usar?"}</option>
-              {pool.map((p: S) => <option key={p.id} value={p.id}>{p.name} — {p.personality ?? ""}{p.cred !== null ? ` (⭐ ${p.cred})` : ""}</option>)}
-            </select>
+            <TargetPicker label={needTwo ? "Primeiro jogador" : "Em quem usar?"} pool={pool}
+              value={targetId} onPick={setTargetId} excludeId={needTwo ? target2Id : ""} />
             {needTwo && (
-              <select aria-label="Segundo jogador alvo do rebate" value={target2Id}
-                onChange={(e) => setTarget2Id(e.target.value)}
-                className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[16px]">
-                <option value="">Segundo jogador…</option>
-                {suspects.map((p: S) => <option key={p.id} value={p.id}>{p.name} (⭐ {p.cred})</option>)}
-              </select>
+              <TargetPicker label="Segundo jogador" pool={suspects}
+                value={target2Id} onPick={setTarget2Id} excludeId={targetId} />
             )}
           </div>
         )}
