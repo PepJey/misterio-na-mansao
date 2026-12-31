@@ -4908,3 +4908,141 @@ html, body, .stage, .stage * {
 .pc-layout .card-full-body { flex: 0 1 auto; }
 .pc-layout .card-full .card-full-actions,
 .pc-layout .card-full-actions { width: min(244px, 82%); margin: 0 auto; }
+
+/* ================================================================
+   Reteste oficial 31/12 (1k) — falhas que sobraram:
+   (1) "SUA VEZ" cobrindo o topo do mapa;
+   (2) banner de intervir persistente cobrindo a Biblioteca,
+       inclusive na própria vez (some na própria vez, no App);
+   (3) carta da direita com a última linha cortada e o botão
+       "COMO RESPOSTA" quebrando;
+   (4) convite com rolagem dentro dos campos (link cortado no
+       código, última linha do texto escondida).
+   (1)+(2) Os dois avisos saem de cima do mapa e ancoram na
+   coluna direita (24%), abaixo da instrução — o mesmo lugar,
+   um de cada vez: SUA VEZ na minha vez, intervir na vez dos
+   outros. Mapa, Biblioteca, bolinhas e carta verde livres.
+   ================================================================ */
+.front-cta-docked {
+  inset: auto; top: 124px; left: calc(76% + 14px); right: 10px;
+  width: auto; padding: 0; box-sizing: border-box;
+  align-items: stretch; justify-content: flex-start;
+}
+.front-cta-docked .front-cta-panel {
+  width: 100%; padding: 14px 16px 16px; border-width: 3px;
+  border-radius: 20px; box-sizing: border-box;
+}
+.front-cta-docked .front-cta-title { font-size: 30px; line-height: 1.12; }
+.front-cta-docked .front-cta-hint { font-size: 16.5px; line-height: 1.3; margin-top: 7px; }
+.front-cta-docked .front-cta-btns { margin-top: 12px; gap: 9px; }
+.front-cta-docked .front-cta-btn {
+  flex: 1 1 100%; min-height: 56px; font-size: 20px;
+  padding: 10px 14px; border-radius: 16px; overflow-wrap: break-word;
+}
+.front-cta-docked.front-cta-banner-only {
+  align-items: stretch; padding-bottom: 0;
+}
+.front-cta-docked.front-cta-banner-only .front-cta-panel {
+  width: 100%; padding: 14px 16px 16px; border-radius: 20px;
+}
+.front-cta-docked.front-cta-banner-only .front-cta-title { font-size: 30px; }
+.front-cta-docked.front-cta-banner-only .front-cta-hint {
+  font-size: 16.5px; margin-top: 7px;
+}
+.intervene-float {
+  top: 124px; left: calc(76% + 14px); right: 10px; bottom: auto;
+  width: auto; max-width: none; transform: none;
+  flex-direction: column; flex-wrap: nowrap; align-items: stretch;
+  justify-content: flex-start; gap: 8px; box-sizing: border-box;
+}
+.intervene-float-btn {
+  flex: none; width: 100%; min-height: 58px;
+  padding: 10px 14px; font-size: 22px; line-height: 1.15;
+  border-radius: 18px; box-sizing: border-box;
+}
+.intervene-float-pass, .intervene-float-dismiss {
+  flex: none; align-self: center; min-height: 44px;
+  padding: 6px 20px; font-size: 16px; white-space: nowrap;
+}
+/* Sobre diálogo de carta/dado: mesmo canto direito, no topo —
+   visível para intervir sem tapar a cena nem a Biblioteca. */
+.intervene-float-over-dialog {
+  top: 10px; left: auto; right: 10px; width: 283px; max-width: 283px;
+  flex-direction: column; align-items: stretch; gap: 7px;
+}
+.intervene-float-over-dialog .intervene-float-btn {
+  min-height: 50px; padding: 8px 14px; font-size: 20px;
+}
+.intervene-float-over-dialog .intervene-float-pass,
+.intervene-float-over-dialog .intervene-float-dismiss {
+  min-height: 40px; padding: 5px 16px; font-size: 15px;
+}
+
+/* (3) Carta da direita inteira: proporcional (largura de carta,
+   altura do conteúdo — sem vazio gigante), última linha sempre
+   dentro, botões curtos numa linha só ("Como Ação"/"Resposta",
+   nome completo no aria-label). Com seletor de alvo ou dica a
+   carta encolhe mais para caber tudo sem cortar; se um dia
+   passar, o corpo rola com barra visível a partir do topo. */
+.pc-layout .card-full-panel { padding: .4rem .25rem; }
+.pc-layout .card-full-body {
+  overflow-y: auto; overflow-x: hidden; scrollbar-width: thin;
+  justify-content: safe center; gap: .4rem; padding-bottom: 2px;
+}
+.pc-layout .card-full-card {
+  flex: 0 1 auto; width: min(244px, 100%); margin: 0 auto;
+  max-height: none; overflow: visible; box-sizing: border-box;
+  justify-content: flex-start; padding: .5rem .65rem .6rem;
+}
+.pc-layout .card-full-kind { font-size: .9rem; line-height: 1; }
+.pc-layout .card-full-name { font-size: 1.12rem; line-height: 1.12; margin-top: .15rem; }
+.pc-layout .card-full-text { font-size: .88rem; line-height: 1.24; margin-top: .3rem; }
+.pc-layout .card-full-tag { font-size: .7rem; margin-top: .35rem; }
+.pc-layout .card-full-body:has(.card-full-targets) .card-full-name { font-size: 1rem; }
+.pc-layout .card-full-body:has(.card-full-targets) .card-full-text {
+  font-size: .82rem; line-height: 1.2;
+}
+.pc-layout .card-full-body:has(.card-full-hint) .card-full-name { font-size: 1.05rem; }
+.pc-layout .card-full-body:has(.card-full-hint) .card-full-text { font-size: .85rem; }
+.card-full-targets, .card-full-hint, .card-full-blocked,
+.card-full-intervene-hint {
+  width: min(244px, 100%); margin-inline: auto; box-sizing: border-box;
+}
+.pc-layout .card-full-actions {
+  width: min(244px, 100%); margin: 0 auto; flex-wrap: nowrap; gap: .4rem;
+}
+.pc-layout .card-full-use {
+  flex: 1 1 0; min-width: 0; min-height: 44px;
+  padding: .4rem .3rem; font-size: .92rem; line-height: 1.12;
+  white-space: nowrap; overflow-wrap: normal; box-sizing: border-box;
+}
+.pc-layout .card-full-use-blink {
+  white-space: normal; overflow-wrap: break-word; text-wrap: balance;
+}
+/* Bolinhas um pouco mais compactas sobram altura para a carta. */
+.cred-balls { padding: .35rem .5rem .4rem; }
+.cred-balls-title { margin-bottom: .2rem; }
+.cred-balls-row { padding: 2px 2px 2px; }
+.cred-ball-face { max-width: 38px; }
+.cred-ball-name { margin-top: 5px; font-size: 11.5px; }
+.cred-balls-actions { margin-top: .35rem; }
+.cred-balls-approve, .cred-balls-reject { min-height: 32px; font-size: 13px; }
+
+/* (4) Convite sem rolagem dentro dos campos: links quebram em
+   duas linhas inteiras (código visível) e o texto do convite
+   cabe inteiro no campo, última linha incluída. */
+.invite-panel .invite-link-field {
+  height: 54px; resize: none; overflow: hidden;
+  word-break: break-all; font-size: 13.5px; line-height: 1.3;
+}
+.invite-panel textarea#invite-text {
+  height: 172px; resize: none; overflow: hidden;
+  font-size: 14.5px; line-height: 1.32;
+}
+
+/* Peão no mini mapa do modo mão: mesmo campo 24x15 do
+   tabuleiro, ponto centrado e menor que a casa marrom. */
+.mini-map-mine { aspect-ratio: 209 / 100; max-height: none; }
+.mini-map-mine-pawn {
+  width: 2.6%; height: auto; aspect-ratio: 1; border-width: 2px;
+}

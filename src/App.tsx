@@ -404,14 +404,14 @@ function InvitePanel({ code, playerCount, onClose, onExit }: S) {
   const copyTvLink = async () => {
     setCopyError("");
     if (await copyText(tvLink(code))) { setTvLinkCopied(true); return; }
-    const el = document.getElementById("invite-tv-link") as HTMLInputElement | null;
+    const el = document.getElementById("invite-tv-link") as HTMLTextAreaElement | null;
     if (el) { el.focus(); el.select(); }
     setCopyError("Não consegui copiar sozinho — o link da TV ficou selecionado: segure o dedo nele e toque em Copiar.");
   };
   const copyLink = async () => {
     setCopyError("");
     if (await copyText(link)) { setLinkCopied(true); return; }
-    const el = document.getElementById("room-link") as HTMLInputElement | null;
+    const el = document.getElementById("room-link") as HTMLTextAreaElement | null;
     if (el) { el.focus(); el.select(); }
     setCopyError("Não consegui copiar sozinho — o link ficou selecionado: segure o dedo nele e toque em Copiar.");
   };
@@ -477,16 +477,16 @@ function InvitePanel({ code, playerCount, onClose, onExit }: S) {
         </p>
         <label className="mt-2 block">
           <span className="font-display text-sm font-bold tracking-wider text-[var(--accent)]">LINK DA SALA</span>
-          <input id="room-link" aria-label="Link da sala" readOnly value={link}
+          <textarea id="room-link" aria-label="Link da sala" readOnly value={link} rows={2}
             onFocus={(e) => e.target.select()}
-            className="mt-1 w-full rounded-xl border border-[var(--accent)] bg-[var(--bg)] px-3 py-2.5 text-[15px] leading-snug text-[var(--accent)]" />
+            className="invite-link-field mt-1 w-full rounded-xl border border-[var(--accent)] bg-[var(--bg)] px-3 py-2.5 text-[15px] leading-snug text-[var(--accent)]" />
         </label>
         {linkCopied && <p role="status" className="mt-2 rounded-lg border border-[var(--emerald)] bg-[#12291d] px-3 py-2 text-[16px]">✅ Link da sala copiado! Agora é só colar onde quiser mandar.</p>}
         <label className="mt-3 block">
           <span className="font-display text-sm font-bold tracking-wider text-[var(--accent)]">📺 LINK DA TV COMO MESA</span>
-          <input id="invite-tv-link" aria-label="Link da TV como mesa" readOnly value={tvLink(code)}
+          <textarea id="invite-tv-link" aria-label="Link da TV como mesa" readOnly value={tvLink(code)} rows={2}
             onFocus={(e) => e.target.select()}
-            className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[15px] leading-snug text-[var(--accent)]" />
+            className="invite-link-field mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[15px] leading-snug text-[var(--accent)]" />
         </label>
         <p className="mt-1 text-[15px] italic text-[var(--dim)]">Abrir esse link na TV mostra só a mesa pública — mapa, peões, Evento e conversa. Cartas e identidades ficam no celular.</p>
         {tvLinkCopied && <p role="status" className="mt-2 rounded-lg border border-[var(--emerald)] bg-[#12291d] px-3 py-2 text-[16px]">✅ Link da TV copiado! Abra ele no navegador da TV.</p>}
@@ -2149,24 +2149,53 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
             const pos = sameTile.findIndex((x: S) => x.id === p.id);
             const cols = Math.ceil(Math.sqrt(sameTile.length));
             const rows = Math.ceil(sameTile.length / cols);
-            const offX = sameTile.length > 1 ? ((pos % cols) - (cols - 1) / 2) * 1.55 : 0;
-            const offY = sameTile.length > 1 ? (Math.floor(pos / cols) - (rows - 1) / 2) * 1.1 : 0;
             const mine = !!st.me && p.id === st.me.id;
-            // Peão dentro da casa: a base fica no centro do quadrado
-            // marrom e a figura ocupa 2/3 da casa (menos quando divide).
-            const figW = `calc(${sameTile.length > 4 ? 46 : sameTile.length > 1 ? 54 : 66}% * var(--layout-pawn-scale, 1))`;
+            // Peão EXATAMENTE em cima da casa marrom (Yuri: às
+            // vezes ficava pra fora, bugado). Causas antigas: a
+            // figura era maior que a altura da casa e ancorada
+            // pela base no centro (cabeça fora do quadrado), o
+            // pb-[7%] empurrava o peão para cima (padding % é da
+            // largura da folha inteira) e, dividindo a casa, o
+            // deslocamento fixo jogava os peões para fora dela.
+            // Agora o botão É a casa (largura 1/24, altura 1/15 da
+            // folha, centro no centro da casa) e a figura cabe
+            // inteira dentro do quadrado marrom (84% da casa, que
+            // é o recuo do desenho). Dividindo, a casa se reparte
+            // em subcasas e cada peão fica dentro da sua parte —
+            // ninguém sai do quadrado, em nenhum cômodo.
+            const cellH = 100 / 15;
+            const subW = CELL_W / cols;
+            const subH = cellH / rows;
+            const offX = ((pos % cols) - (cols - 1) / 2) * subW;
+            const offY = (Math.floor(pos / cols) - (rows - 1) / 2) * subH;
+            // Altura da figura (% da subcasa) para a silhueta
+            // inteira ficar dentro do quadrado marrom (recuo de
+            // 8% do desenho), mesmo nas subcasas da borda quando
+            // vários peões dividem a casa: limite pela altura e
+            // pela largura (casa 1,305x mais larga que alta,
+            // figura 40x48). Sozinho: 84% da casa.
+            const figPct = Math.min(
+              100 - 16 * rows,
+              (0.84 - (cols - 1) / cols) * 156.5 * rows,
+            );
             return (
               <button key={p.id} type="button"
                 aria-label={mine && myTurnDestino ? `Seu peão em ${st.rooms[p.room]} — toque para ver todas as direções do dado ${st.moveRoll}` : `Peão de ${p.name}${p.personality ? `, ${p.personality},` : ""} em ${st.rooms[p.room]}`}
                 onClick={() => { if (mine && myTurnDestino && !drag.current?.moved) { setShowMoves(!showMoves); setSelected(null); } }}
-                className="absolute z-30 flex min-h-0 -translate-x-1/2 -translate-y-1/2 items-end justify-center bg-transparent pb-[7%]"
-                style={{ left: `${t.x + offX}%`, top: `${t.y + offY}%`, width: `${CELL_W}%`, aspectRatio: "1.305", zIndex: 30 + idx }}>
+                className="absolute z-30 flex min-h-0 -translate-x-1/2 -translate-y-1/2 items-center justify-center bg-transparent"
+                style={{
+                  left: `${t.x + offX}%`, top: `${t.y + offY}%`,
+                  width: `${subW}%`, height: `${subH}%`, zIndex: 30 + idx,
+                  transition: "left .32s ease, top .32s ease, width .32s ease, height .32s ease",
+                }}>
                 <span aria-hidden className="absolute -inset-[75%]" />
-                <span className={`relative block transition-transform duration-300 ${mine && myTurnDestino && !showMoves ? "scale-110" : ""}`} style={{ width: figW }}>
-                  <PawnFigure color={p.color} letter={p.name.slice(0, 1).toUpperCase()} className="relative block w-full" />
-                  {p.jailed && <span aria-hidden className="absolute -right-2 -top-1 text-[10px]">⛓</span>}
+                <span className="relative block"
+                  style={{ height: `min(${figPct}%, calc(${figPct}% * var(--layout-pawn-scale, 1)))` }}>
+                  <PawnFigure color={p.color} letter={p.name.slice(0, 1).toUpperCase()}
+                    className="relative mx-auto block h-full w-auto" style={{ transform: "none" }} />
+                  {p.jailed && <span aria-hidden className="absolute right-0 top-0 text-[9px] leading-none">⛓</span>}
                   {mine && (
-                    <span aria-hidden className="board-you-label" style={{ top: -cellPx * 0.62, fontSize: labelPx(0.42, 8, 12) }}>
+                    <span aria-hidden className="board-you-label" style={{ top: -cellPx * 0.55, fontSize: labelPx(0.42, 8, 12) }}>
                       VOCÊ ▼
                     </span>
                   )}
@@ -2211,7 +2240,7 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
               const t = tiles[pawnTile(p)];
               const isMarker = !!markerPlayer && p.id === markerPlayer.id;
               return t ? (
-                <span key={p.id} aria-hidden className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-[2px] border ${isMarker ? "minimap-blink z-10 h-[11px] w-[11px] border-2 border-[#ffd94d]" : "h-[7px] w-[7px] border-white/80"}`} style={{ left: `${t.x}%`, top: `${t.y}%`, background: p.color }} />
+                <span key={p.id} aria-hidden className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-[2px] border ${isMarker ? "minimap-blink z-10 h-[8px] w-[8px] border-2 border-[#ffd94d]" : "h-[6px] w-[6px] border-white/80"}`} style={{ left: `${t.x}%`, top: `${t.y}%`, background: p.color }} />
               ) : null;
             })}
             <span aria-hidden className="board-minimap-view" style={{
@@ -2674,9 +2703,15 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   // na vez do robô sem chance de responder).
   const pendingEventCard = !!st.lastEvent && st.lastEvent.seq > seenEventSeq;
   const eventNotOpenedYet = pendingEventCard || st.phase === "evento";
+  // Reteste 31/12 (1k): o banner de intervir não fica na tela na
+  // própria vez (cobria a Biblioteca o tempo todo) — na sua vez
+  // quem manda é o SUA VEZ e a carta verde; o banner volta na vez
+  // dos outros, ancorado na coluna direita (theme.css), fora do
+  // mapa. Esperando intervenção ele fica, para poder continuar.
   const showInterveneFloat = canInterveneNow && !choosingInterveneCard
     && !eventNotOpenedYet
     && !eventOpen && !drawer && !frontVisible
+    && (!myTurn || iAmWaitingIntervention)
     && (iAmWaitingIntervention
       || (interveneDismissedKey !== interveneDismissKey
         && interveneDismissedRound !== st.round));
@@ -2871,7 +2906,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
         </div>
       )}
       {frontVisible && (
-        <div className={`front-cta ${frontBannerOnly ? "front-cta-banner-only" : ""}`} role="region" aria-label="Ação da vez, no meio da tela">
+        <div className={`front-cta ${frontBannerOnly ? "front-cta-banner-only" : ""} ${frontTitle.includes("SUA VEZ") ? "front-cta-docked" : ""}`} role="region" aria-label="Ação da vez, no meio da tela">
           <div data-lb="partida:frente" className="front-cta-panel">
             <p className="front-cta-title" role="status">{frontTitle}</p>
             {frontHint && <p className="front-cta-hint">{frontHint}</p>}
@@ -3750,7 +3785,11 @@ function MiniMapMine({ st }: S) {
   return (
     <div className="mini-map-mine" role="img"
       aria-label={`Mini mapa do seu personagem: você está em ${st.rooms[me.room] ?? "mansão"}`}>
-      <img src={mapaImg} alt="" aria-hidden className="mini-map-mine-img" />
+      {/* Mesmo campo do tabuleiro (casas marrons nas mesmas
+          coordenadas): o peão cai exatamente na casa dele. A
+          foto antiga do mapa era cortada (cover) e o ponto
+          ficava fora da casa. */}
+      <MansionBoardArt tiles={st.tiles} rooms={st.roomDefs} className="absolute inset-0 h-full w-full" />
       {tile && (
         <span className="mini-map-mine-pawn" aria-hidden
           style={{ left: `${tile.x}%`, top: `${tile.y}%`, background: me.color }} />
@@ -4000,14 +4039,15 @@ function CardFullPanel({ st, selIdx, onSelect, targetId, setTargetId, target2Id,
               <button type="button" disabled={!canAcao || !targetOk}
                 onClick={() => doAct("playCard", { uid: card.uid, mode: "acao", targetId: targetId || undefined, target2Id: target2Id || undefined })}
                 className={`card-full-use ${choosingIntervene ? "card-full-use-blink" : ""}`}
-                aria-label={choosingIntervene ? `Intervir agora com a carta ${card.name}` : undefined}>
-                {choosingIntervene ? "⚔️ INTERVIR COM ESTA CARTA" : intervening ? "⚔️ Intervir com Ação" : "⚔️ Usar como Ação"}
+                aria-label={choosingIntervene ? `Intervir agora com a carta ${card.name}` : `Usar a carta ${card.name} como Ação`}>
+                {choosingIntervene ? "⚔️ INTERVIR COM ESTA CARTA" : intervening ? "⚔️ Intervir" : "⚔️ Como Ação"}
               </button>
               {card.kind === "acao-resposta" && (
                 <button type="button" disabled={!canResposta || !targetOk}
                   onClick={() => doAct("playCard", { uid: card.uid, mode: "resposta", targetId: targetId || undefined, target2Id: target2Id || undefined })}
-                  className="card-full-use card-full-use-response">
-                  🛡️ Como Resposta
+                  className="card-full-use card-full-use-response"
+                  aria-label={`Usar a carta ${card.name} como Resposta`}>
+                  🛡️ Resposta
                 </button>
               )}
             </>
