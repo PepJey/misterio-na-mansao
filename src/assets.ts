@@ -33,4 +33,9 @@ export const audioClips = {
   confrontoEmocao: assets?.audioConfrontoEmocao ?? "",
   interrogacaoEmocao: assets?.audioInterrogacaoEmocao ?? "",
   eventoEmocao: assets?.audioEventoEmocao ?? "",
+  boasVindasAlegre: assets?.audioBoasVindasAlegre ?? "",
+  boasVindasNarrador1: assets?.audioBoasVindasNarrador1 ?? "",
+  boasVindasNarrador2: assets?.audioBoasVindasNarrador2 ?? "",
+  boasVindasNarrador3: assets?.audioBoasVindasNarrador3 ?? "",
+  alguemIntervindo: assets?.audioAlguemIntervindo ?? "",
 };

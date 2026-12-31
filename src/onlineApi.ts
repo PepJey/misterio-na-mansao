@@ -302,7 +302,18 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
       const prevTiles = new Map(hostSt.players.map((p: S) => [p.id, p.tile]));
       let did = false;
       try { did = botStep(hostSt); } catch { did = false; }
-      if (!did) { botSteps = 0; botSame = 0; botLastSig = ""; return; }
+      if (!did) {
+        // Janela de prioridade do jogador (reteste 31/12): o robô
+        // está esperando os 12s do botão "Você quer intervir?" —
+        // agenda a reavaliação para o fim da janela, sem travar.
+        const pendingUntil = hostSt.botIntervenePendingUntil ?? 0;
+        if (pendingUntil > Date.now() && !hostSt.interveneHold) {
+          nextBotDelay = Math.min(13000, pendingUntil - Date.now() + 400);
+          scheduleBots();
+          return;
+        }
+        botSteps = 0; botSame = 0; botLastSig = ""; return;
+      }
       if (hostSt.rebate) {
         nextBotDelay = rebateDelay();
       } else if (hostSt.turnStep === "encontro") {

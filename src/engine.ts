@@ -3264,14 +3264,40 @@ function chooseBotPlay(st: S, p: S, mode: string, strategicOnly: boolean): S {
 // Intervenção de robô fora da vez dele: avalia UMA vez por cena
 // nova (carta/Evento/dado/etapa), só com motivo estratégico, só
 // um por cena e nunca na investigação — igual a todo mundo.
+// PRIORIDADE DO JOGADOR (reteste 31/12: o robô intervinha logo
+// depois do Evento e roubava a única intervenção da cena antes
+// de o jogador conseguir apertar o botão): robô nunca intervém
+// durante a fase do Evento (botão do jogador escondido ali) e,
+// em cena nova, espera 12s com o botão na tela do jogador —
+// só depois dessa janela ele pode intervir naquela cena. Se
+// nenhum jogador humano pode intervir, não há o que esperar.
+export const BOT_INTERVENE_HUMAN_WINDOW_MS = 12000;
 function botInterveneStep(st: S): boolean {
   if (st.interveneHold || st.intervention) return false;
-  if (!["turnos", "evento", "discussao", "descarte", "votacaoEvento"].includes(st.phase)) return false;
+  if (!["turnos", "discussao", "descarte", "votacaoEvento"].includes(st.phase)) return false;
   if (st.phase === "interrogacao" || (st.phase === "turnos" && st.turnStep === "investigar")) return false;
-  if (intervenedThisScene(st)) return false;
+  if (intervenedThisScene(st)) { st.botIntervenePendingUntil = 0; return false; }
   const sceneSeq = Math.max(st.lastScene?.seq ?? 0, st.lastEvent?.seq ?? 0, st.lastDice?.seq ?? 0);
   const checkedKey = `${sceneSeq}|${st.phase}|${st.currentId ?? ""}|${st.turnStep ?? ""}|${st.rebate?.seq ?? 0}`;
   if (st.botInterveneCheckedKey === checkedKey) return false;
+  const humanCanIntervene = st.players.some((x: S) => !x.bot && !x.jailed
+    && x.id !== suspendedId(st) && !x.usedAction && x.noActionRound !== st.round
+    && st.rebate?.toId !== x.id
+    && (x.hand ?? []).some((c: S) => !canUseCard(st, x, c.def)));
+  if (humanCanIntervene) {
+    const now = Date.now();
+    if (st.botInterveneSeenKey !== checkedKey) {
+      st.botInterveneSeenKey = checkedKey;
+      st.botInterveneSeenAt = now;
+      st.botIntervenePendingUntil = now + BOT_INTERVENE_HUMAN_WINDOW_MS;
+      return false;
+    }
+    if (now < (st.botInterveneSeenAt ?? 0) + BOT_INTERVENE_HUMAN_WINDOW_MS) {
+      st.botIntervenePendingUntil = (st.botInterveneSeenAt ?? 0) + BOT_INTERVENE_HUMAN_WINDOW_MS;
+      return false;
+    }
+  }
+  st.botIntervenePendingUntil = 0;
   st.botInterveneCheckedKey = checkedKey;
   for (const p of shuffle<S>(st.players.filter((x: S) => x.bot))) {
     if (p.jailed || p.id === suspendedId(st) || p.usedAction) continue;

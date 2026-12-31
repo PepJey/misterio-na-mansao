@@ -1161,8 +1161,8 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
         }}>
           <span aria-hidden style={{ fontSize: fs(12) }}>♟️</span>
           <span style={{ flex: 1, minWidth: 0, lineHeight: 1.1 }}>
-            <strong style={{ display: "block", fontSize: fs(11) }}>{n}</strong>
-            <em style={{ display: "block", fontSize: fs(9), color: "var(--dim)" }}>{p}</em>
+            <strong style={{ display: "block", fontSize: fs(11), overflowWrap: "anywhere" }}>{n}</strong>
+            <em style={{ display: "block", fontSize: fs(9), color: "var(--dim)", overflowWrap: "break-word" }}>{p}</em>
           </span>
           <strong style={{ fontFamily: "var(--font-display)", fontSize: fs(14) }}>{v}</strong>
         </div>
@@ -1195,7 +1195,14 @@ const dieMock = (value: number, size: number) => {
         <div style={{ position: "relative", height: "100%", minHeight: 100 }}>
           <MansionBoardArt tiles={houseTiles} rooms={cfg.rooms} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: `${Math.max(1, cfg.board.radius / 8)}px solid var(--board-border)`, borderRadius: "var(--board-radius)" }} />
           <span aria-hidden style={{ position: "absolute", left: "42%", top: "36%", fontSize: Math.round(26 * cfg.pawnScale), textShadow: `0 0 3px var(--pawn-outline), 0 2px 2px rgba(0,0,0,.6)` }}>♟️</span>
-          <span style={{ position: "absolute", left: 6, bottom: 6, background: "var(--accent)", color: "var(--on-accent)", borderRadius: 8, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(11) }}>🎯 Focar no meu personagem</span>
+          {/* Mini mapa inteiro dentro do mapa (reteste 31/12:
+              minimapa cortado na prévia) e botão de focar sem
+              vazar para fora do bloco. */}
+          <span aria-hidden style={{ position: "absolute", left: 6, bottom: 6, width: "26%", maxWidth: 150, aspectRatio: "16 / 10", border: "2px solid #c9a227", borderRadius: 8, background: "rgba(0,0,0,.6)", overflow: "hidden", display: "block" }}>
+            <MansionBoardArt slice rooms={cfg.rooms} style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />
+            <span style={{ position: "absolute", left: "42%", top: "36%", width: 9, height: 9, borderRadius: 2, border: "2px solid #ffd94d", background: "#9e2b25" }} />
+          </span>
+          <span style={{ position: "absolute", right: 6, top: 6, maxWidth: "62%", background: "var(--accent)", color: "var(--on-accent)", borderRadius: 8, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(11), lineHeight: 1.15, overflowWrap: "break-word" }}>🎯 Focar no meu personagem</span>
         </div>
       ))}
       {stageBlock("partida", "action", (
@@ -1228,20 +1235,21 @@ const dieMock = (value: number, size: number) => {
         ), { flex: "0 0 auto", alignSelf: "center" })}
         <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
           <p style={{ background: "linear-gradient(to right,#5c1611,#3d0f0c)", border: "2px solid #9e2b25", color: "#f6ddd6", borderRadius: 10, padding: "7px 10px", fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(11), letterSpacing: 2 }}>🔎 PROVAS</p>
-          <div style={{ display: "flex", gap: 6, flex: 1 }}>
-            {["DESTRU…", "TROCA …", "INTUIÇ…"].map((n, i) => (
-              <span key={n} className="layout-card" style={{ flex: 1, padding: "7px 9px", borderRadius: 10, outline: i === 0 ? "3px solid #22c55e" : "none" }}>
-                <strong style={{ display: "block", fontFamily: "var(--font-display)", fontSize: fs(13) }}>{n} ⚔️</strong>
-                <span style={{ fontSize: fs(11), fontWeight: 700, color: "#1d6b3a" }}>{cfg.texts.handTitle}</span>
+          <div style={{ display: "flex", gap: 6, flex: 1, minHeight: 0 }}>
+            {[["Destruição de Prova", "Destrua uma prova escondida de um cômodo."], ["Troca de Lugares", "Troque de lugar com outro jogador."], ["Intuição", "O Detetive revela uma pista para você."]].map(([n, t], i) => (
+              <span key={n} className="layout-card" style={{ flex: 1, minWidth: 0, padding: "7px 9px", borderRadius: 10, outline: i === 0 ? "3px solid #22c55e" : "none", overflow: "hidden" }}>
+                <strong style={{ display: "block", fontFamily: "var(--font-display)", fontSize: fs(13), lineHeight: 1.12, overflowWrap: "anywhere" }}>{n}</strong>
+                <span style={{ display: "block", fontSize: fs(11), lineHeight: 1.2, marginTop: 3, overflowWrap: "break-word" }}>{t}</span>
+                <span style={{ display: "block", fontSize: fs(11), fontWeight: 700, color: "#1d6b3a", marginTop: 3 }}>⚔️ Carta de Ação</span>
               </span>
             ))}
           </div>
         </div>
-        <div style={{ flex: "0 0 19%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 4, textAlign: "center" }}>
-          {dieMock(5, 96)}
-          <p style={{ lineHeight: 1.15 }}>
-            <strong style={{ display: "block", fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(16) }}>Yuri: 5</strong>
-            <span style={{ display: "block", color: "var(--dim)", fontSize: fs(11) }}>força do lançamento do dado</span>
+        <div style={{ flex: "0 1 19%", minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 4, textAlign: "center", overflow: "hidden" }}>
+          {dieMock(5, 58)}
+          <p style={{ lineHeight: 1.15, maxWidth: "100%" }}>
+            <strong style={{ display: "block", fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(14), overflowWrap: "break-word" }}>Yuri: 5</strong>
+            <span style={{ display: "block", color: "var(--dim)", fontSize: fs(11), overflowWrap: "break-word" }}>força do lançamento do dado</span>
           </p>
         </div>
       </div>
@@ -1287,7 +1295,7 @@ const dieMock = (value: number, size: number) => {
           <span style={{ display: "inline-block", marginTop: 7, background: "linear-gradient(to bottom,#ffe066,#e8a90c)", color: "#241a08", border: "3px solid #fff3cf", borderRadius: 16, padding: "10px 22px", fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(19), boxShadow: "0 0 26px rgba(255,217,77,.8)" }}>⚔️ INTERVIR</span>
           <span style={{ display: "inline-block", marginTop: 7, marginLeft: 6, background: "var(--surface2)", color: "var(--dim)", borderRadius: 999, padding: btnPad, fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(12) }}>▶️ NÃO VOU INTERVIR</span>
         </div>
-      ), { position: "absolute", left: "30%", top: "38%", width: 340, zIndex: 8 })}
+      ), { position: "absolute", left: "24%", top: "38%", width: "min(340px, 52%)", zIndex: 8 })}
     </div>
   );
 

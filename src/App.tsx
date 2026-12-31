@@ -2367,6 +2367,11 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   // PARA para todo mundo e as 3 cartas dele aparecem grandes
   // (IntervenePicker) até ele colocar uma ou voltar.
   const [interveneDismissedKey, setInterveneDismissedKey] = useState("");
+  // "Agora não" vale a RODADA toda e voltar sem intervir esconde
+  // o convite naquela cena (reteste 31/12: o convite reaparecia
+  // ao voltar, cobrindo o mapa de novo e de novo). Intervir pelo
+  // painel verde continua valendo a qualquer momento.
+  const [interveneDismissedRound, setInterveneDismissedRound] = useState(-1);
   // Apertou INTERVIR, congela NA HORA nesta tela (reteste 31/12:
   // clicar não congelava e o jogo seguia enquanto a ação viajava):
   // as 3 cartas grandes abrem no clique, cena/dado/Evento param
@@ -2543,7 +2548,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
     && (me.hand ?? []).some((c: S) => !me.canPlay?.[c.uid])
     && !(st.phase === "turnos" && myTurn && st.turnStep === "acao");
   const choosingInterveneCard = iHoldIntervene || intervenePending;
-  const interveneDismissKey = `${st.round}-${st.phase}-${st.turnStep === "encontro" ? "encontro" : "normal"}`;
+  const interveneDismissKey = `${st.round}|${st.phase}|${st.turnStep ?? ""}|${st.actorId ?? ""}|${st.lastScene?.seq ?? 0}|${st.lastEvent?.seq ?? 0}`;
   const chooseIntervene = () => {
     // Apertou INTERVIR: o jogo para na hora, para todo mundo e
     // para os robôs. A cena atual fica congelada embaixo e as
@@ -2662,7 +2667,9 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   const showInterveneFloat = canInterveneNow && !choosingInterveneCard
     && !eventNotOpenedYet
     && !overlayOpen && !drawer && !frontVisible
-    && (iAmWaitingIntervention || interveneDismissedKey !== interveneDismissKey);
+    && (iAmWaitingIntervention
+      || (interveneDismissedKey !== interveneDismissKey
+        && interveneDismissedRound !== st.round));
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
@@ -2808,7 +2815,12 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
         <IntervenePicker key={interveneHold?.seq ?? "pending"} st={st}
           busy={busy || !iHoldIntervene} pending={!iHoldIntervene}
           doAct={(type: string, extra: S = {}) => {
-            if (type === "cancelIntervene") setIntervenePending(false);
+            if (type === "cancelIntervene") {
+              setIntervenePending(false);
+              // Voltou sem intervir: o convite não reaparece nesta
+              // cena cobrindo o mapa (reteste 31/12).
+              setInterveneDismissedKey(interveneDismissKey);
+            }
             doAct(type, extra);
           }} />
       )}
@@ -2841,8 +2853,8 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
             </button>
           ) : (
             <button type="button" className="intervene-float-dismiss"
-              aria-label="Agora não: esconder o botão de intervir por enquanto"
-              onClick={() => setInterveneDismissedKey(interveneDismissKey)}>
+              aria-label="Agora não: esconder o convite de intervir pelo resto desta rodada"
+              onClick={() => { setInterveneDismissedKey(interveneDismissKey); setInterveneDismissedRound(st.round); }}>
               agora não ✕
             </button>
           )}
@@ -3853,12 +3865,15 @@ function BottomStrip({ st, layout, selIdx, onSelect, showCharacter, identityOpen
         <div className="my-cards" role="listbox" aria-label={discarding ? "Minhas cartas — escolha a que vai descartar" : "Minhas cartas"}>
           {me.hand.map((card: S, i: number) => (
             <button key={card.uid} type="button" role="option" aria-selected={i === selIdx}
-              aria-label={`Carta ${card.name}${i === selIdx ? " (selecionada)" : ""}`}
+              aria-label={`Carta ${card.name}: ${card.text}${i === selIdx ? " (selecionada)" : ""}`}
               onClick={() => onSelect(i)}
               className={`layout-card my-card ${i === selIdx ? "my-card-selected" : ""} ${card.def === "cumplice" ? "layout-card-dark" : ""}`}>
               <span className="my-card-name">{card.name}</span>
+              {/* Descrição na própria carta da mão (reteste 31/12:
+                  mão sem descrição, metade vazia). */}
+              <span className="my-card-text">{card.text}</span>
               <span className="my-card-kind">
-                {layout?.texts?.handTitle || DEFAULT_LAYOUT.texts.handTitle} {card.kind === "acao-resposta" ? "⚔️🛡️" : "⚔️"}
+                {card.kind === "acao-resposta" ? "⚔️🛡️ Ação ou Resposta" : "⚔️ Carta de Ação"}
                 {card.role ? ` · só ${card.role}` : ""}
               </span>
             </button>
@@ -3938,7 +3953,7 @@ function CardFullPanel({ st, selIdx, onSelect, targetId, setTargetId, target2Id,
           <h3 className="card-full-name">{card.name}</h3>
           <p className="card-full-text">{card.text}</p>
           <p className="card-full-tag">
-            {card.kind === "acao-resposta" ? "[Ação/Resposta]" : "[só Ação]"}{card.role ? ` · só ${card.role}` : ""}
+            {card.kind === "acao-resposta" ? "⚔️🛡️ Ação ou Resposta" : "⚔️ Carta de Ação"}{card.role ? ` · só ${card.role}` : ""}
             {hand.length > 1 ? ` · ${idx + 1}/${hand.length}` : ""}
           </p>
         </div>
@@ -4052,7 +4067,7 @@ function IntervenePicker({ st, busy, doAct, pending }: S) {
                 <span className="intervene-big-name">{c.name}</span>
                 <span className="intervene-big-text">{c.text}</span>
                 <span className="intervene-big-tag">
-                  {c.kind === "acao-resposta" ? "[Ação/Resposta]" : "[só Ação]"}{c.role ? ` · só ${c.role}` : ""}
+                  {c.kind === "acao-resposta" ? "⚔️🛡️ Ação ou Resposta" : "⚔️ Carta de Ação"}{c.role ? ` · só ${c.role}` : ""}
                 </span>
                 {cBlocked && <span className="intervene-big-blocked">{cBlocked}</span>}
               </button>
@@ -4282,6 +4297,14 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
     // tinha que continuar contando a história escrita).
     const captionOnly = () => {
       setReading(false);
+      // Voz do aparelho não saiu (reteste 31/12: narração não
+      // capturada): com os áudios ligados, o Evento gravado toca
+      // por baixo da legenda — a cena nunca fica muda. Com os
+      // áudios desligados (speak=false), só a legenda mesmo.
+      if (speak) void playSceneClip("eventoEmocao", {
+        onStart: () => duckMusicForSpeech(true),
+        onEnd: () => duckMusicForSpeech(false),
+      });
       setPhraseIdx(0);
       let i = 0;
       if (captionTimer.current) clearInterval(captionTimer.current);

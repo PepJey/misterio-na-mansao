@@ -21,6 +21,11 @@ export const SCENE_CLIP_LABELS: Record<SceneClipKey, string> = {
   confrontoEmocao: "confronto com emoção",
   interrogacaoEmocao: "interrogação com emoção",
   eventoEmocao: "Evento com emoção (reserva, se o aparelho não tiver voz)",
+  boasVindasAlegre: "boas-vindas (voz alegre)",
+  boasVindasNarrador1: "boas-vindas (narrador, parte 1)",
+  boasVindasNarrador2: "boas-vindas (narrador, parte 2)",
+  boasVindasNarrador3: "boas-vindas (narrador, parte 3)",
+  alguemIntervindo: "alguém está intervindo",
 };
 
 // Ritmo pausado (Yuri: estava rápido e confuso): os áudios com
@@ -99,13 +104,12 @@ export function stopSceneClips() {
   stopEventSpeech();
 }
 
-export function playSceneClip(
-  key: SceneClipKey,
-  hooks?: { onStart?: () => void; onEnd?: () => void },
-): Promise<boolean> {
-  const src = audioClips[key];
+// Um arquivo de áudio gravado, tocado até o fim (ou até pular).
+// Resolve false se o aparelho bloquear/falhar — quem chamou pode
+// cair para a voz do aparelho ou para a legenda escrita.
+function playAudioSrc(src: string, gen: number, hooks?: { onStart?: () => void; onEnd?: () => void }): Promise<boolean> {
   if (!src || typeof Audio === "undefined") return Promise.resolve(false);
-  return enqueue(async (gen) => await new Promise<boolean>((resolve) => {
+  return new Promise<boolean>((resolve) => {
     const audio = new Audio(src);
     current = audio;
     audio.preload = "auto";
@@ -125,14 +129,27 @@ export function playSceneClip(
     currentFinish = skipFinish;
     audio.onended = () => finish(true);
     audio.onerror = () => finish(false);
-    hooks?.onStart?.();
+    // onStart só quando o aparelho LIBERA o som de verdade
+    // (reteste 31/12: avisar antes fazia a tela achar que a voz
+    // saiu quando o navegador tinha bloqueado em silêncio).
     audio.play().then(() => {
       if (gen !== generation) {
         try { audio.pause(); } catch { /* ignore */ }
         finish(false);
+        return;
       }
+      hooks?.onStart?.();
     }).catch(() => finish(false));
-  }));
+  });
+}
+
+export function playSceneClip(
+  key: SceneClipKey,
+  hooks?: { onStart?: () => void; onEnd?: () => void },
+): Promise<boolean> {
+  const src = audioClips[key];
+  if (!src || typeof Audio === "undefined") return Promise.resolve(false);
+  return enqueue((gen) => playAudioSrc(src, gen, hooks));
 }
 
 // ------------------------------------------------------------------
@@ -183,11 +200,38 @@ export function stopEventSpeech() {
 }
 
 export function splitPhrases(text: string): string[] {
-  return text
+  // Frase longa demais estourava a legenda do Evento (reteste
+  // 31/12: legenda truncada). Além do ponto final, quebra nas
+  // vírgulas/ponto e vírgula e, se ainda passar de ~95 letras,
+  // nos espaços — legenda e voz andam em pedaços que cabem.
+  const sentences = text
     .replace(/\s+/g, " ")
     .split(/(?<=[.!?…])\s+/)
     .map((p) => p.trim())
     .filter(Boolean);
+  const out: string[] = [];
+  for (const sentence of sentences) {
+    if (sentence.length <= 95) { out.push(sentence); continue; }
+    const parts = sentence.split(/(?<=[,;:])\s+/).map((p) => p.trim()).filter(Boolean);
+    let buf = "";
+    for (const part of parts) {
+      if (part.length > 95) {
+        if (buf) { out.push(buf); buf = ""; }
+        let rest = part;
+        while (rest.length > 95) {
+          const cut = rest.lastIndexOf(" ", 95);
+          const at = cut > 40 ? cut : 95;
+          out.push(rest.slice(0, at).trim());
+          rest = rest.slice(at).trim();
+        }
+        if (rest) buf = rest;
+      } else if (!buf) buf = part;
+      else if ((buf + " " + part).length <= 95) buf += " " + part;
+      else { out.push(buf); buf = part; }
+    }
+    if (buf) out.push(buf);
+  }
+  return out;
 }
 
 export type NarrationHooks = {
@@ -305,9 +349,32 @@ export const WELCOME_LINES = [
   "Vocês andam pela mansão, acham provas, usam cartas de Ação e de Resposta, são interrogados pelo Detetive e, no final, votam em quem vai preso.",
   "Chame seus amigos e jogue esse RPG incrível. Comece clicando em criar mesa.",
 ];
+const WELCOME_CLIPS: SceneClipKey[] = [
+  "boasVindasAlegre", "boasVindasNarrador1", "boasVindasNarrador2", "boasVindasNarrador3",
+];
 export function speakWelcome(hooks?: NarrationHooks): boolean {
-  if (!eventSpeechSupported()) return false;
+  // Boas-vindas GRAVADAS dentro do jogo (reteste 31/12: a voz do
+  // aparelho não tocava/não era capturada no teste): voz alegre e
+  // narrador em arquivos próprios, frase escrita acompanhando.
+  // Se o aparelho bloquear o arquivo, cai para a voz dele; se nem
+  // isso, quem chamou mostra as frases escritas.
+  const hasClips = WELCOME_CLIPS.every((k) => !!audioClips[k]);
+  if (!hasClips && !eventSpeechSupported()) return false;
   void enqueue(async (gen) => {
+    if (hasClips) {
+      let started = false;
+      for (let i = 0; i < WELCOME_CLIPS.length; i++) {
+        if (gen !== generation) return false;
+        hooks?.onPhrase?.(i, WELCOME_LINES[i] as string, WELCOME_LINES.length);
+        const ok = await playAudioSrc(audioClips[WELCOME_CLIPS[i] as SceneClipKey], gen, {
+          onStart: () => { if (!started) { started = true; hooks?.onStart?.(); } },
+        });
+        if (!ok && !started) break; // bloqueou logo de cara: tenta a voz
+        if (!ok) { hooks?.onEnd?.(); return false; }
+      }
+      if (started) { hooks?.onEnd?.(); return true; }
+    }
+    if (!eventSpeechSupported()) { hooks?.onEnd?.(); return false; }
     const okAlegre = await speakPhrases(
       [WELCOME_LINES[0] as string], "alegre", gen,
       {
@@ -394,8 +461,16 @@ export function speakIntervention(
   _personality?: string | null | undefined,
   hooks?: NarrationHooks,
 ): boolean {
-  if (!eventSpeechSupported()) return false;
+  // Anúncio gravado dentro do jogo (mesma razão das boas-vindas);
+  // voz do aparelho só de reserva se o arquivo for bloqueado.
+  const clip = audioClips.alguemIntervindo;
+  if (!clip && !eventSpeechSupported()) return false;
   void enqueue(async (gen) => {
+    if (clip) {
+      const ok = await playAudioSrc(clip, gen, { onStart: hooks?.onStart });
+      if (ok || gen !== generation) { hooks?.onEnd?.(); return ok; }
+    }
+    if (!eventSpeechSupported()) { hooks?.onEnd?.(); return false; }
     const ok = await speakPhrases(["Alguém está intervindo!"], "narrador", gen,
       { onStart: hooks?.onStart });
     hooks?.onEnd?.();

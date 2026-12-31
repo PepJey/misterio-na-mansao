@@ -43,6 +43,17 @@ writeFileSync(
   }) + ");\n",
 );
 
+writeFileSync(
+  `${root}assets-audio-3.js`,
+  "window.__MANSAO_ASSETS=Object.assign(window.__MANSAO_ASSETS||{}," + JSON.stringify({
+    audioBoasVindasAlegre: img("audio-14-boas-vindas-alegre.mp3", "audio/mpeg"),
+    audioBoasVindasNarrador1: img("audio-15-boas-vindas-narrador-1.mp3", "audio/mpeg"),
+    audioBoasVindasNarrador2: img("audio-16-boas-vindas-narrador-2.mp3", "audio/mpeg"),
+    audioBoasVindasNarrador3: img("audio-17-boas-vindas-narrador-3.mp3", "audio/mpeg"),
+    audioAlguemIntervindo: img("audio-18-alguem-intervindo.mp3", "audio/mpeg"),
+  }) + ");\n",
+);
+
 const result = await Bun.build({
   entrypoints: [`${root}src/main.tsx`],
   outdir: root,
