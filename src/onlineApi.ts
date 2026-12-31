@@ -21,7 +21,7 @@
 // (App.tsx) é a mesma nas duas versões.
 
 import {
-  freshLobby, startMatch, addRobot, botStep, viewFor, spectatorView,
+  freshLobby, startMatch, addRobot, botStep, viewFor, spectatorView, currentActor,
   joinState, actState, addSpectatorChat, log, playerById, tilesFor,
 } from "./engine";
 import { MqttPool, type MqttMsg } from "./mqtt";
@@ -260,6 +260,12 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
   let botSame = 0;
   let scheduledRebateSeq = 0;
   let scheduledCardSeq = 0;
+  // O timer pendente foi agendado esperando a janela de
+  // prioridade do jogador (ator humano)? Se a vez virar do robô
+  // (turno/rebate dele), esse timer longo não pode segurar a
+  // resposta dele (reteste 31/12: janela expirava e a vez do
+  // robô ficava sem resposta).
+  let scheduledWaitingWindow = false;
   function scheduleBots() {
     if (!session || session.role !== "host" || !hostSt) return;
     // Apertou INTERVIR, o jogo PARA (Yuri): robô nenhum anda
@@ -275,13 +281,19 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     // do robô — ele espera a cena, um passo de cada vez.
     const rebateSeq = hostSt.rebate?.seq ?? 0;
     const cardSeq = hostSt.lastScene?.cards?.length ? hostSt.lastScene.seq : 0;
+    const actorIsBotNow = !!currentActor(hostSt)?.bot;
     if (botTimer) {
       const fresh = (rebateSeq && rebateSeq !== scheduledRebateSeq)
         || (cardSeq && cardSeq !== scheduledCardSeq);
-      if (!fresh) return;
+      // Vez do robô chegou enquanto o timer da janela de
+      // prioridade ainda contava: cancela a espera longa e
+      // reagenda no ritmo normal — robô responde na vez dele.
+      const windowHoldingBotTurn = actorIsBotNow && scheduledWaitingWindow;
+      if (!fresh && !windowHoldingBotTurn) return;
       clearTimeout(botTimer);
       botTimer = null;
-      nextBotDelay = rebateDelay();
+      scheduledWaitingWindow = false;
+      nextBotDelay = fresh ? rebateDelay() : 2800;
     }
     const freshCard = !!cardSeq && cardSeq !== scheduledCardSeq;
     scheduledRebateSeq = rebateSeq;
@@ -290,8 +302,11 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
       : hostSt.turnStep === "encontro" ? Math.max(nextBotDelay, 8500)
       : nextBotDelay;
     nextBotDelay = 2800;
+    scheduledWaitingWindow = !actorIsBotNow
+      && (hostSt.botIntervenePendingUntil ?? 0) > Date.now();
     botTimer = setTimeout(() => {
       botTimer = null;
+      scheduledWaitingWindow = false;
       if (!session || session.role !== "host" || !hostSt) return;
       // Ordem certa (Yuri): dado mostrado primeiro, depois a
       // peça andando casa a casa visível, depois o próximo.

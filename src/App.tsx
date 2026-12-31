@@ -2656,17 +2656,15 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   // Ordem das cenas (teste 31/12): o botão de intervir NÃO entra
   // sobre o diálogo de abertura da rodada nem antes de a carta
   // do Evento abrir — primeiro o diálogo, depois a carta, e só
-  // então intervir. Com Evento/dado ainda na fila para aparecer,
-  // o botão espera fora da tela.
+  // então intervir. Mas sobre a cena da carta/dado do robô ele
+  // FICA visível (Yuri: apertar intervir enquanto o outro lê a
+  // carta; reteste 31/12: escondido nas cenas, a janela passava
+  // na vez do robô sem chance de responder).
   const pendingEventCard = !!st.lastEvent && st.lastEvent.seq > seenEventSeq;
-  const pendingDiceCard = !!st.lastDice && st.lastDice.seq > seenDiceSeq
-    && !(st.lastEvent && st.lastEvent.diceSeq === st.lastDice.seq);
-  const pendingSceneCard = !!st.lastScene && st.lastScene.seq > seenSceneSeq;
-  const eventNotOpenedYet = pendingEventCard || pendingDiceCard || pendingSceneCard
-    || st.phase === "evento";
+  const eventNotOpenedYet = pendingEventCard || st.phase === "evento";
   const showInterveneFloat = canInterveneNow && !choosingInterveneCard
     && !eventNotOpenedYet
-    && !overlayOpen && !drawer && !frontVisible
+    && !eventOpen && !drawer && !frontVisible
     && (iAmWaitingIntervention
       || (interveneDismissedKey !== interveneDismissKey
         && interveneDismissedRound !== st.round));
@@ -4233,14 +4231,33 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
   const dice = ev.diceSeq && st.lastDice?.seq === ev.diceSeq ? st.lastDice : null;
   const story = [...(st.chat ?? [])].reverse().find((m: S) =>
     m.kind === "historia" && m.mode === "evento" && m.card?.name === ev.name && m.round === st.round);
+  // Efeito UMA vez só (reteste 31/12: efeito duplicado e ~40s
+  // sem continuar, parecendo travado): a cena da história repete
+  // o texto da carta dentro dela, então a narração usa o texto
+  // da carta uma vez, só a abertura da cena (sem repetir quem
+  // puxou nem o efeito) e o resultado sem frases repetidas.
+  const normText = (t: string) => t.toLowerCase().replace(/\s+/g, " ").trim();
+  const storyBeat = story?.text
+    ? String(story.text).split(/\s*Quem puxou foi\s/)[0]?.trim() ?? ""
+    : "";
+  const outcomeSentences = String(story?.outcome ?? "")
+    .split(/(?<=[.!?…])\s+/).map((x) => x.trim()).filter(Boolean);
+  const seenOutcome = new Set<string>();
+  const outcomeShown = outcomeSentences.filter((sentence) => {
+    const key = normText(sentence);
+    if (!key || seenOutcome.has(key)) return false;
+    seenOutcome.add(key);
+    return !normText(String(ev.text ?? "")).includes(key)
+      && !normText(storyBeat).includes(key);
+  }).join(" ");
   const narrationParts = [
     ev.forVoting ? "Evento da votação final." : `Carta de Evento. ${ev.byName} puxou a carta.`,
     `${ev.name}.`,
     String(ev.text ?? ""),
     ev.credCards?.length ? `Antes dela: ${ev.credCards.map((c: S) => c.label).join(", ")}.` : "",
     dice ? `Dados: ${dice.rolls.map((r: S) => `${r.name} tirou ${r.value}`).join(", ")}.` : "",
-    story?.text ? String(story.text) : "",
-    story?.outcome ? `Resultado: ${story.outcome}` : "",
+    storyBeat && !normText(String(ev.text ?? "")).includes(normText(storyBeat)) ? storyBeat : "",
+    outcomeShown ? `Resultado: ${outcomeShown}` : "",
   ].filter(Boolean);
   const phrases = splitPhrases(narrationParts.join(" "));
   const [phraseIdx, setPhraseIdx] = useState(-1);
@@ -4261,6 +4278,10 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
     proceedTimer.current = null; readWatchdog.current = null; captionTimer.current = null; skipTimerRef.current = null;
   };
   const finishNarration = () => {
+    if (captionTimer.current) clearInterval(captionTimer.current);
+    if (skipTimerRef.current) clearTimeout(skipTimerRef.current);
+    captionTimer.current = null; skipTimerRef.current = null;
+    setShowSkip(false);
     setReading(false); duckMusicForSpeech(false);
     setPhraseIdx(phrases.length - 1);
     setStage("ok");
@@ -4272,12 +4293,12 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
     clearTimers();
     setShowSkip(false);
     setProceeding(false);
-    // Tempo esperado da narração pelo tamanho do texto: se a voz
-    // bugar e passar desse tempo ainda lendo, entra o botão
-    // pular discreto (Yuri) — a cena nunca fica presa na voz.
-    const expectedMs = Math.min(45000, 4000 + narrationParts.join(" ").length * 78);
+    // Botão continuar visível cedo (reteste 31/12: ~40s sem
+    // continuar, parecendo travado): depois de poucos segundos
+    // de narração/legenda, quem já leu pode prosseguir — a cena
+    // nunca fica presa na voz nem na legenda.
     if (skipTimerRef.current) clearTimeout(skipTimerRef.current);
-    skipTimerRef.current = setTimeout(() => setShowSkip(true), expectedMs);
+    skipTimerRef.current = setTimeout(() => setShowSkip(true), 6000);
     readStarted.current = false;
     setStage("cena");
     const ok = speak && speakEventCard(narrationParts.join(" "), {
@@ -4307,6 +4328,11 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
       });
       setPhraseIdx(0);
       let i = 0;
+      // Legenda com teto de tempo (reteste 31/12: 2,6s por frase
+      // somava ~40s): o ritmo acelera conforme o número de
+      // frases para a cena inteira caber em ~15s sem voz.
+      const perPhraseMs = Math.min(2200, Math.max(850,
+        Math.floor(15000 / Math.max(1, phrases.length))));
       if (captionTimer.current) clearInterval(captionTimer.current);
       captionTimer.current = setInterval(() => {
         i += 1;
@@ -4314,7 +4340,7 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
           if (captionTimer.current) clearInterval(captionTimer.current);
           finishNarration();
         } else setPhraseIdx(i);
-      }, 2600);
+      }, perPhraseMs);
     };
     if (!ok) {
       captionOnly();
@@ -4386,13 +4412,13 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
                 {story.actor.personality ? ` · ${story.actor.personality}` : ""}: “{story.actor.quote}”
               </p>
             )}
-            {story?.outcome && <p className="card-scene-note">Resultado: {story.outcome}</p>}
+            {outcomeShown && <p className="card-scene-note">Resultado: {outcomeShown}</p>}
           </div>
         </div>
         <div data-lb="evento:botoes" className="card-scene-actions">
           {stage !== "carta" && (
-            <button type="button" onClick={() => readEvent()}
-              aria-label={reading ? "O narrador está lendo o Evento — tocar para ouvir de novo" : "Ouvir o narrador ler o Evento de novo"}
+            <button type="button" onClick={() => { if (!reading) readEvent(); }}
+              aria-label={reading ? "O narrador está lendo o Evento" : "Ouvir o narrador ler o Evento de novo"}
               aria-pressed={reading}
               className={`card-scene-listen ${reading ? "is-reading" : ""}`}>
               {reading ? "🎙️ Narrador lendo…" : "🔊 Ouvir o narrador"}
@@ -4400,9 +4426,9 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
           )}
           {stage === "cena" && showSkip && (
             <button type="button" className="narration-skip narration-skip-event"
-              aria-label="Pular a narração do Evento que travou"
+              aria-label="Continuar: pular o resto da narração do Evento"
               onClick={() => { skipNarration(); finishNarration(); }}>
-              pular narração ›
+              ▶️ Continuar
             </button>
           )}
           {stage === "ok" && (

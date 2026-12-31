@@ -4302,3 +4302,86 @@ html, body, .stage, .stage * {
   .pc-layout .card-full-name { font-size: 1.12rem; }
   .pc-layout .card-full-text { font-size: .88rem; line-height: 1.24; }
 }
+
+/* ================================================================
+   Reteste oficial 31/12 (1g) — falhas que sobraram:
+   (1) janela de intervenção expirava na vez do robô sem
+       resposta (motor/agendamento + convite visível na cena);
+   (2) carta verde do painel lateral cortada, botões fora;
+   (3) Evento com efeito duplicado, ~40s sem continuar;
+   (4) banner sobrepondo História/Sair e nomes truncados.
+   ================================================================ */
+
+/* (4) Banner do convite longe de História/Sair: encostado à
+   esquerda, sobre o mapa (76% da largura), nunca na coluna
+   direita onde ficam História/Menu/Sair. */
+.intervene-float {
+  left: 14px; right: auto; top: 10px; bottom: auto;
+  transform: none;
+  width: fit-content; max-width: min(62%, 780px);
+  justify-content: flex-start;
+}
+.intervene-float-btn {
+  min-height: 56px; padding: 8px 22px; font-size: 26px;
+}
+.intervene-float-pass, .intervene-float-dismiss {
+  min-height: 48px; padding: 7px 18px; font-size: 18px;
+}
+
+/* (4) Nomes inteiros, sem reticências: quebram linha e encolhem
+   em vez de truncar (bolinhas, acontecendo agora, personagem,
+   dado e lista de credibilidade). */
+.cred-ball-name {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: anywhere; line-height: 1.05; font-size: 12.5px;
+}
+.happening-now-kicker, .happening-now-actor {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+.happening-now-actor { font-size: 19px; }
+.bottom-character-name strong, .bottom-character-name span {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+.stage .dice-roll-name {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: anywhere; text-align: center;
+}
+.cred-list .cred-name, .talk-portrait-name {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+/* (2) Carta verde lateral: quem rola é só a carta; alvo, dica e
+   BOTÕES ficam sempre visíveis no rodapé do painel, nunca fora
+   da tela nem escondidos em rolagem sem barra. */
+.card-full-body { overflow: hidden; }
+.card-full-card {
+  flex: 1 1 auto; min-height: 0;
+  overflow-y: auto; overflow-x: hidden; scrollbar-width: thin;
+  justify-content: flex-start;
+}
+.card-full-targets, .card-full-actions,
+.card-full-hint, .card-full-blocked,
+.card-full-intervene-hint { flex: none; }
+.card-full-actions { flex-wrap: wrap; }
+.card-full-use { min-height: 46px; min-width: 0; overflow-wrap: break-word; }
+.card-full-targets select { min-width: 0; max-width: 100%; }
+.area-cardfull, .cardfull-slot { min-height: 0; }
+/* Bolinhas mais compactas sobram altura para a carta verde. */
+.cred-ball-face { max-width: 46px; }
+.cred-balls-approve, .cred-balls-reject { min-height: 36px; font-size: 14px; }
+.cred-balls-title { font-size: 12.5px; }
+
+/* (3) Continuar do Evento bem visível (não é mais um pular
+   discreto escondido): entra aos 6s e prossegue na hora. */
+.narration-skip-event {
+  position: static; margin-top: 0;
+  min-height: 60px; padding: 10px 30px;
+  border: 3px solid #ffd94d; border-radius: 9999px;
+  background: linear-gradient(to bottom, #f0c94a, #b8860b);
+  color: #241a08; font-family: var(--font-display);
+  font-weight: 900; font-size: 22px; opacity: 1;
+  box-shadow: 0 8px 22px rgba(0,0,0,.5);
+}

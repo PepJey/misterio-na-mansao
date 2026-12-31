@@ -1447,7 +1447,7 @@ function beginTurns(st: S) {
   st.phase = "turnos";
   advanceTurn(st, true);
 }
-function currentActor(st: S): S | null {
+export function currentActor(st: S): S | null {
   // Rebate pendente vem primeiro em qualquer fase: carta de
   // intervenção no mesmo cômodo abre o confronto e a mesa espera
   // rebater ou passar antes de seguir.
@@ -3274,6 +3274,11 @@ function chooseBotPlay(st: S, p: S, mode: string, strategicOnly: boolean): S {
 export const BOT_INTERVENE_HUMAN_WINDOW_MS = 12000;
 function botInterveneStep(st: S): boolean {
   if (st.interveneHold || st.intervention) return false;
+  // Rebate pendente é a resposta da cena: robô não intervém por
+  // cima dela nem rouba a vez de quem vai rebater/passar
+  // (reteste 31/12: janela expirava e a vez do robô ficava sem
+  // resposta). Resolvido o rebate, a cena nova reavalia.
+  if (st.rebate) { st.botIntervenePendingUntil = 0; return false; }
   if (!["turnos", "discussao", "descarte", "votacaoEvento"].includes(st.phase)) return false;
   if (st.phase === "interrogacao" || (st.phase === "turnos" && st.turnStep === "investigar")) return false;
   if (intervenedThisScene(st)) { st.botIntervenePendingUntil = 0; return false; }
@@ -3323,6 +3328,10 @@ export function botStep(st: S): boolean {
   if (st.interveneHold) return false; // jogo parado: quem apertou INTERVIR está escolhendo a carta
   const actor = currentActor(st);
   if (!actor || !actor.bot) return botInterveneStep(st);
+  // Vez do robô (turno, rebate ou pausa): a janela de prioridade
+  // do jogador NÃO segura a vez dele — ele responde na hora, no
+  // ritmo normal da mesa (reteste 31/12).
+  st.botIntervenePendingUntil = 0;
   const p = actor;
   const others = st.players.filter((x: S) => x.id !== p.id);
   const suspOthers = others.filter((x: S) => x.cred !== null);
