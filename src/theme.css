@@ -5220,7 +5220,7 @@ html, body, .stage, .stage * {
 
 /* (1) Selo de letra do peão na casa dividida. */
 .pawn-letter-badge {
-  position: absolute; left: 50%; bottom: -0.32em;
+  position: absolute; left: 50%; bottom: 0;
   transform: translateX(-50%);
   display: grid; place-items: center;
   min-width: 1.35em; height: 1.35em; padding: 0 .18em;
