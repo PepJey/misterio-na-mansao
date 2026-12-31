@@ -4893,3 +4893,18 @@ html, body, .stage, .stage * {
 .pc-layout .board-section > div.board-controls {
   left: auto; right: .4rem; max-width: calc(100% - 172px);
 }
+
+/* Yuri 31/12: carta verde do lado direito com espaço vazio gigante.
+   A carta para de esticar até o rodapé do painel: fica proporcional
+   (largura de carta, altura do conteúdo), centralizada com os botões
+   logo abaixo — sem vazio dentro da carta. */
+.pc-layout .card-full-wrap {
+  justify-content: center; gap: 8px;
+}
+.pc-layout .card-full {
+  flex: 0 1 auto; width: min(244px, 82%); margin: 0 auto;
+  max-height: calc(100% - 58px);
+}
+.pc-layout .card-full-body { flex: 0 1 auto; }
+.pc-layout .card-full .card-full-actions,
+.pc-layout .card-full-actions { width: min(244px, 82%); margin: 0 auto; }
