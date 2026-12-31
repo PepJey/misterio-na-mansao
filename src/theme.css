@@ -4385,3 +4385,316 @@ html, body, .stage, .stage * {
   font-weight: 900; font-size: 22px; opacity: 1;
   box-shadow: 0 8px 22px rgba(0,0,0,.5);
 }
+
+/* ================================================================
+   Reteste oficial 31/12 (1h) — falhas que sobraram:
+   (1) carta verde lateral: título cortado, descrição ausente,
+       botões quebrados/fora;
+   (2) nomes da prévia de credibilidade cobertos por selos/botões;
+   (3) convite cobrindo o mapa; minimapa cobrindo o Focar;
+   (4) texto do dado cortado;
+   (5) interrogatório: provas e estrela cortando;
+   (6) títulos de transição cortando em retrato;
+   (7) Evento em retrato sem Continuar visível.
+   Causa comum: conteúdo centrado maior que a caixa (justify-center
+   + overflow) corta topo/rodapé sem rolagem alcançar. Aqui tudo
+   ancora no topo (safe center / flex-start), encolhe para caber e
+   o que rola mostra a barra.
+   ================================================================ */
+
+/* (1) Carta verde lateral inteira: título no topo, descrição
+   sempre visível, botões dentro do painel sem quebrar para fora. */
+.pc-layout .card-full-panel { padding: .45rem .3rem; overflow: hidden; }
+.pc-layout .card-full-body {
+  overflow-y: auto; overflow-x: hidden; scrollbar-width: thin;
+  gap: .35rem; justify-content: flex-start;
+}
+.pc-layout .card-full-card {
+  flex: 0 1 auto; min-height: 0;
+  justify-content: flex-start; align-items: center;
+  overflow: visible; padding: .55rem .65rem;
+}
+.pc-layout .card-full-kind { font-size: 1rem; line-height: 1; }
+.pc-layout .card-full-name {
+  font-size: 1.32rem; line-height: 1.12; margin-top: .2rem;
+  overflow-wrap: anywhere; text-wrap: balance; max-width: 100%;
+}
+.pc-layout .card-full-text {
+  font-size: .96rem; line-height: 1.28; margin-top: .3rem;
+  overflow-wrap: break-word; max-width: 100%;
+}
+.pc-layout .card-full-tag {
+  display: block; font-size: .74rem; margin-top: .3rem;
+  overflow-wrap: break-word; max-width: 100%;
+}
+.pc-layout .card-full-arrow { width: 30px; flex: none; }
+.card-full-targets select {
+  min-width: 0; max-width: 100%; box-sizing: border-box;
+  padding: .42rem .5rem; font-size: .92rem;
+}
+.card-full-actions { flex-wrap: nowrap; gap: .4rem; }
+.card-full-use {
+  flex: 1 1 0; min-width: 0; min-height: 42px;
+  padding: .42rem .45rem; font-size: .88rem; line-height: 1.15;
+  overflow-wrap: anywhere; text-wrap: balance; box-sizing: border-box;
+}
+.card-full-hint, .card-full-blocked {
+  font-size: .82rem; line-height: 1.25; overflow-wrap: break-word;
+}
+
+/* (2) Bolinhas: nome inteiro abaixo da foto, selo do número sem
+   cobrir o nome, botões sem subir por cima dos nomes. */
+.cred-balls { padding: .4rem .5rem .5rem; overflow: visible; }
+.cred-balls-title {
+  font-size: 12px; letter-spacing: .08em; margin-bottom: .3rem;
+  flex-wrap: wrap; row-gap: 3px;
+}
+.cred-balls-badge { font-size: 11px; padding: 1px 8px; }
+.cred-balls-row { gap: .35rem; padding: 2px 2px 4px; align-items: flex-start; }
+.cred-ball { gap: 0; overflow: visible; }
+.cred-ball-face { max-width: 42px; overflow: visible; }
+.cred-ball-num {
+  right: -5px; bottom: -5px; z-index: 3;
+  min-width: 26px; height: 26px; font-size: 16px;
+  border-width: 2px;
+}
+.cred-ball-jailed { left: -4px; top: -6px; font-size: 14px; z-index: 3; }
+.cred-ball-name {
+  margin-top: 7px; position: relative; z-index: 1;
+  font-size: 12.5px; line-height: 1.12; min-height: 1.12em;
+  white-space: normal; overflow: visible; overflow-wrap: anywhere;
+}
+.cred-balls-actions { margin-top: .45rem; gap: .45rem; }
+.cred-balls-approve, .cred-balls-reject {
+  min-height: 36px; font-size: 13.5px; line-height: 1.15;
+  padding: .35rem .4rem; min-width: 0; overflow-wrap: break-word;
+  text-wrap: balance; box-sizing: border-box;
+}
+
+/* (3) Convite compacto numa linha só no canto do mapa (não cobre
+   cômodos nem a coluna de História/Sair) e minimapa menor, longe
+   dos botões Focar/Seguir. */
+.intervene-float {
+  left: 10px; right: auto; top: 8px; bottom: auto;
+  transform: none; width: fit-content; max-width: 58%;
+  flex-wrap: nowrap; gap: 8px; justify-content: flex-start;
+}
+.intervene-float-btn {
+  flex: 0 1 auto; min-width: 0; min-height: 50px;
+  padding: 7px 20px; font-size: 23px; line-height: 1.12;
+  border-radius: 18px; white-space: normal; text-wrap: balance;
+}
+.intervene-float-pass, .intervene-float-dismiss {
+  flex: none; min-height: 44px; padding: 6px 15px; font-size: 16.5px;
+  white-space: nowrap;
+}
+.stage .board-minimap {
+  width: 148px; max-width: 24%; max-height: 38%;
+  left: 8px; bottom: 8px; box-sizing: border-box;
+}
+.pc-layout .board-controls {
+  right: .4rem; bottom: .4rem; max-width: calc(100% - 172px);
+  flex-wrap: nowrap;
+}
+.pc-layout .board-controls button {
+  min-width: 0; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis;
+}
+.board-focus-chip {
+  max-width: 58%; font-size: 14px; padding: 5px 12px;
+  overflow-wrap: break-word;
+}
+
+/* (4) Dado: cena cabe na altura do palco sem cortar nome nem
+   resultado; se passar, rola a partir do topo. */
+.dice-scene { padding: 14px 30px 10px; box-sizing: border-box; }
+.dice-scene > p {
+  font-size: 28px; letter-spacing: .18em; line-height: 1.2;
+  text-wrap: balance; overflow-wrap: break-word; max-width: 100%;
+}
+.dice-scene-inner { justify-content: safe center; gap: 12px; }
+.stage .dice-roll-slot { max-width: 360px; overflow: visible; }
+.stage .dice-roll-slot.dice-loser-out { overflow: hidden; }
+.stage .dice-roll-slot > div:first-child {
+  width: 196px !important; height: 196px !important;
+}
+.stage .dice-roll-slot.dice-winner-in > div:first-child {
+  width: 248px !important; height: 248px !important;
+}
+.stage .dice-scene-row:has(> :nth-child(5)) .dice-roll-slot > div:first-child {
+  width: 152px !important; height: 152px !important;
+}
+.stage .dice-scene-row:has(> :nth-child(5)) .dice-roll-slot.dice-winner-in > div:first-child {
+  width: 208px !important; height: 208px !important;
+}
+.stage .dice-roll-name {
+  font-size: 28px; max-width: 330px; line-height: 1.15;
+  white-space: normal; overflow: visible; overflow-wrap: anywhere;
+}
+.stage .dice-roll-name-big { font-size: 42px; }
+.stage .dice-result {
+  font-size: 30px; line-height: 1.32; max-width: 980px;
+  padding: 14px 30px; overflow-wrap: break-word; text-wrap: balance;
+  box-sizing: border-box;
+}
+.stage .dice-proof-miss, .stage .interrogation-dice-verdict {
+  max-width: 940px; overflow-wrap: break-word; box-sizing: border-box;
+}
+.stage .card-scene-actions { min-height: 68px; }
+
+/* (5) Interrogatório: faixa de provas inteira (título curto,
+   chips que quebram linha sem sair da faixa) e estrela da
+   credibilidade sem corte no retrato, na fila e na lista. */
+.game-grid-interrogating .proofs-only-panel {
+  padding: 6px 12px; gap: 10px; overflow: hidden;
+  align-items: center; box-sizing: border-box;
+}
+.game-grid-interrogating .proofs-only-title {
+  font-size: 16px; white-space: nowrap;
+}
+.game-grid-interrogating .proofs-only-title span { display: none; }
+.game-grid-interrogating .proofs-only-items {
+  flex-wrap: wrap; gap: 6px; overflow: visible; max-height: 100%;
+  align-content: center;
+}
+.game-grid-interrogating .proofs-only-chip {
+  font-size: 14.5px !important; padding: 4px 10px !important;
+  white-space: normal; overflow-wrap: break-word; line-height: 1.2;
+}
+.game-grid-interrogating .interrogation-talk-portrait {
+  overflow-y: auto; overflow-x: hidden; scrollbar-width: thin;
+  padding: 8px 8px 10px; box-sizing: border-box;
+}
+.talk-portrait-meta, .talk-portrait-name, .talk-portrait-personality {
+  max-width: 100%; overflow-wrap: anywhere; white-space: normal;
+}
+.interrogation-queue-btn { overflow: visible; }
+.queue-cred-room, .queue-personality {
+  white-space: normal; overflow-wrap: break-word;
+}
+.game-grid-interrogating .cred-list.cred-row > li,
+.game-grid-interrogating .cred-list.cred-row > button {
+  overflow: visible; box-sizing: border-box;
+}
+.game-grid-interrogating .cred-list.cred-row .cred-num {
+  font-size: 28px; padding-right: 2px;
+}
+.proof-known-badge { z-index: 3; }
+
+/* (6) Títulos de transição cabem no palco (retrato é o mesmo
+   palco girado): fonte menor, quebra por palavra, nada cortado
+   nas bordas nem no topo/rodapé. */
+.scene-overlay { padding: 22px 34px; overflow-y: auto; box-sizing: border-box; }
+.scene-overlay-head { max-width: 96%; margin-top: auto; }
+.stage .scene-overlay-title {
+  font-size: 4.1rem; line-height: 1.08; margin-top: .3rem;
+  overflow-wrap: break-word; text-wrap: balance; max-width: 100%;
+}
+.stage .scene-overlay-subtitle {
+  font-size: 2rem; line-height: 1.15; margin-top: 10px;
+  overflow-wrap: break-word; text-wrap: balance; max-width: 100%;
+}
+.stage .scene-overlay-kicker {
+  font-size: 23px; letter-spacing: .22em; overflow-wrap: break-word;
+}
+.stage .scene-overlay-text {
+  font-size: 27px; line-height: 1.35; max-width: 940px;
+  padding: 14px 26px; margin-top: 16px; box-sizing: border-box;
+}
+.front-cta-panel { width: min(860px, 94%); padding: 26px 36px 30px; box-sizing: border-box; }
+.front-cta-title { font-size: 46px; overflow-wrap: break-word; }
+.front-cta-hint { font-size: 25px; }
+.scene-cards-kicker { overflow-wrap: break-word; max-width: 100%; }
+
+/* (7) Evento: botões (Ouvir/Continuar/OK) fixos acima da legenda,
+   sempre visíveis em retrato e paisagem; carta rola por dentro. */
+.event-rpg-center {
+  padding: 16px 24px 196px; justify-content: safe center;
+  overflow: hidden; box-sizing: border-box;
+}
+.event-rpg-center .card-scene-card {
+  width: min(600px, 94%); max-height: 100%;
+  overflow-y: auto; overflow-x: hidden; scrollbar-width: thin;
+  justify-content: flex-start; padding: 1rem 1.3rem;
+  box-sizing: border-box;
+}
+.event-rpg-center .card-scene-name { font-size: 42px; }
+.event-rpg-center .card-scene-text { font-size: 24px; }
+.event-rpg-center .card-scene-actions {
+  position: absolute; left: 0; right: 0; bottom: 150px; z-index: 4;
+  min-height: 60px; padding: 0 24px; box-sizing: border-box;
+  display: flex; align-items: center; justify-content: center;
+  gap: 16px; flex-wrap: wrap; pointer-events: none;
+}
+.event-rpg-center .card-scene-actions > button { pointer-events: auto; }
+.event-rpg-caption {
+  max-height: 134px; overflow-y: auto; scrollbar-width: thin;
+  bottom: 10px; box-sizing: border-box;
+}
+.event-rpg-caption-text { font-size: 22px; line-height: 1.28; }
+.narration-skip-event {
+  min-height: 56px; padding: 9px 28px; font-size: 21px;
+}
+
+/* 1h (prova clicando): Focar/Seguir iam para a esquerda por baixo
+   do minimapa — a regra genérica de aviso do mapa
+   (.board-section > div.mt-2, left) vencia a dos controles.
+   Controles ficam à direita, minimapa à esquerda, sem sobrepor. */
+.pc-layout .board-section > div.board-controls {
+  left: auto; right: .4rem; bottom: .4rem; top: auto;
+  max-width: calc(100% - 172px); z-index: 16;
+}
+
+/* 1h (prova clicando, paisagem): na coluna direita da
+   interrogação as linhas tocáveis vazavam para fora da tela
+   (número/estrela e selo cortados). Linha única para todos:
+   foto, nome/personalidade quebrando linha e número dentro. */
+.pc-layout .game-grid-interrogating .area-right .cred-list.cred-row {
+  flex-direction: column; flex-wrap: nowrap; overflow-y: auto;
+  overflow-x: hidden; gap: 6px;
+}
+.pc-layout .game-grid-interrogating .area-right .cred-list.cred-row > li,
+.pc-layout .game-grid-interrogating .area-right .cred-list.cred-row > button {
+  flex: none; width: 100%; max-width: 100%; min-height: 0; max-height: none;
+  flex-direction: row; align-items: center; justify-content: flex-start;
+  text-align: left; gap: 8px; padding: 6px 8px;
+  overflow: hidden; box-sizing: border-box;
+}
+.pc-layout .game-grid-interrogating .area-right .cred-list.cred-row > li > span,
+.pc-layout .game-grid-interrogating .area-right .cred-list.cred-row > button > span {
+  width: auto; min-width: 0;
+}
+.pc-layout .game-grid-interrogating .area-right .cred-list.cred-row .cred-name {
+  font-size: 16px; white-space: normal; overflow-wrap: anywhere;
+}
+.pc-layout .game-grid-interrogating .area-right .cred-list.cred-row .cred-sub {
+  font-size: 12.5px; white-space: normal; overflow-wrap: anywhere;
+  overflow: visible; text-overflow: clip;
+}
+.pc-layout .game-grid-interrogating .area-right .cred-list.cred-row .cred-num {
+  margin-left: auto; margin-top: 0; padding-top: 0; flex: none;
+  font-size: 28px;
+}
+.pc-layout .game-grid-interrogating .area-right .cred-pick,
+.pc-layout .game-grid-interrogating .area-right .cred-done {
+  flex: none; max-width: 84px; margin-top: 0;
+  font-size: 11px; line-height: 1.15; padding: 3px 6px;
+  white-space: normal; overflow-wrap: break-word; text-align: center;
+}
+
+/* 1h (prova clicando, paisagem 2): a lista de credibilidade da
+   interrogação colapsava (container-type: size sem altura) e as
+   linhas sumiam cortadas; texto encolhe e quebra, selo de toque
+   sai da coluna (a fila grande já tem o botão Interrogar). */
+.pc-layout .game-grid-interrogating .area-right .cred-list.cred-row {
+  container-type: normal; flex: none; height: auto;
+  overflow: visible; justify-content: flex-start;
+}
+.pc-layout .game-grid-interrogating .area-right .cred-list.cred-row > li > span:nth-of-type(3),
+.pc-layout .game-grid-interrogating .area-right .cred-list.cred-row > button > span:nth-of-type(3) {
+  flex: 1 1 0; min-width: 0;
+}
+.pc-layout .game-grid-interrogating .area-right .cred-pick { display: none; }
+.pc-layout .game-grid-interrogating .area-right .cred-done {
+  max-width: 76px;
+}

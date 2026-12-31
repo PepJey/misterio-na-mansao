@@ -1503,7 +1503,7 @@ function DiceOverlay({ dice, onClose, onExit }: { dice: S; onClose: () => void; 
         🎲 <AnimatedTitle text={String(dice.label).toUpperCase()} />
       </p>
       <div className="relative min-h-0 flex-1 overflow-y-auto">
-        <div className="flex min-h-full flex-col items-center justify-center gap-4 py-3">
+        <div className="dice-scene-inner flex min-h-full flex-col items-center justify-center gap-4 py-3">
           {dice.kind === "confronto" && <ConfrontoActors actors={dice.actors} small />}
           <span data-lb="dado:dados" className="dice-scene-row flex flex-wrap items-end justify-center">
             {dice.rolls.map((r: S, i: number) => {
@@ -2238,7 +2238,7 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
           className="flex-1 rounded-xl bg-[var(--accent)] px-3 py-2.5 font-display text-[15px] font-black text-[var(--on-accent)] disabled:opacity-40">
           {focusedRoom !== null && focusedRoom === focusRoomNow
             ? "⌂ Mapa todo"
-            : `🎯 Focar${focusRoomNow !== null ? `: ${st.rooms[focusRoomNow]}` : ""}`}
+            : "🎯 Focar"}
         </button>
         {st.me && (
           <button type="button" onClick={toggleFollow} aria-pressed={follow}
@@ -4298,7 +4298,7 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
     // de narração/legenda, quem já leu pode prosseguir — a cena
     // nunca fica presa na voz nem na legenda.
     if (skipTimerRef.current) clearTimeout(skipTimerRef.current);
-    skipTimerRef.current = setTimeout(() => setShowSkip(true), 6000);
+    skipTimerRef.current = setTimeout(() => setShowSkip(true), 2500);
     readStarted.current = false;
     setStage("cena");
     const ok = speak && speakEventCard(narrationParts.join(" "), {
