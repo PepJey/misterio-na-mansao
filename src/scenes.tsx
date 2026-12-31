@@ -387,6 +387,8 @@ const FLAVOR: Record<string, Partial<Record<string, string>>> = {
   },
 };
 
+FLAVOR["A Detetive"] = FLAVOR["O Detetive"] as Record<string, string>;
+
 const GENERIC: Record<string, string> = {
   dados: "Meu Deus, que dado é esse que vem aí…",
   confronto: "Ei! Calma aí, a gente resolve nos dados!",

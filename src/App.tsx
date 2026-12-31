@@ -614,21 +614,49 @@ function AppScreens({ layout, savedLayout, onEditLayout }: S) {
   // por isso o primeiro toque; o botão 🔊 repete quando quiser.
   // Silenciado nas configurações, não toca sozinho.
   const welcomeDone = useRef(false);
-  const playWelcome = () => {
+  // Boas-vindas também ESCRITAS na tela (teste 31/12: no teste
+  // elas não apareceram — só existiam como voz, e voz bloqueada
+  // ou sem voz no aparelho sumia sem deixar rastro). A frase que
+  // está sendo falada aparece embaixo do botão, frase por frase;
+  // antes do primeiro toque, o convite fica visível.
+  const [welcomeLine, setWelcomeLine] = useState("");
+  const [welcomeSpeaking, setWelcomeSpeaking] = useState(false);
+  const playWelcome = (force = false) => {
+    if (welcomeSpeaking) return;
+    if (welcomeDone.current && !force) return;
     welcomeDone.current = true;
-    speakWelcome({
+    setWelcomeSpeaking(true);
+    setWelcomeLine("Seja bem-vindo a Mistério da Mansão!");
+    const started = speakWelcome({
       onStart: () => duckMusicForSpeech(true),
-      onEnd: () => duckMusicForSpeech(false),
+      onPhrase: (_i: number, phrase: string) => setWelcomeLine(phrase),
+      onEnd: () => {
+        duckMusicForSpeech(false);
+        setWelcomeSpeaking(false);
+        setTimeout(() => setWelcomeLine(""), 4000);
+      },
     });
+    if (!started) {
+      // Aparelho sem voz: a frase escrita fica, e o botão pode
+      // tentar de novo (não marca como feito para sempre).
+      welcomeDone.current = false;
+      setWelcomeSpeaking(false);
+    }
   };
   useEffect(() => {
     if (session || tvCode) return;
     let audioOff = false;
     try { audioOff = localStorage.getItem("mansao-audios-cenas") === "0"; } catch { /* ignore */ }
     if (audioOff || welcomeDone.current) return;
+    // Primeiro CLIQUE de verdade (não só encostar): é o gesto que
+    // o navegador aceita para liberar a voz. Teclado também vale.
     const onFirstTap = () => { if (!welcomeDone.current) playWelcome(); };
-    window.addEventListener("pointerdown", onFirstTap, { once: true });
-    return () => window.removeEventListener("pointerdown", onFirstTap);
+    window.addEventListener("click", onFirstTap, { once: true, capture: true });
+    window.addEventListener("keydown", onFirstTap, { once: true });
+    return () => {
+      window.removeEventListener("click", onFirstTap, { capture: true });
+      window.removeEventListener("keydown", onFirstTap);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session, tvCode]);
   const [transmitOpen, setTransmitOpen] = useState(false);
@@ -849,11 +877,16 @@ function AppScreens({ layout, savedLayout, onEditLayout }: S) {
               <p className="candle text-2xl" aria-hidden>🕯️</p>
               <h1 className="layout-title font-display font-black tracking-wide text-[#efe3c8] drop-shadow">{layout.texts.title || DEFAULT_LAYOUT.texts.title}</h1>
               <p className="text-base italic text-[var(--dim)]">{layout.texts.subtitle || DEFAULT_LAYOUT.texts.subtitle}</p>
-              <button type="button" onClick={playWelcome}
+              <button type="button" onClick={() => playWelcome(true)}
                 aria-label="Ouvir as boas-vindas: voz alegre e depois o narrador"
+                aria-pressed={welcomeSpeaking}
                 className="mt-1.5 rounded-full border border-[var(--accent)] bg-black/60 px-4 py-1.5 font-display text-sm font-black text-[var(--accent)]">
-                🔊 Boas-vindas
+                {welcomeSpeaking ? "🎙️ Boas-vindas…" : "🔊 Boas-vindas"}
               </button>
+              <p className="welcome-line" role="status" aria-live="polite"
+                aria-label={welcomeLine ? `Boas-vindas: ${welcomeLine}` : "Boas-vindas: toque na tela para ouvir"}>
+                {welcomeLine || "🎙️ Seja bem-vindo a Mistério da Mansão! Toque na tela para ouvir as boas-vindas."}
+              </p>
             </div>
           </div>
 
@@ -2571,7 +2604,18 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
     return () => clearTimeout(t);
   }, [frontKey, frontTitle, narrationBusy]);
   const frontVisible = !!frontTitle && frontReadyKey === frontKey && !interveneHold && !(frontBannerOnly && hiddenBannerKey === frontKey);
+  // Ordem das cenas (teste 31/12): o botão de intervir NÃO entra
+  // sobre o diálogo de abertura da rodada nem antes de a carta
+  // do Evento abrir — primeiro o diálogo, depois a carta, e só
+  // então intervir. Com Evento/dado ainda na fila para aparecer,
+  // o botão espera fora da tela.
+  const pendingEventCard = !!st.lastEvent && st.lastEvent.seq > seenEventSeq;
+  const pendingDiceCard = !!st.lastDice && st.lastDice.seq > seenDiceSeq
+    && !(st.lastEvent && st.lastEvent.diceSeq === st.lastDice.seq);
+  const eventNotOpenedYet = pendingEventCard || pendingDiceCard
+    || (st.phase === "evento" && !st.eventDrawn);
   const showInterveneFloat = canInterveneNow && !choosingInterveneCard
+    && !eventNotOpenedYet
     && (!overlayOpen || sceneOpen) && !drawer && !frontVisible
     && (iAmWaitingIntervention || interveneDismissedKey !== interveneDismissKey);
 
@@ -2676,7 +2720,13 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                   hideRoom={hideRoom} setHideRoom={setHideRoom}
                   onOpenVoting={() => setVoteSceneOpen(true)}
                   credGiveAll={credGiveAll} setCredGiveAll={setCredGiveAll} />
-                {!tvMode && <div data-lb={st.phase === "interrogacao" ? undefined : "partida:credibilidade"}><PlayersStrip st={st} layout={layout} doAct={doAct} busy={busy} /></div>}
+                {/* Um painel de credibilidade por vez (teste 31/12):
+                    com as bolinhas na tela (prévia ou aprovadas), o
+                    painel antigo sai — nada de dois ao mesmo tempo.
+                    Na interrogação as bolinhas somem e a fileira
+                    volta (é nela que o Detetive escolhe quem senta);
+                    se ele rejeitar as bolinhas, o painel antigo volta. */}
+                {!tvMode && (st.phase === "interrogacao" || ballsDecision === "rejected") && <div data-lb={st.phase === "interrogacao" ? undefined : "partida:credibilidade"}><PlayersStrip st={st} layout={layout} doAct={doAct} busy={busy} /></div>}
                 {st.phase === "fim" && <Finale st={st} doAct={doAct} busy={busy} onBack={onBack} onExit={requestExit} onOpenChat={() => setDrawer("mesa")} />}
               </div>
               <div data-lb={st.phase === "interrogacao" ? undefined : "partida:bottom"} className="area-bottom">
@@ -4175,11 +4225,16 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
       onPhrase: (i: number) => setPhraseIdx(i),
       onEnd: () => { if (readStarted.current) finishNarration(); },
     });
-    if (!ok) {
-      // Sem voz no aparelho: a legenda corre sozinha, no ritmo de
-      // leitura, e o OK só entra no fim dela.
+    // Sem voz no aparelho (ou voz bloqueada): a legenda corre
+    // sozinha, frase por frase no ritmo de leitura, e o OK só
+    // entra no fim dela — nunca pula a cena inteira de uma vez
+    // (teste 31/12: áudio do narrador não confirmado e a cena
+    // tinha que continuar contando a história escrita).
+    const captionOnly = () => {
+      setReading(false);
       setPhraseIdx(0);
       let i = 0;
+      if (captionTimer.current) clearInterval(captionTimer.current);
       captionTimer.current = setInterval(() => {
         i += 1;
         if (i >= phrases.length) {
@@ -4187,15 +4242,14 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
           finishNarration();
         } else setPhraseIdx(i);
       }, 2600);
+    };
+    if (!ok) {
+      captionOnly();
     } else {
-      setTimeout(() => {
-        if (!readStarted.current) {
-          // Voz bloqueada pelo aparelho: legenda corre e não trava.
-          setReading(false);
-          setPhraseIdx(phrases.length - 1);
-          setStage("ok");
-        }
-      }, 3500);
+      if (readWatchdog.current) clearTimeout(readWatchdog.current);
+      readWatchdog.current = setTimeout(() => {
+        if (!readStarted.current) captionOnly();
+      }, 4000);
     }
     return ok;
   };

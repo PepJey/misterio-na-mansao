@@ -196,6 +196,31 @@ export type NarrationHooks = {
   onEnd?: () => void;
 };
 
+// As vozes do aparelho às vezes ainda não carregaram quando a
+// primeira fala entra (teste 31/12: boas-vindas e narrador não
+// saíram) — espera a lista de vozes chegar, com teto curto,
+// antes de falar. Sem voz nenhuma, fala mesmo assim e o erro
+// trata embaixo.
+function waitForVoices(timeoutMs = 1500): Promise<void> {
+  return new Promise((resolve) => {
+    try {
+      if (!eventSpeechSupported() || window.speechSynthesis.getVoices().length) {
+        resolve();
+        return;
+      }
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        try { window.speechSynthesis.removeEventListener("voiceschanged", finish); } catch { /* ignore */ }
+        resolve();
+      };
+      window.speechSynthesis.addEventListener("voiceschanged", finish);
+      setTimeout(finish, timeoutMs);
+    } catch { resolve(); }
+  });
+}
+
 function speakPhrases(
   phrases: string[],
   kind: "narrador" | "alegre",
@@ -234,13 +259,26 @@ function speakPhrases(
         hooks?.onPhrase?.(i, phrase, phrases.length);
       };
       utter.onend = () => { i += 1; next(); };
-      utter.onerror = () => { i += 1; next(); };
+      utter.onerror = (e) => {
+        // Voz bloqueada/sem voz logo na primeira frase: para e
+        // avisa (quem chamou mostra a legenda correndo sozinha e
+        // o botão 🔊 tenta de novo no toque) — em vez de pular
+        // frase por frase em silêncio fingindo que leu.
+        if (!started && e.error !== "interrupted" && e.error !== "canceled") {
+          settle(false);
+          return;
+        }
+        i += 1; next();
+      };
       try {
         window.speechSynthesis.resume();
         window.speechSynthesis.speak(utter);
       } catch { settle(false); }
     };
-    next();
+    void waitForVoices().then(() => {
+      if (gen !== generation || speechGen !== speechGeneration) { settle(false); return; }
+      next();
+    });
   });
 }
 
@@ -279,12 +317,18 @@ export function speakWelcome(hooks?: NarrationHooks): boolean {
   void enqueue(async (gen) => {
     const okAlegre = await speakPhrases(
       [WELCOME_LINES[0] as string], "alegre", gen,
-      { onStart: hooks?.onStart },
+      {
+        onStart: hooks?.onStart,
+        onPhrase: (i, phrase) => hooks?.onPhrase?.(i, phrase, WELCOME_LINES.length),
+      },
     );
     if (gen !== generation) return false;
     const okNarrador = await speakPhrases(
       WELCOME_LINES.slice(1),
       "narrador", gen,
+      {
+        onPhrase: (i, phrase) => hooks?.onPhrase?.(i + 1, phrase, WELCOME_LINES.length),
+      },
     );
     hooks?.onEnd?.();
     return okAlegre && okNarrador;
@@ -316,6 +360,7 @@ export const PERSONALITY_VOICES: Record<string, { pitch: number; rate: number; f
   "A Herdeira Rebelde": { pitch: 1.2, rate: 1.05, female: true },
   "O Sobrinho Ambicioso": { pitch: 1.0, rate: 1.02, female: false },
   "O Detetive": { pitch: 0.7, rate: 0.9, female: false },
+  "A Detetive": { pitch: 0.85, rate: 0.9, female: true },
 };
 
 function speakAsCharacter(

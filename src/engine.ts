@@ -613,22 +613,23 @@ const PROOF_DEFS: Record<string, { name: string; req: string; test: (d: number) 
 // secret role). Each suspect is dealt one at match start, no repeats;
 // the credibility cartela sits next to this card, per Yuri's rules.
 const PERSONALITIES = [
-  { name: "A Viúva Elegante", icon: "🖤", trait: "Elegante e enigmática; ninguém sabe o que ela realmente perdeu.", phrase: "“O luto me ensinou a observar em silêncio.”" },
-  { name: "O Mordomo Fiel", icon: "🎩", trait: "Serve a casa há décadas e conhece cada corredor — e cada segredo.", phrase: "“A casa fala. Eu apenas escuto.”" },
-  { name: "A Jornalista Curiosa", icon: "📰", trait: "Anota tudo, pergunta demais e adora uma boa manchete.", phrase: "“Isso vai dar uma matéria e tanto…”" },
-  { name: "O Médico da Família", icon: "🩺", trait: "Calmo sob pressão; já viu esta família nos piores dias.", phrase: "“Respirem. Vamos aos fatos.”" },
-  { name: "O Herdeiro Arrogante", icon: "👑", trait: "Acha que a mansão já é dele — e que ninguém pode prendê-lo.", phrase: "“Você sabe com quem está falando?”" },
-  { name: "A Governanta Silenciosa", icon: "🗝️", trait: "Vê tudo e fala pouco. As chaves da casa passam por ela.", phrase: "“Eu só cuido da casa. Só isso.”" },
-  { name: "O Padre Visitante", icon: "⛪", trait: "Veio abençoar a casa e acabou no meio do mistério.", phrase: "“Que a verdade nos liberte.”" },
-  { name: "A Atriz Famosa", icon: "🎭", trait: "Transforma qualquer conversa em cena; chora sob encomenda.", phrase: "“Queridos, isso é melhor que teatro!”" },
-  { name: "A Herdeira Rebelde", icon: "🌹", trait: "Fugiu das regras da família, mas voltou na pior noite.", phrase: "“Não nasci para obedecer ninguém.”" },
-  { name: "O Sobrinho Ambicioso", icon: "💼", trait: "De olho na herança e em quem está na frente dele.", phrase: "“Eu só quero o que é justo. Tudo.”" },
+  { name: "A Viúva Elegante", gender: "f", icon: "🖤", trait: "Elegante e enigmática; ninguém sabe o que ela realmente perdeu.", phrase: "“O luto me ensinou a observar em silêncio.”" },
+  { name: "O Mordomo Fiel", gender: "m", icon: "🎩", trait: "Serve a casa há décadas e conhece cada corredor — e cada segredo.", phrase: "“A casa fala. Eu apenas escuto.”" },
+  { name: "A Jornalista Curiosa", gender: "f", icon: "📰", trait: "Anota tudo, pergunta demais e adora uma boa manchete.", phrase: "“Isso vai dar uma matéria e tanto…”" },
+  { name: "O Médico da Família", gender: "m", icon: "🩺", trait: "Calmo sob pressão; já viu esta família nos piores dias.", phrase: "“Respirem. Vamos aos fatos.”" },
+  { name: "O Herdeiro Arrogante", gender: "m", icon: "👑", trait: "Acha que a mansão já é dele — e que ninguém pode prendê-lo.", phrase: "“Você sabe com quem está falando?”" },
+  { name: "A Governanta Silenciosa", gender: "f", icon: "🗝️", trait: "Vê tudo e fala pouco. As chaves da casa passam por ela.", phrase: "“Eu só cuido da casa. Só isso.”" },
+  { name: "O Padre Visitante", gender: "m", icon: "⛪", trait: "Veio abençoar a casa e acabou no meio do mistério.", phrase: "“Que a verdade nos liberte.”" },
+  { name: "A Atriz Famosa", gender: "f", icon: "🎭", trait: "Transforma qualquer conversa em cena; chora sob encomenda.", phrase: "“Queridos, isso é melhor que teatro!”" },
+  { name: "A Herdeira Rebelde", gender: "f", icon: "🌹", trait: "Fugiu das regras da família, mas voltou na pior noite.", phrase: "“Não nasci para obedecer ninguém.”" },
+  { name: "O Sobrinho Ambicioso", gender: "m", icon: "💼", trait: "De olho na herança e em quem está na frente dele.", phrase: "“Eu só quero o que é justo. Tudo.”" },
 ];
 const DETECTIVE_PERSONALITY = { name: "O Detetive", icon: "🕵️", trait: "Mestre da mesa: conduz a investigação, interroga e conta a história final.", phrase: "“Ninguém sai da mansão até eu saber a verdade.”" };
 const PERSONALITY_BY_NAME: Record<string, S> = Object.fromEntries(
   [...PERSONALITIES, DETECTIVE_PERSONALITY].map((x) => [x.name, x]),
 );
 // Names dealt by older builds still resolve to a card.
+PERSONALITY_BY_NAME["A Detetive"] = DETECTIVE_PERSONALITY;
 PERSONALITY_BY_NAME["A Viúva Misteriosa"] = PERSONALITIES[0];
 PERSONALITY_BY_NAME["A Governanta"] = PERSONALITIES[5];
 // Personalidades de versões antigas caem na mais parecida das 10.
@@ -639,6 +640,13 @@ PERSONALITY_BY_NAME["O Cozinheiro da Casa"] = PERSONALITIES[3];
 const personalityInfo = (name: string | null) => (name ? PERSONALITY_BY_NAME[name] ?? null : null);
 export const COLORS = ["#c9a227", "#2e7d5b", "#9e2b25", "#3a6ea5", "#8e5ea2", "#d2691e", "#4fa3a5", "#b03060"];
 const BOT_NAMES = ["Helena", "Rafael", "Camila", "Bruno", "Marina", "Otávio", "Lívia"];
+// Gênero dos robôs: a personalidade sorteada tem que combinar com
+// o nome — nada de "Helena, O Sobrinho" nem "Rafael, A Viúva"
+// (teste no site oficial, 31/12).
+const BOT_GENDER: Record<string, string> = {
+  Helena: "f", Rafael: "m", Camila: "f", Bruno: "m",
+  Marina: "f", "Otávio": "m", "Lívia": "f",
+};
 
 // ---------------------------------------------------------------- helpers
 const d6 = () => 1 + Math.floor(Math.random() * 6);
@@ -1262,7 +1270,24 @@ export function startMatch(st: S) {
   st.detectiveId = detId; st.originalDetectiveId = detId; st.suspendedUntil = -1;
   const others = st.players.filter((p: S) => p.id !== detId);
   const assassin = pick(others);
-  const personalities = shuffle(PERSONALITIES);
+  // Personalidade combina com o nome do robô (Helena nunca é
+  // "O Sobrinho", Rafael nunca é "A Viúva"): robôs pegam do monte
+  // do gênero deles primeiro; gente de verdade pega do que sobra.
+  const femaleCards = shuffle(PERSONALITIES.filter((x) => x.gender === "f"));
+  const maleCards = shuffle(PERSONALITIES.filter((x) => x.gender === "m"));
+  const dealtPersonality = new Map<string, string>();
+  for (const p of others.filter((x: S) => x.bot && BOT_GENDER[x.name])) {
+    const card = (BOT_GENDER[p.name] === "f" ? femaleCards : maleCards).pop()
+      ?? femaleCards.pop() ?? maleCards.pop();
+    if (card) dealtPersonality.set(p.id, card.name);
+  }
+  const restCards = shuffle([...femaleCards, ...maleCards]);
+  for (const p of others) {
+    if (!dealtPersonality.has(p.id)) {
+      const card = restCards.pop();
+      if (card) dealtPersonality.set(p.id, card.name);
+    }
+  }
   st.players.forEach((p: S, i: number) => {
     p.color = COLORS[i % COLORS.length];
     p.hand = []; p.detectiveHand = []; p.proofs = []; p.notices = []; p.knownProofs = {};
@@ -1274,10 +1299,10 @@ export function startMatch(st: S) {
     const anyTiles = tilesFor(st).filter((t) => !t.off);
     p.tile = shuffle(startTiles.length ? startTiles : anyTiles)[i % Math.max(1, (startTiles.length ? startTiles : anyTiles).length)]?.id ?? tileAt(50, 81.3);
     p.room = tilesFor(st)[p.tile]?.room ?? 7;
-    if (p.id === detId) { p.role = "detetive"; p.cred = null; p.personality = "O Detetive"; p.initialRoll = null; }
+    if (p.id === detId) { p.role = "detetive"; p.cred = null; p.personality = BOT_GENDER[p.name] === "f" ? "A Detetive" : "O Detetive"; p.initialRoll = null; }
     else {
       p.role = p.id === assassin?.id ? "assassino" : "inocente";
-      p.personality = personalities.pop()?.name ?? "Convidado Misterioso";
+      p.personality = dealtPersonality.get(p.id) ?? "Convidado Misterioso";
       p.initialRoll = d6();
       p.cred = p.initialRoll;
     }
