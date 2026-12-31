@@ -103,12 +103,15 @@ export function SceneOverlay({ scene, onClose }: S) {
       const t = setTimeout(() => closeRef.current(), ms);
       return () => clearTimeout(t);
     }
-    const readMs = Math.min(11000, 4200
-      + cards.reduce((n: number, c: S) => n + String(c.text ?? "").length, 0) * 48
-      + String(scene.story?.outcome ?? "").length * 22);
-    const t1 = setTimeout(() => setStage("explica"), 1800);
-    const t2 = setTimeout(() => setStage("ok"), 1800 + readMs);
-    const t3 = setTimeout(() => closeRef.current(), 1800 + readMs + 5200);
+    // OK entra junto com a explicação (reteste 31/12: diálogo da
+    // carta na mesa sem botão visível por 15–23s); a cena continua
+    // sozinha depois do tempo de leitura, mais curto.
+    const readMs = Math.min(7000, 3200
+      + cards.reduce((n: number, c: S) => n + String(c.text ?? "").length, 0) * 36
+      + String(scene.story?.outcome ?? "").length * 18);
+    const t1 = setTimeout(() => setStage("explica"), 1400);
+    const t2 = setTimeout(() => setStage("ok"), 1400 + readMs);
+    const t3 = setTimeout(() => closeRef.current(), 1400 + readMs + 3500);
     return () => { clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scene.seq, scene.kind]);
@@ -168,8 +171,8 @@ export function SceneOverlay({ scene, onClose }: S) {
               {scene.story.outcome && <p className="card-scene-story-outcome">Resultado: {scene.story.outcome}</p>}
             </div>
           )}
-          <div data-lb="cena:botoes" className="card-scene-actions" aria-hidden={stage !== "ok"}>
-            {stage === "ok" && (
+          <div data-lb="cena:botoes" className="card-scene-actions" aria-hidden={stage === "carta"}>
+            {stage !== "carta" && (
               <button type="button" onClick={onClose} aria-label="OK, voltar à mesa"
                 className="card-scene-ok">
                 OK

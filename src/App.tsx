@@ -433,8 +433,8 @@ function InvitePanel({ code, playerCount, onClose, onExit }: S) {
     } catch { /* user closed the share sheet — nothing to do */ }
   };
   return (
-    <div className="fixed inset-0 z-40 flex items-end bg-black/70" role="dialog" aria-label="Convidar pessoas para jogar" onClick={onClose}>
-      <div data-lb="paineis:convite" className="max-h-[662.4px] w-full overflow-y-auto rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-4 text-[var(--text)]"
+    <div className="invite-dialog fixed inset-0 z-40 flex items-end bg-black/70" role="dialog" aria-label="Convidar pessoas para jogar" onClick={onClose}>
+      <div data-lb="paineis:convite" className="invite-panel max-h-[662.4px] w-full overflow-y-auto rounded-t-3xl border-t-2 border-[var(--accent)] bg-[var(--surface)] p-4 pb-4 text-[var(--text)]"
         onClick={(e) => e.stopPropagation()}>
         <div className="mb-2 flex items-center gap-2">
           <h2 className="font-display text-xl font-black">✉️ Convidar pessoas para jogar</h2>
@@ -454,9 +454,11 @@ function InvitePanel({ code, playerCount, onClose, onExit }: S) {
             <div className="mt-3"><BackExitRow onBack={onClose} onExit={onExit} backLabel="← Voltar" /></div>
           </>
         ) : (<>
+        <div className="invite-grid">
+        <div className="invite-col">
         <div className="rounded-2xl border border-[var(--accent)] bg-[var(--bg)] px-4 py-3 text-center">
           <p className="font-display text-sm font-bold tracking-[.25em] text-[var(--dim)]">CÓDIGO DA MESA</p>
-          <p className="font-display text-6xl font-black tracking-[.25em] text-[var(--accent)]" aria-label={`Código da mesa ${code}`}>{code}</p>
+          <p className="invite-code font-display text-6xl font-black tracking-[.25em] text-[var(--accent)]" aria-label={`Código da mesa ${code}`}>{code}</p>
           <p className="text-[17px] leading-snug" role="status">
             <strong>{playerCount} na mesa</strong>
             {missing > 0
@@ -488,15 +490,17 @@ function InvitePanel({ code, playerCount, onClose, onExit }: S) {
         </label>
         <p className="mt-1 text-[15px] italic text-[var(--dim)]">Abrir esse link na TV mostra só a mesa pública — mapa, peões, Evento e conversa. Cartas e identidades ficam no celular.</p>
         {tvLinkCopied && <p role="status" className="mt-2 rounded-lg border border-[var(--emerald)] bg-[#12291d] px-3 py-2 text-[16px]">✅ Link da TV copiado! Abra ele no navegador da TV.</p>}
+        </div>
+        <div className="invite-col">
         <label className="mt-2 block">
           <span className="font-display text-sm font-bold tracking-wider text-[var(--accent)]">TEXTO DO CONVITE</span>
-          <textarea id="invite-text" aria-label="Texto do convite" readOnly value={inviteText} rows={4}
+          <textarea id="invite-text" aria-label="Texto do convite" readOnly value={inviteText} rows={3}
             className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[16px] leading-snug" />
         </label>
         {copied && <p role="status" className="mt-2 rounded-lg border border-[var(--emerald)] bg-[#12291d] px-3 py-2 text-[16px]">✅ Convite copiado! Agora é só colar onde quiser mandar.</p>}
         {copyError && <p role="alert" className="mt-2 rounded-lg bg-[#3a1512] px-3 py-2 text-[16px] text-[#f0b8b0]">{copyError}</p>}
 
-        <div className="mt-3 space-y-2">
+        <div className="invite-actions mt-3 space-y-2">
           <button type="button" onClick={copyLink}
             className="w-full rounded-xl bg-[var(--accent)] px-4 py-3.5 font-display text-lg font-black text-[var(--on-accent)] disabled:opacity-40">
             🔗 Copiar link da sala
@@ -520,6 +524,8 @@ function InvitePanel({ code, playerCount, onClose, onExit }: S) {
             💬 Mandar convite no WhatsApp
           </a>
           <BackExitRow onBack={onClose} onExit={onExit} backLabel="← Voltar à mesa" />
+        </div>
+        </div>
         </div>
         </>)}
       </div>
@@ -1483,7 +1489,7 @@ function DiceOverlay({ dice, onClose, onExit }: { dice: S; onClose: () => void; 
     // movimento é curto: mostra, fecha e o peão anda na tela.
     const spinMs = dice.kind === "movimento" ? 900 : 1100;
     const winnerMs = dice.kind === "movimento" ? 1750 : dice.kind === "confronto" ? 2200 : 2550;
-    const closeMs = dice.kind === "pista" ? 11000
+    const closeMs = dice.kind === "pista" ? 8000
       : dice.kind === "movimento" ? 4800
       : dice.kind === "interrogacao" ? 7500
       : dice.kind === "confronto" ? 6000 : 8000;
@@ -1569,9 +1575,11 @@ function DiceOverlay({ dice, onClose, onExit }: { dice: S; onClose: () => void; 
           )}
         </div>
       </div>
-      {/* OK pequeno só depois do resultado; sair discreto. */}
+      {/* OK visível assim que os dados param (reteste 31/12:
+          diálogo de pista sem botão visível por muito tempo);
+          sair discreto. */}
       <div data-lb="dado:acoes" className="card-scene-actions shrink-0 pb-4">
-        {stage === "vencedor" && (
+        {stage !== "jogando" && (
           <>
             <button type="button" aria-label="Fechar dados" onClick={onClose}
               className="card-scene-ok">
@@ -2182,8 +2190,9 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
             className="h-10 w-10 rounded-full border border-[#c9a227] bg-black/70 font-display text-xl font-bold text-[#efe3c8]">+</button>
           <button type="button" aria-label="Afastar o mapa" onClick={() => zoomStep(1 / 1.4)}
             className="h-10 w-10 rounded-full border border-[#c9a227] bg-black/70 font-display text-xl font-bold text-[#efe3c8]">−</button>
-          <button type="button" aria-label="Ver a mansão toda" onClick={() => { setFocusedRoom(null); zoomTo(containScale); }}
-            className="board-home-btn">⌂ Mapa todo</button>
+          {/* "Mapa todo" só num lugar (reteste 31/12: duplicado no
+              topo e embaixo): fica no botão Focar/Mapa todo embaixo
+              do mapa; aqui em cima só +/− de zoom. */}
         </div>
         {/* minimap: whole mansion, pawns + reachable area, click to jump */}
         <div aria-label="Mini mapa da mansão" className="board-minimap absolute bottom-2 left-2 z-40 w-[26%] overflow-hidden rounded-lg border-2 border-[#c9a227] bg-black/60 shadow-lg">
@@ -2646,7 +2655,10 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   useEffect(() => {
     if (!frontTitle) return;
     if (narrationBusy) {
-      const cap = setTimeout(() => setFrontReadyKey(frontKey), 20000);
+      // Teto curto (reteste 31/12: Continuar/SUA VEZ demorando
+      // ~15s presos na narração): a fala manda, mas o botão da
+      // vez nunca espera mais que 6s para entrar.
+      const cap = setTimeout(() => setFrontReadyKey(frontKey), 6000);
       return () => clearTimeout(cap);
     }
     const t = setTimeout(() => setFrontReadyKey(frontKey), 800);
@@ -2837,7 +2849,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
         </div>
       )}
       {showInterveneFloat && (
-        <div className="intervene-float" role="region" aria-label="Intervir com carta de Ação quando quiser">
+        <div className={`intervene-float ${sceneOpen || diceOpen ? "intervene-float-over-dialog" : ""}`} role="region" aria-label="Intervir com carta de Ação quando quiser">
           <button type="button" className="intervene-float-btn"
             aria-label="Você quer intervir? Intervir agora com uma carta de Ação"
             onClick={chooseIntervene}>
@@ -2859,7 +2871,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
         </div>
       )}
       {frontVisible && (
-        <div className="front-cta" role="region" aria-label="Ação da vez, no meio da tela">
+        <div className={`front-cta ${frontBannerOnly ? "front-cta-banner-only" : ""}`} role="region" aria-label="Ação da vez, no meio da tela">
           <div data-lb="partida:frente" className="front-cta-panel">
             <p className="front-cta-title" role="status">{frontTitle}</p>
             {frontHint && <p className="front-cta-hint">{frontHint}</p>}
@@ -4298,7 +4310,7 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
     // de narração/legenda, quem já leu pode prosseguir — a cena
     // nunca fica presa na voz nem na legenda.
     if (skipTimerRef.current) clearTimeout(skipTimerRef.current);
-    skipTimerRef.current = setTimeout(() => setShowSkip(true), 2500);
+    skipTimerRef.current = setTimeout(() => setShowSkip(true), 900);
     readStarted.current = false;
     setStage("cena");
     const ok = speak && speakEventCard(narrationParts.join(" "), {
@@ -4331,8 +4343,8 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
       // Legenda com teto de tempo (reteste 31/12: 2,6s por frase
       // somava ~40s): o ritmo acelera conforme o número de
       // frases para a cena inteira caber em ~15s sem voz.
-      const perPhraseMs = Math.min(2200, Math.max(850,
-        Math.floor(15000 / Math.max(1, phrases.length))));
+      const perPhraseMs = Math.min(1800, Math.max(700,
+        Math.floor(9000 / Math.max(1, phrases.length))));
       if (captionTimer.current) clearInterval(captionTimer.current);
       captionTimer.current = setInterval(() => {
         i += 1;
@@ -4348,7 +4360,7 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
       if (readWatchdog.current) clearTimeout(readWatchdog.current);
       readWatchdog.current = setTimeout(() => {
         if (!readStarted.current) captionOnly();
-      }, 4000);
+      }, 2500);
     }
     return ok;
   };

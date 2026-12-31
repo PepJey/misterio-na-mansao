@@ -4698,3 +4698,198 @@ html, body, .stage, .stage * {
 .pc-layout .game-grid-interrogating .area-right .cred-done {
   max-width: 76px;
 }
+
+/* ================================================================
+   Reteste oficial 31/12 (1i, paisagem) — falhas que sobraram:
+   (1) convite "Convidar pessoas" passava do fundo da tela, com
+       os botões fora da vista e rolagem sem barra;
+   (2) carta verde: título quebrando feio e descrição coberta
+       pelo seletor de alvo;
+   (3) diálogos de pista/carta na mesa cortados, banner por cima
+       e sem botão visível por 15–23s (tempos no App/scenes);
+   (4) Continuar do Evento demorando ~15s (tempos no App);
+   (5) "SUA VEZ" cobrindo bolinha, Gostei e carta verde;
+   (6) ROLAR truncado no dado de baixo;
+   (7) "Mapa todo" duplicado (removido o do topo, no App);
+   (8) Modo Dev: blocos vazando para fora da área visível do
+       editor (sob os controles e pela borda esquerda).
+   ================================================================ */
+
+/* (1) Convite inteiro na tela: painel centrado em duas colunas,
+   código/links de um lado, texto/botões do outro — tudo visível
+   sem rolar; se um dia passar, a barra de rolagem aparece. */
+.invite-dialog { justify-content: center; align-items: center; padding: 14px; box-sizing: border-box; }
+.invite-panel {
+  width: min(1140px, 97%); max-width: 97%; max-height: 692px;
+  border: 2px solid var(--accent); border-radius: 24px;
+  padding: 16px 20px; box-sizing: border-box; scrollbar-width: thin;
+}
+.invite-panel p { font-size: 15.5px; line-height: 1.32; }
+.invite-panel .invite-code { font-size: 46px; line-height: 1.05; }
+.invite-grid {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px; align-items: start;
+}
+.invite-col { min-width: 0; }
+.invite-col > p { margin-top: 10px; }
+.invite-panel label { margin-top: 10px; }
+.invite-panel input, .invite-panel textarea {
+  font-size: 14.5px; padding: 8px 12px; box-sizing: border-box; max-width: 100%;
+}
+.invite-actions {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px; margin-top: 12px;
+}
+.invite-actions > * { margin-top: 0 !important; min-width: 0; }
+.invite-actions > *:last-child { grid-column: 1 / -1; }
+.invite-actions button, .invite-actions a {
+  padding: 11px 10px; font-size: 16px; line-height: 1.18;
+  overflow-wrap: break-word; text-wrap: balance; box-sizing: border-box;
+}
+/* Painéis em geral: rolagem com barra visível, nunca escondida. */
+.stage .drawer-panel, .stage [data-lb^="paineis:"] { scrollbar-width: thin; }
+
+/* (2) Carta verde: título quebra por palavra (sem partir no meio),
+   e com seletor de alvo ou dica a carta encolhe para a descrição
+   ficar inteira acima do seletor — nada coberto. */
+.pc-layout .card-full-body { overflow: hidden; }
+.pc-layout .card-full-card {
+  flex: 1 1 auto; min-height: 0; overflow: hidden;
+  justify-content: flex-start; padding: .5rem .65rem;
+}
+.pc-layout .card-full-name {
+  font-size: 1.24rem; line-height: 1.12;
+  overflow-wrap: normal; hyphens: none; text-wrap: balance;
+}
+.pc-layout .card-full-text { font-size: .94rem; line-height: 1.27; }
+.card-full-targets, .card-full-actions { flex: none; }
+.pc-layout .card-full-body:has(.card-full-targets) .card-full-kind,
+.pc-layout .card-full-body:has(.card-full-targets) .card-full-tag,
+.pc-layout .card-full-body:has(.card-full-hint) .card-full-kind { display: none; }
+.pc-layout .card-full-body:has(.card-full-targets) .card-full-name { font-size: 1.08rem; }
+.pc-layout .card-full-body:has(.card-full-targets) .card-full-text { font-size: .86rem; line-height: 1.24; }
+.pc-layout .card-full-body:has(.card-full-hint) .card-full-name { font-size: 1.14rem; }
+.pc-layout .card-full-body:has(.card-full-hint) .card-full-text { font-size: .9rem; }
+.card-full-targets select { min-height: 40px; }
+
+/* (5) Ação da vez mora na área do mapa/cartas (76% da esquerda):
+   bolinhas, Gostei e carta verde da coluna direita ficam livres.
+   Aviso só de banner (SUA VEZ de rolar) vira pílula compacta
+   embaixo, sem cobrir a mesa. */
+.front-cta {
+  justify-content: flex-start;
+  padding: 24px calc(24% + 28px) 24px 28px; box-sizing: border-box;
+}
+.front-cta-panel { width: min(800px, 100%); }
+.front-cta-banner-only { align-items: flex-end; padding-bottom: 16px; }
+.front-cta-banner-only .front-cta-panel {
+  width: min(660px, 100%); padding: 16px 26px 18px; border-radius: 24px;
+}
+.front-cta-banner-only .front-cta-title { font-size: 38px; }
+.front-cta-banner-only .front-cta-hint { font-size: 21px; margin-top: 8px; }
+
+/* (3) Banner de intervir abaixo do chip do mapa (não cobre o
+   aviso de onde você está) e, sobre diálogo de carta/dado,
+   compacto no canto — visível para intervir, sem tapar a cena. */
+.intervene-float { top: 56px; left: 12px; max-width: 56%; }
+.intervene-float-over-dialog {
+  top: 10px; left: 10px; max-width: 38%; gap: 6px;
+}
+.intervene-float-over-dialog .intervene-float-btn {
+  min-height: 46px; padding: 6px 16px; font-size: 20px; border-radius: 16px;
+}
+.intervene-float-over-dialog .intervene-float-pass,
+.intervene-float-over-dialog .intervene-float-dismiss {
+  min-height: 40px; padding: 5px 12px; font-size: 15px;
+}
+.board-focus-chip { max-width: 54%; }
+/* Acontecendo agora sem cobrir o minimapa nem os botões do mapa. */
+.happening-now {
+  left: 168px; bottom: 8px;
+  max-width: min(600px, calc(100% - 356px));
+}
+.happening-now-actor { font-size: 18px; }
+.happening-now-latest { font-size: 15.5px; }
+
+/* (3) Diálogos de cena/dado: conteúdo ancora no topo quando não
+   cabe (rola com barra), atores menores e OK preso embaixo,
+   sempre visível dentro do palco. */
+.stage .card-scene-center {
+  height: 720px; padding: 14px 24px; gap: 10px;
+  justify-content: safe center; overflow-y: auto; scrollbar-width: thin;
+  box-sizing: border-box;
+}
+.stage .card-scene-card { max-height: 424px; overflow-y: auto; scrollbar-width: thin; }
+.stage .card-scene-center:has(.confronto-actors) .card-scene-name { font-size: 46px; }
+.stage .card-scene-center:has(.confronto-actors) .card-scene-text { font-size: 24px; }
+.stage .card-scene .confronto-holo { width: 148px; }
+.stage .confronto-actor figcaption strong { font-size: 26px; }
+.stage .confronto-actor figcaption small { font-size: 18px; }
+.stage .card-scene-story { max-height: 128px; overflow-y: auto; scrollbar-width: thin; }
+.card-scene-actions {
+  position: sticky; bottom: 0; z-index: 5; flex: none;
+  background: rgba(8, 5, 2, .88); border-radius: 18px;
+  padding: 6px 10px; box-sizing: border-box;
+}
+.dice-scene-inner { justify-content: safe center; overflow-y: auto; scrollbar-width: thin; }
+
+/* (6) Dado de baixo: ROLAR e o resto quebram linha, sem
+   reticências nem corte. */
+.bottom-dice strong {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: break-word; text-wrap: balance;
+  font-size: 21px; line-height: 1.14;
+}
+.bottom-dice span {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: break-word; line-height: 1.18;
+}
+
+/* (8) Modo Dev: a prévia mora na área visível do editor (abaixo
+   do cabeçalho/etapas e ao lado dos controles) — bloco nenhum
+   vaza para fora nem some sob painel; esconder painéis devolve
+   o palco inteiro. Etiqueta do bloco cabe dentro dele. */
+.stage .layout-editor-preview {
+  padding: 106px 368px 8px 8px; box-sizing: border-box; overflow: hidden;
+}
+.stage .layout-editor-controls-off .layout-editor-preview { padding-right: 8px; }
+.stage .layout-editor-simulating .layout-editor-preview { padding: 106px 8px 8px; }
+.stage .layout-editor-chrome-off .layout-editor-preview { padding: 8px; }
+.layout-editor-simbar { left: 10px; right: 10px; }
+.layout-editor-chip {
+  max-width: calc(100% - 12px); white-space: normal;
+  line-height: 1.15; overflow: hidden; overflow-wrap: break-word;
+}
+.layout-editor-block { min-width: 0; min-height: 0; }
+.stage .layout-editor-header { flex-wrap: nowrap; overflow: hidden; }
+.stage .layout-editor-header .layout-editor-btn { padding: 0.45rem 0.6rem; font-size: 0.84rem; }
+.stage .layout-editor-screens { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.stage .layout-editor-screens .layout-editor-screen-btn { flex: none; }
+.stage .layout-editor-controls { overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
+
+/* 1i (prova clicando): banner sobre diálogo ainda cobria o começo
+   do título da cena; história cortava a última linha; faixa de
+   ações vazia virava banda escura. */
+.intervene-float-over-dialog { max-width: 30%; }
+.intervene-float-over-dialog .intervene-float-btn {
+  min-height: 42px; padding: 5px 12px; font-size: 17.5px;
+}
+.intervene-float-over-dialog .intervene-float-pass,
+.intervene-float-over-dialog .intervene-float-dismiss {
+  min-height: 36px; padding: 4px 9px; font-size: 13.5px;
+}
+.stage .card-scene-story { max-height: 152px; }
+.stage .card-scene .confronto-holo { width: 134px; }
+.card-scene-actions { background: none; }
+.card-scene-actions:empty { display: none; }
+.invite-panel textarea { height: 118px; }
+
+/* 1i (prova clicando): aviso de andar/confirmar movimento ficava
+   sob o minimapa, com o começo do texto coberto. */
+.pc-layout .board-section > p[role="status"],
+.pc-layout .board-section > div.mt-2 {
+  left: 168px; max-width: calc(100% - 356px);
+}
+.pc-layout .board-section > div.board-controls {
+  left: auto; right: .4rem; max-width: calc(100% - 172px);
+}
