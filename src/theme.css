@@ -5325,3 +5325,149 @@ html, body, .stage, .stage * {
   min-height: 46px; font-size: 16.5px; padding: 7px 10px;
   border-radius: 13px;
 }
+
+/* ================================================================
+   Reteste oficial 31/12 (depois do 1n) — falhas que sobraram:
+   (1) terceiro alvo (Camila) cortado e coberto pelo botão;
+   (2) confirmação de destino: mapa virando faixa no topo, texto
+       palavra por palavra na vertical, botões sobrepostos, cômodo
+       confuso (chip "onde estou" colado no destino) e aviso
+       "toque num destino" persistindo depois de andar (App);
+   (3) Evento/cena de carta: Continuar exigindo rolagem e topo
+       cortado;
+   (4) cluster de peões sem zoom se sobrepondo (App: figura menor
+       + selo de letra) e zoom do Focar persistindo nos turnos
+       seguintes (App: câmera volta à mansão inteira).
+   ================================================================ */
+
+/* (1) Alvos inteiros: quem encolhe e rola por dentro é só a
+   carta; a lista de alvos tem a altura dela inteira (terceiro
+   alvo incluído, com a estrela) e os botões ficam abaixo, sem
+   cobrir ninguém. Idem nas cartas grandes de intervir. */
+.pc-layout .card-full-body:has(.card-full-targets) {
+  justify-content: flex-start;
+}
+.pc-layout .card-full-body:has(.card-full-targets) .card-full-card {
+  flex: 1 1 0; min-height: 52px; max-height: none;
+  overflow-y: auto; overflow-x: hidden; scrollbar-width: thin;
+  justify-content: flex-start; padding: .45rem .6rem;
+}
+.pc-layout .card-full-body:has(.card-full-targets) .card-full-name {
+  font-size: .98rem; line-height: 1.1;
+}
+.pc-layout .card-full-body:has(.card-full-targets) .card-full-text {
+  font-size: .82rem; line-height: 1.2; margin-top: .2rem;
+}
+.pc-layout .card-full-targets {
+  flex: none; max-height: none; overflow: visible; padding-right: 0;
+}
+.card-full-targets .target-chip {
+  min-height: 32px; font-size: 13px; padding: 4px 6px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.intervene-big-targets {
+  flex: none; max-height: none; overflow: visible; padding-right: 0;
+}
+.intervene-big-card-main { flex: 1 1 0; min-height: 0; }
+
+/* (2) Barra do mapa com altura fixa: ela nunca cresce e espreme
+   o mapa para uma faixa. Confirmando o destino, chip e controles
+   somem e a confirmação ocupa a largura inteira — texto numa
+   linha, botões ao lado, sem sobreposição nem vertical. */
+.board-footer {
+  height: 56px; min-height: 56px; max-height: 56px;
+  overflow: hidden; align-items: center;
+}
+.board-footer .board-focus-chip {
+  max-width: 252px; max-height: 52px; overflow: hidden;
+  font-size: 13px; line-height: 1.18;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+.board-dice-status {
+  max-height: 52px; overflow: hidden; font-size: 14px;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+.board-footer .board-legend {
+  max-height: 52px; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+.board-footer-selected .board-focus-chip,
+.board-footer-selected .board-controls { display: none; }
+.board-footer-selected .board-footer-mid { flex: 1 1 auto; width: 100%; }
+.board-selected-bar {
+  width: 100%; box-sizing: border-box; max-height: 54px;
+}
+.board-selected-bar p {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 15px;
+}
+.board-andar-btn, .board-voltar-btn { white-space: nowrap; }
+
+/* (3) Evento e cena de carta cabendo na tela: topo sempre
+   visível (nada de justify-center cortando), carta encolhe/roda
+   por dentro e Continuar/OK presos visíveis, sem rolagem para
+   achar o botão. */
+.event-rpg-center {
+  padding: 14px 24px 172px; justify-content: flex-start;
+  overflow: hidden;
+}
+.event-rpg-center .card-scene-card {
+  flex: 0 1 auto; min-height: 0; max-height: 100%;
+  margin-top: auto; margin-bottom: auto;
+  justify-content: flex-start;
+  overflow-y: auto; overflow-x: hidden; scrollbar-width: thin;
+  padding: .9rem 1.25rem;
+}
+.event-rpg-center .card-scene-kind { font-size: 15px; }
+.event-rpg-center .card-scene-name { font-size: 38px; line-height: 1.06; }
+.event-rpg-center .card-scene-text { font-size: 21px; line-height: 1.3; }
+.event-rpg-center .card-scene-note { font-size: 18px; line-height: 1.28; }
+.event-rpg-center .card-scene-actions { bottom: 138px; }
+.event-rpg-caption { max-height: 124px; }
+.stage .card-scene-center {
+  height: 720px; max-height: 720px; padding: 12px 24px; gap: 8px;
+  justify-content: flex-start; overflow: hidden;
+  display: flex; flex-direction: column; align-items: center;
+  box-sizing: border-box;
+}
+.stage .card-scene-center > * { flex: none; max-width: 100%; }
+.stage .scene-cards {
+  flex: 1 1 0; min-height: 0; align-items: stretch;
+}
+.stage .card-scene-card {
+  max-height: 100%; height: auto; min-height: 0;
+  justify-content: flex-start;
+  overflow-y: auto; overflow-x: hidden; scrollbar-width: thin;
+}
+.stage .scene-cards { align-items: center; }
+.stage .scene-cards .scene-played-card { max-height: 100%; }
+.stage .card-scene-story {
+  max-height: 118px; overflow-y: auto; scrollbar-width: thin;
+}
+.stage .card-scene-actions {
+  position: static; flex: none; min-height: 56px;
+  display: flex; align-items: center; justify-content: center;
+}
+.stage .card-scene .confronto-holo { width: 118px; }
+
+/* Carta de dois alvos: as duas listas rolam juntas dentro do
+   painel, com respiro no fim para o último nome não ficar sob
+   os botões. */
+.pc-layout .card-full-targets:has(.target-picker + .target-picker) {
+  flex: 0 1 auto; min-height: 0; max-height: 58%;
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  padding-bottom: 6px; scroll-padding-bottom: 6px;
+}
+.intervene-big-targets:has(.target-picker + .target-picker) {
+  flex: 0 1 auto; min-height: 0; max-height: 52%;
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  padding-bottom: 6px; scroll-padding-bottom: 6px;
+}
+/* Confirmação de destino ocupa a barra inteira: chip e controles
+   do mapa somem de verdade (a regra genérica dos controles no
+   layout deitado vencia a anterior). */
+.pc-layout .board-footer.board-footer-selected .board-controls,
+.board-footer.board-footer-selected .board-controls,
+.pc-layout .board-footer.board-footer-selected .board-focus-chip {
+  display: none;
+}

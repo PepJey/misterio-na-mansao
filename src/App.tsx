@@ -1609,6 +1609,9 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
   const [showMoves, setShowMoves] = useState(false);
   const [selected, setSelected] = useState<S>(null);
   const [animTile, setAnimTile] = useState<number | null>(null);
+  // Destino confirmado e peão andando: o aviso "toque num destino"
+  // some na hora (reteste 31/12: ele continuava depois de andar).
+  const [walkingTo, setWalkingTo] = useState<string | null>(null);
   const [otherAnim, setOtherAnim] = useState<Record<string, number>>({});
   const [follow, setFollow] = useState(() => {
     // Padrão igual ao desenho: campo inteiro visível. A câmera só
@@ -1676,7 +1679,7 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
   // acessar os cômodos). Tocar no peão só apaga/acende de novo.
   useEffect(() => {
     setSelected(null);
-    if (!(st.phase === "turnos" && st.turnStep === "destino")) pendingMove.current = null;
+    if (!(st.phase === "turnos" && st.turnStep === "destino")) { pendingMove.current = null; setWalkingTo(null); }
     setShowMoves(!!st.me && st.phase === "turnos" && st.turnStep === "destino" && st.actorId === st.me.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [st.moveRoll, st.actorId, st.turnStep, st.phase]);
@@ -1788,7 +1791,11 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
   useEffect(() => {
     if (otherTurn && actor) {
       if (!wasOtherRef.current) {
-        savedCamRef.current = { scale: scaleRef.current, pan: panRef.current };
+        // A vista "normal" para onde a câmera volta é a mansão
+        // inteira (reteste 31/12: o zoom do Focar persistia pelos
+        // turnos seguintes, com rótulos cortados nas bordas).
+        savedCamRef.current = { scale: containScale, pan: { x: 0, y: 0 } };
+        setFocusedRoom(null);
       }
       const t = tiles[actorTile];
       if (t) {
@@ -1813,9 +1820,18 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
   // inteira (print do Yuri: mapa cortado na vez dele) — só o
   // "Seguindo" ligado mantém a aproximação no meu personagem.
   useEffect(() => {
-    if (myTurnDestino && !follow) { setScale(containScale); setPan({ x: 0, y: 0 }); }
+    if (myTurnDestino && !follow) { setScale(containScale); setPan({ x: 0, y: 0 }); setFocusedRoom(null); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [myTurnDestino, follow, containScale]);
+  // Zoom manual/Focar vale só na cena atual: trocou a vez, a fase
+  // ou a rodada, a câmera volta para a mansão inteira (só o
+  // "Seguindo" ligado mantém a aproximação; na vez de outro quem
+  // manda é a câmera nele, acima, e ela também volta ao normal).
+  useEffect(() => {
+    if (follow || otherTurn) return;
+    setScale(containScale); setPan({ x: 0, y: 0 }); setFocusedRoom(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [st.actorId, st.phase, st.round, follow, otherTurn]);
   const boardInitRef = useRef(false);
   useEffect(() => {
     if (boardInitRef.current) return;
@@ -1865,6 +1881,7 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
     if (!selected) return;
     const path: number[] = selected.path ?? [selected.tile];
     const dest = selected.tile;
+    setWalkingTo(st.rooms[tiles[dest]?.room] ?? null);
     setSelected(null); setShowMoves(false);
     pendingMove.current = { tile: dest, sent: false };
     let i = 0;
@@ -1886,6 +1903,7 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
         // A mesa não confirmou: libera para escolher de novo.
         pendingMove.current = null;
         setAnimTile(null);
+        setWalkingTo(null);
         setShowMoves(true);
       }
     }, path.length * 330 + 4000));
@@ -2189,7 +2207,18 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
             // bastante para reconhecer cor e letra, sem sair da
             // casa (4 peões: figura de metade da casa, encostando
             // no vizinho sem cobrir a cabeça dele).
-            const figPct = n <= 1 ? 82 : n === 2 ? 68 : n === 3 ? 50 : n === 4 ? 50 : n <= 6 ? 42 : 34;
+            // Cluster em casas vizinhas sem zoom (reteste 31/12:
+            // peões/rótulos se sobrepunham e não dava para
+            // distinguir): vizinho a 1 casa = figura menor, selo
+            // de letra grande na base e VOCÊ dentro da própria
+            // casa, sem invadir a casa de cima.
+            const nearCluster = st.players.some((x: S) => {
+              if (x.id === p.id) return false;
+              const xt = tiles[pawnTile(x)];
+              return !!xt && Math.abs(xt.c - t.c) <= 1 && Math.abs(xt.r - t.r) <= 1;
+            });
+            const figBase = n <= 1 ? 82 : n === 2 ? 68 : n === 3 ? 50 : n === 4 ? 50 : n <= 6 ? 42 : 34;
+            const figPct = nearCluster && n <= 1 ? Math.min(figBase, 62) : mine && n <= 1 ? Math.min(figBase, 70) : figBase;
             // Botão = só o quadrante do peão na casa dividida
             // (sozinho, a casa inteira): nenhum toque cobre o
             // peão do lado, e o meu fica por cima para o toque
@@ -2220,7 +2249,7 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
                   }}>
                   <PawnFigure color={p.color} letter={p.name.slice(0, 1).toUpperCase()}
                     className="relative mx-auto block h-full w-auto" style={{ transform: "none" }} />
-                  {crowded && (
+                  {(crowded || nearCluster) && (
                     <span aria-hidden className="pawn-letter-badge"
                       style={{
                         background: p.color,
@@ -2232,7 +2261,7 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
                   )}
                   {p.jailed && <span aria-hidden className="absolute right-0 top-0 text-[9px] leading-none">⛓</span>}
                   {mine && (
-                    <span aria-hidden className="board-you-label" style={{ top: -cellPx * 0.4, fontSize: labelPx(0.36, 7, 10.5) }}>
+                    <span aria-hidden className="board-you-label" style={{ top: -cellPx * 0.24, fontSize: labelPx(0.32, 6.5, 9.5) }}>
                       VOCÊ ▼
                     </span>
                   )}
@@ -2296,35 +2325,40 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
           peão nem a fileira de baixo das casas. Na TV a barra
           some (o mapa é a tela). */}
       {!tv && (
-      <div className="board-footer">
+      <div className={`board-footer ${selected ? "board-footer-selected" : ""}`}>
         <div role="status" className="board-focus-chip">
           {camOnOther && actor
             ? <>🎥 Vez de <strong>{actor.name}</strong> em {st.rooms[actor.room]}</>
             : focusPlayer && focusRoomName
               ? <>📍 {st.me && focusPlayer.id === st.me.id ? "Você está" : `${focusPlayer.name} está`} em <strong>{focusRoomName}</strong>
-                  {nearby.length > 0 && <> · perto: {nearby.map((x: S) => x.name).join(", ")}</>}
-                  {myTurnDestino && reachRooms.length > 0 && <> · dado alcança: <span className="board-focus-reach">{reachRooms.join(", ")}</span></>}
+                  {nearby.length > 0 && !myTurnDestino && <> · perto: {nearby.map((x: S) => x.name).join(", ")}</>}
+                  {myTurnDestino && reachRooms.length > 0 && <> · alcança: <span className="board-focus-reach">{reachRooms.join(", ")}</span></>}
                 </>
               : <>📍 Mapa da mansão</>}
         </div>
         <div className="board-footer-mid">
           {selected ? (
             <div className="board-selected-bar">
-              <p>
-                {tiles[selected.tile]?.room !== myRoom
-                  ? <>Entrar em <strong>{st.rooms[tiles[selected.tile]?.room]}</strong> — exatamente {selected.dist} casa(s): {Array.from({ length: selected.dist }, (_, i) => i + 1).join(" → ")}</>
-                  : <>Andar em <strong>{st.rooms[tiles[selected.tile]?.room]}</strong> — exatamente {selected.dist} casa(s): {Array.from({ length: selected.dist }, (_, i) => i + 1).join(" → ")}</>}
+              <p role="status">
+                🎯 Destino: <strong>{st.rooms[tiles[selected.tile]?.room]}</strong>
+                {" "}· {Math.max(0, (selected.path?.length ?? selected.dist + 1) - 1)} casa(s)
+                {" "}({Array.from({ length: Math.max(0, (selected.path?.length ?? selected.dist + 1) - 1) }, (_, i) => i + 1).join(" → ")})
               </p>
-              <button type="button" onClick={confirmMove} className="board-andar-btn">
+              <button type="button" onClick={confirmMove} className="board-andar-btn"
+                aria-label={`Confirmar: andar até ${st.rooms[tiles[selected.tile]?.room]}`}>
                 {tiles[selected.tile]?.room !== myRoom ? "Entrar e andar" : "Andar"}
               </button>
               <button type="button" onClick={() => setSelected(null)} className="board-voltar-btn">
                 ← Voltar
               </button>
             </div>
+          ) : walkingTo ? (
+            <p className="board-dice-status" role="status">
+              🚶 Andando para <strong>{walkingTo}</strong>…
+            </p>
           ) : myTurnDestino ? (
             <p className="board-dice-status" role="status">
-              🎲 Tirou {st.moveRoll} = anda exatamente {st.moveRoll} casa(s): toque num destino aceso, veja o caminho numerado e toque em <strong>Andar</strong>.
+              🎲 Tirou {st.moveRoll}: toque num destino aceso e confirme em <strong>Andar</strong>.
             </p>
           ) : (
             <p className="board-legend">
@@ -4479,12 +4513,16 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
     // narrador lê com a legenda correndo. Tempo 3 (só no fim da
     // fala): o OK aparece.
     const t1 = setTimeout(() => setStage("cena"), 1600);
+    // Continuar garantido cedo mesmo se a voz/legenda atrasar
+    // (reteste 31/12: diálogo do Evento sem Continuar visível).
+    const tSkip = setTimeout(() => setShowSkip(true), 2500);
     // Áudios ligados: o narrador lê sozinho. Desligados: só a
     // legenda corre (o botão 🔊 chama a voz quando ele quiser).
     const tRead = setTimeout(() => readRef.current(audioOn), 1750);
     const tCaption = null;
     return () => {
       clearTimeout(t1);
+      clearTimeout(tSkip);
       if (tRead) clearTimeout(tRead);
       if (tCaption) clearTimeout(tCaption);
       clearTimers();
@@ -4542,7 +4580,7 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
               {reading ? "🎙️ Narrador lendo…" : "🔊 Ouvir o narrador"}
             </button>
           )}
-          {stage === "cena" && showSkip && (
+          {stage !== "ok" && showSkip && (
             <button type="button" className="narration-skip narration-skip-event"
               aria-label="Continuar: pular o resto da narração do Evento"
               onClick={() => { skipNarration(); finishNarration(); }}>
