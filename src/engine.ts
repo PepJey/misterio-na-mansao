@@ -647,6 +647,13 @@ const BOT_GENDER: Record<string, string> = {
   Helena: "f", Rafael: "m", Camila: "f", Bruno: "m",
   Marina: "f", "Otávio": "m", "Lívia": "f",
 };
+// Gênero de quem é citado na história (teste 31/12: "Camila foi
+// atingido"): nome de robô manda; gente segue a personalidade
+// sorteada ("A Herdeira" = ela, "O Sobrinho" = ele).
+const isFemalePlayer = (p: S) => BOT_GENDER[p?.name] === "f"
+  || personalityInfo(p?.personality)?.gender === "f"
+  || String(p?.personality ?? "").startsWith("A ");
+const adjFor = (p: S, masc: string, fem: string) => (isFemalePlayer(p) ? fem : masc);
 
 // ---------------------------------------------------------------- helpers
 const d6 = () => 1 + Math.floor(Math.random() * 6);
@@ -1081,12 +1088,12 @@ function addDetectiveCardStoryScene(st: S, det: S, target: S, def: string, outco
   const diceText = dice
     ? dice.hit
       ? ` Nos dados da conversa, ${target.name} tirou ${dice.targetRoll} e o Detetive ${dice.detectiveRoll}: ${target.name} foi ATINGIDO e a carta valeu.`
-      : ` Nos dados da conversa, ${target.name} tirou ${dice.targetRoll} e o Detetive ${dice.detectiveRoll}: ${target.name} NÃO foi atingido e escapou da carta.`
+      : ` Nos dados da conversa, ${target.name} tirou ${dice.targetRoll} e o Detetive ${dice.detectiveRoll}: ${target.name} NÃO foi ${adjFor(target, "atingido", "atingida")} e escapou da carta.`
     : "";
   return addStoryScene(st, {
-    title: `Carta do Detetive em ${target.name}: ${meta.name}${dice ? (dice.hit ? " — atingido 🎲" : " — escapou 🎲") : ""}`,
-    text: `${beat}${diceText} Sob a luminária da interrogação, ${target.name}, ${target.personality ?? "o interrogado"}, sustentou o olhar do Detetive.`,
-    outcome: cleanStoryOutcome(outcomes, dice && !dice.hit ? "Não atingido: a carta verde não valeu desta vez." : meta.text),
+    title: `Carta do Detetive em ${target.name}: ${meta.name}${dice ? (dice.hit ? ` — ${adjFor(target, "atingido", "atingida")} 🎲` : " — escapou 🎲") : ""}`,
+    text: `${beat}${diceText} Sob a luminária da interrogação, ${target.name}, ${target.personality ?? adjFor(target, "o interrogado", "a interrogada")}, sustentou o olhar do Detetive.`,
+    outcome: cleanStoryOutcome(outcomes, dice && !dice.hit ? "A carta verde não valeu desta vez." : meta.text),
     card: { def, name: meta.name, kind: "detetive", mode: "interrogacao" },
     room: roomName(st, target.room),
     mode: "interrogacao",
@@ -1110,13 +1117,13 @@ function applyCred(st: S, p: S, delta: number, why: string) {
   if (!p || p.cred === null || p.cred === undefined || delta === 0) return;
   // Preso é investigado, mas a credibilidade dele fica CONGELADA
   // (Yuri): nenhuma carta ou ação aumenta nem diminui enquanto preso.
-  if (p.jailed) { log(st, `⛓️ ${p.name} está preso: credibilidade congelada em ${p.cred} — ${why} não ${delta > 0 ? "aumenta" : "diminui"} nada enquanto ele estiver preso.`); return; }
+  if (p.jailed) { log(st, `⛓️ ${p.name} está ${adjFor(p, "preso", "presa")}: credibilidade congelada em ${p.cred} — ${why} não ${delta > 0 ? "aumenta" : "diminui"} nada enquanto estiver ${adjFor(p, "preso", "presa")}.`); return; }
   if (p.frozenRound === st.round) { log(st, `${p.name} está sob Manipulação e não ${delta > 0 ? "ganhou" : "perdeu"} credibilidade (${why}).`); return; }
   p.cred = Math.max(0, Math.min(12, p.cred + delta));
   log(st, `${p.name} ${delta > 0 ? "ganhou" : "perdeu"} ${Math.abs(delta)} de credibilidade (${why}). Agora tem ${p.cred}.`, delta > 0 ? "good" : "bad");
   if (p.cred <= 0 && !p.jailed && st.round <= (p.protectedUntil ?? -1)) {
     p.cred = 1;
-    log(st, `${p.name} está protegido após a prisão e volta a 1 de credibilidade em vez de ser preso de novo.`);
+    log(st, `${p.name} está ${adjFor(p, "protegido", "protegida")} após a prisão e volta a 1 de credibilidade em vez de ser ${adjFor(p, "preso", "presa")} de novo.`);
   } else if (p.cred <= 0 && !p.jailed && st.phase !== "lobby" && st.phase !== "fim") {
     p.jailed = true;
     p.jailServeRound = st.round + 1;
@@ -1649,7 +1656,7 @@ function resolveArrest(st: S, arrested: S) {
     ` A história foi escrita em ${st.storySceneCount ?? 0} cena(s) no bate-papo${storyTitles ? `, com cartas como ${storyTitles}` : ""} — cada jogada virou um trecho do RPG.` +
     ` Identidades: ${st.players.map((p: S) => `${p.name} era ${p.id === st.originalDetectiveId ? "o Detetive" : p.role === "assassino" ? "o Assassino" : "Inocente"}${p.accomplice ? " e Cúmplice" : ""}`).join("; ")}.`;
   addStoryScene(st, {
-    chapter: "Epílogo", title: st.winner === "detetive" ? `${arrested.name} foi preso: era o Assassino` : `${arrested.name} foi preso: o Assassino escapou`,
+    chapter: "Epílogo", title: st.winner === "detetive" ? `${arrested.name} foi ${adjFor(arrested, "preso", "presa")}: era o Assassino` : `${arrested.name} foi ${adjFor(arrested, "preso", "presa")}: o Assassino escapou`,
     text: st.finalStory,
     outcome: st.winner === "detetive" ? "O Detetive venceu o caso." : "O Assassino venceu, escondido atrás de outro preso.",
     mode: "prisao",
@@ -1660,8 +1667,8 @@ function resolveArrest(st: S, arrested: S) {
   setScene(st, "prisao", `${arrested.name} FOI PRESO`,
     st.winner === "detetive" ? "ERA O ASSASSINO — O DETETIVE VENCEU" : "NÃO ERA O ASSASSINO — O ASSASSINO VENCEU",
     st.winner === "detetive"
-      ? `${arrested.name} foi preso. Era o assassino. O Detetive venceu o caso.`
-      : `${arrested.name} foi preso, mas não era o assassino. O assassino venceu, escondido.`);
+      ? `${arrested.name} foi ${adjFor(arrested, "preso", "presa")}. Era o assassino. O Detetive venceu o caso.`
+      : `${arrested.name} foi ${adjFor(arrested, "preso", "presa")}, mas não era o assassino. O assassino venceu, escondido.`);
 }
 
 function suspendedId(st: S): string | null {
@@ -1972,7 +1979,7 @@ function playActionCard(st: S, p: S, def: string, targetId?: string, target2Id?:
       }
       break;
     case "interrogatorio_extra": case "intuicao":
-      if (target) { target.interrogateNext = true; applyCred(st, target, -1, meta.name); log(st, `${target.name} será interrogado a mais pelo Detetive.`); }
+      if (target) { target.interrogateNext = true; applyCred(st, target, -1, meta.name); log(st, `${target.name} será ${adjFor(target, "interrogado", "interrogada")} a mais pelo Detetive.`); }
       break;
     case "mudanca_ordem":
       st.direction = st.direction === 1 ? -1 : 1;
@@ -2023,7 +2030,7 @@ function playActionCard(st: S, p: S, def: string, targetId?: string, target2Id?:
       if (target && target2 && target.cred !== null && target2.cred !== null) {
         if (target.jailed || target2.jailed) {
           const preso = target.jailed ? target : target2;
-          log(st, `⛓️ Dúvida Fatal não mexeu em ninguém: ${preso.name} está preso e a credibilidade dele está congelada em ${preso.cred}.`, "event");
+          log(st, `⛓️ Dúvida Fatal não mexeu em ninguém: ${preso.name} está ${adjFor(preso, "preso", "presa")} e a credibilidade está congelada em ${preso.cred}.`, "event");
         } else {
           [target.cred, target2.cred] = [target2.cred, target.cred];
           log(st, `Dúvida Fatal: ${target.name} e ${target2.name} trocaram a credibilidade. Agora ${target.name} tem ${target.cred} e ${target2.name} tem ${target2.cred}.`, "event");
@@ -2056,7 +2063,7 @@ function playActionCard(st: S, p: S, def: string, targetId?: string, target2Id?:
     case "confissao":
       p.interrogateNext = true;
       applyCred(st, p, 1, "Confissão Suspeita");
-      log(st, `${p.name} fez uma Confissão Suspeita e será interrogado na próxima rodada.`);
+      log(st, `${p.name} fez uma Confissão Suspeita e será ${adjFor(p, "interrogado", "interrogada")} na próxima rodada.`);
       break;
     case "falso_testemunho":
       st.falseTestimonyNext = true;
@@ -2398,9 +2405,13 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
   // ou voltar sem intervir; aí a cena atual continua de onde parou.
   if (st.interveneHold && !(p.id === st.interveneHold.byId && (type === "playCard" || type === "cancelIntervene")))
     return `⏸️ Jogo parado: ${st.interveneHold.byName} apertou INTERVIR e está escolhendo a carta. A cena continua quando a carta entrar.`;
-  if (st.rebate && type !== "playCard" && type !== "passRebate")
+  // INTERVIR fura a fila (reteste 31/12: clicar não congelava
+  // porque rebate/pausa antiga barravam o holdIntervene e o jogo
+  // seguia): apertou, para — rebate e pausa esperam congelados
+  // e continuam depois que a carta entrar ou ele voltar.
+  if (st.rebate && !["playCard", "passRebate", "holdIntervene", "cancelIntervene"].includes(type))
     return `Esperando ${st.players.find((x: S) => x.id === st.rebate.toId)?.name ?? "o outro jogador"} rebater ou passar primeiro.`;
-  if (st.intervention && !["playCard", "passIntervention", "passRebate"].includes(type))
+  if (st.intervention && !["playCard", "passIntervention", "passRebate", "holdIntervene", "cancelIntervene"].includes(type))
     return "Pausa de intervenção: o jogo pergunta se alguém vai usar alguma carta antes de continuar.";
   const needActor = (msg: string) => (actor && actor.id === p.id ? null : msg);
   switch (type) {
@@ -2833,7 +2844,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         if (replyTarget && (st.round <= (replyTarget.silencedUntil ?? -1) || replyTarget.jailed)) {
           const firstCard = st.rebate.card;
           st.rebate = null;
-          log(st, `🤐 ${replyTarget.name} ${replyTarget.jailed ? "foi preso" : "foi silenciado"} antes de responder à carta ${firstCard?.name ?? ""}: a resposta foi cancelada na hora, não pode falar nem rebater. ${replyTarget.name}: “Prefiro ficar em silêncio.” O efeito vale nele e a história segue.`, "bad");
+          log(st, `🤐 ${replyTarget.name} ${replyTarget.jailed ? `foi ${adjFor(replyTarget, "preso", "presa")}` : `foi ${adjFor(replyTarget, "silenciado", "silenciada")}`} antes de responder à carta ${firstCard?.name ?? ""}: a resposta foi cancelada na hora, não pode falar nem rebater. ${replyTarget.name}: “Prefiro ficar em silêncio.” O efeito vale nele e a história segue.`, "bad");
           addStoryScene(st, {
             title: `${replyTarget.name} não pôde responder`,
             text: `A intervenção entrou antes da resposta e ${replyTarget.name}, ${replyTarget.personality ?? "o convidado"}, ficou ${replyTarget.jailed ? "preso" : "em Silêncio Forçado"} diante da mesa. A carta ${firstCard?.name ?? ""} de ${firstCard?.byName ?? ""} ficou valendo sem rebate.`,
@@ -2914,8 +2925,8 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       if (!target || target.id === p.id) return "Escolha quem interrogar.";
       if (!st.interrogationQueue.includes(target.id))
         return st.interrogatedIds.includes(target.id)
-          ? `${target.name} já foi interrogado nesta rodada.`
-          : `${target.name} não pode ser interrogado agora.`;
+          ? `${target.name} já foi ${adjFor(target, "interrogado", "interrogada")} nesta rodada.`
+          : `${target.name} não pode ser ${adjFor(target, "interrogado", "interrogada")} agora.`;
       st.interrogationQueue = st.interrogationQueue.filter((id: string) => id !== target.id);
       st.interrogatedIds.push(target.id);
       target.interrogateNext = false;
@@ -2966,7 +2977,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       // depois da história da carta, fica ligada a esta cena.
       const talkScene = addStoryScene(st, {
         title: `O Detetive anunciou a carta para ${target.name}: ${cardNamesAnnounce || "carta verde"}`,
-        text: `${p.name}${falseDet ? `, ${p.personality}, como falso Detetive,` : ", o Detetive,"} puxou a carta verde ${cardNamesAnnounce || "do baralho"} e anunciou diante de ${target.name}, ${target.personality ?? "o interrogado"}. Antes da história por trás da carta, os dados contra o Detetive confirmam se a conversa vai ser negativa ou positiva para ${target.name}.`,
+        text: `${p.name}${falseDet ? `, ${p.personality}, como falso Detetive,` : ", o Detetive,"} puxou a carta verde ${cardNamesAnnounce || "do baralho"} e anunciou diante de ${target.name}, ${target.personality ?? adjFor(target, "o interrogado", "a interrogada")}. Antes da história por trás da carta, os dados contra o Detetive confirmam se a conversa vai ser negativa ou positiva para ${target.name}.`,
         outcome: "Carta anunciada, dados primeiro: negativa se o Detetive empatar ou tirar maior, positiva se o interrogado tirar maior.",
         card: cards[0] ? { def: cards[0].def, name: cards[0].name, kind: "detetive", mode: "interrogacao" } : null,
         room: roomName(st, target.room), mode: "interrogacao",
@@ -3035,7 +3046,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
           st.detectiveDiscard.push({ uid: card.uid, def: card.def });
         }
         if (inter.falseTestimony) applyCred(st, p, -2, "Falso Testemunho");
-        log(st, `💥 Seguindo o resultado dos dados, ${p.name} foi atingido${cardNames.length ? ` pela carta ${cardNames.join(" + ")}` : ""}.`, "bad");
+        log(st, `💥 Seguindo o resultado dos dados, ${p.name} foi ${adjFor(p, "atingido", "atingida")}${cardNames.length ? ` pela carta ${cardNames.join(" + ")}` : ""}.`, "bad");
       } else {
         for (const card of inter.pendingCards ?? []) {
           if (det) addDetectiveCardStoryScene(st, det, p, card.def, [], dice);
@@ -3043,7 +3054,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         }
         if (inter.falseTestimony)
           log(st, `${p.name} escapou também do Falso Testemunho: conversa positiva.`, "good");
-        log(st, `🛡️ Seguindo o resultado dos dados, ${p.name} não foi atingido${cardNames.length ? ` e escapou da carta ${cardNames.join(" + ")}` : ""}.`, "good");
+        log(st, `🛡️ Seguindo o resultado dos dados, ${p.name} não foi ${adjFor(p, "atingido", "atingida")}${cardNames.length ? ` e escapou da carta ${cardNames.join(" + ")}` : ""}.`, "good");
       }
       st.lastInterrogation = { ...inter, answer: answer || null, answerName: p.name, answerChoice: a.choice ?? "nada" };
       st.interrogation = null;
@@ -3072,16 +3083,16 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       const dice = { targetRoll, detectiveRoll, hit };
       const cardNames = (inter.pendingCards ?? []).map((c: S) => DETECTIVE_CARDS[c.def]?.name).filter(Boolean);
       log(st, hit
-        ? `🎲💥 Dados contra o Detetive: ${p.name} tirou ${targetRoll}, o Detetive tirou ${detectiveRoll} — conversa NEGATIVA para ${p.name}: foi atingido${cardNames.length ? ` e a carta ${cardNames.join(" + ")} vai valer depois da história` : ""}.`
-        : `🎲🛡️ Dados contra o Detetive: ${p.name} tirou ${targetRoll}, o Detetive tirou ${detectiveRoll} — conversa POSITIVA para ${p.name}: não foi atingido${cardNames.length ? ` e escapa da carta ${cardNames.join(" + ")}` : ""}.`,
+        ? `🎲💥 Dados contra o Detetive: ${p.name} tirou ${targetRoll}, o Detetive tirou ${detectiveRoll} — conversa NEGATIVA para ${p.name}: foi ${adjFor(p, "atingido", "atingida")}${cardNames.length ? ` e a carta ${cardNames.join(" + ")} vai valer depois da história` : ""}.`
+        : `🎲🛡️ Dados contra o Detetive: ${p.name} tirou ${targetRoll}, o Detetive tirou ${detectiveRoll} — conversa POSITIVA para ${p.name}: não foi ${adjFor(p, "atingido", "atingida")}${cardNames.length ? ` e escapa da carta ${cardNames.join(" + ")}` : ""}.`,
         hit ? "bad" : "good");
       setDice(st, "Dados contra o Detetive",
         [{ name: p.name, value: targetRoll }, { name: `${det.name} (Detetive)`, value: detectiveRoll }],
         hit
           ? `💥 Conversa NEGATIVA para ${p.name}: foi ATINGIDO! ${det.name} (Detetive) tirou ${detectiveRoll} contra ${targetRoll}${cardNames.length ? ` — a carta ${cardNames.join(" + ")} vai valer` : ""}. Agora o Detetive conta a história por trás da carta.`
-          : `🛡️ Conversa POSITIVA para ${p.name}: NÃO foi atingido! Tirou ${targetRoll} contra ${detectiveRoll} do Detetive${cardNames.length ? ` — escapou da carta ${cardNames.join(" + ")}` : ""}. Agora o Detetive conta a história por trás da carta.`,
+          : `🛡️ Conversa POSITIVA para ${p.name}: NÃO foi ${adjFor(p, "atingido", "atingida")}! Tirou ${targetRoll} contra ${detectiveRoll} do Detetive${cardNames.length ? ` — escapou da carta ${cardNames.join(" + ")}` : ""}. Agora o Detetive conta a história por trás da carta.`,
         { kind: "interrogacao", winnerName: hit ? det.name : p.name, hit,
-          targetName: p.name, detectiveName: det.name, cardNames, nextName: null });
+          targetName: p.name, targetPersonality: p.personality ?? null, detectiveName: det.name, cardNames, nextName: null });
       // Dados confirmados: o Detetive conta a história por trás
       // da carta e faz a pergunta; o interrogado responde e só
       // então seguimos com o resultado dos dados.
@@ -3622,7 +3633,7 @@ export function actState(st: S, me: S, args: S, opts?: { paceBots?: boolean }): 
     if (st.phase !== "lobby" && st.phase !== "fim" && st.round <= (me.silencedUntil ?? -1))
       return "Você está em Silêncio Forçado e não pode falar nesta rodada.";
     if (me.jailed && st.phase !== "lobby" && st.phase !== "fim")
-      return "Você está preso e não pode falar com a mesa nesta rodada.";
+      return "Você está preso(a) e não pode falar com a mesa nesta rodada.";
     const replyScene = typeof args.replyToSeq === "number"
       ? st.chat.find((m: S) => m.seq === args.replyToSeq && m.kind === "historia") : null;
     st.seq = (st.seq ?? 0) + 1;

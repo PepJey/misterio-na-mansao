@@ -196,31 +196,6 @@ export type NarrationHooks = {
   onEnd?: () => void;
 };
 
-// As vozes do aparelho às vezes ainda não carregaram quando a
-// primeira fala entra (teste 31/12: boas-vindas e narrador não
-// saíram) — espera a lista de vozes chegar, com teto curto,
-// antes de falar. Sem voz nenhuma, fala mesmo assim e o erro
-// trata embaixo.
-function waitForVoices(timeoutMs = 1500): Promise<void> {
-  return new Promise((resolve) => {
-    try {
-      if (!eventSpeechSupported() || window.speechSynthesis.getVoices().length) {
-        resolve();
-        return;
-      }
-      let done = false;
-      const finish = () => {
-        if (done) return;
-        done = true;
-        try { window.speechSynthesis.removeEventListener("voiceschanged", finish); } catch { /* ignore */ }
-        resolve();
-      };
-      window.speechSynthesis.addEventListener("voiceschanged", finish);
-      setTimeout(finish, timeoutMs);
-    } catch { resolve(); }
-  });
-}
-
 function speakPhrases(
   phrases: string[],
   kind: "narrador" | "alegre",
@@ -233,9 +208,12 @@ function speakPhrases(
     let i = 0;
     let started = false;
     let settled = false;
+    let retried = false;
+    let watchdog: ReturnType<typeof setTimeout> | null = null;
     const settle = (ok: boolean) => {
       if (settled) return;
       settled = true;
+      if (watchdog) clearTimeout(watchdog);
       if (currentFinish === skipFinish) currentFinish = null;
       resolve(ok);
     };
@@ -255,30 +233,45 @@ function speakPhrases(
       utter.pitch = kind === "narrador" ? 0.72 : 1.3;
       utter.volume = 1;
       utter.onstart = () => {
+        if (watchdog) clearTimeout(watchdog);
         if (!started) { started = true; hooks?.onStart?.(); }
-        hooks?.onPhrase?.(i, phrase, phrases.length);
       };
-      utter.onend = () => { i += 1; next(); };
+      utter.onend = () => { if (watchdog) clearTimeout(watchdog); i += 1; next(); };
       utter.onerror = (e) => {
+        if (watchdog) clearTimeout(watchdog);
         // Voz bloqueada/sem voz logo na primeira frase: para e
         // avisa (quem chamou mostra a legenda correndo sozinha e
-        // o botão 🔊 tenta de novo no toque) — em vez de pular
-        // frase por frase em silêncio fingindo que leu.
+        // o botão 🔊 tenta de novo no toque).
         if (!started && e.error !== "interrupted" && e.error !== "canceled") {
           settle(false);
           return;
         }
         i += 1; next();
       };
+      // Legenda já na hora de falar, sem esperar o onstart (que
+      // em alguns aparelhos demora ou nem vem).
+      hooks?.onPhrase?.(i, phrase, phrases.length);
       try {
         window.speechSynthesis.resume();
         window.speechSynthesis.speak(utter);
-      } catch { settle(false); }
+      } catch { settle(false); return; }
+      // Vigia (reteste 31/12: boas-vindas não tocaram no clique):
+      // se a voz não começar em 2,5s, cancela e tenta UMA vez de
+      // novo; se ainda assim não sair, desiste avisando — nunca
+      // fica "falando" em silêncio para sempre.
+      if (watchdog) clearTimeout(watchdog);
+      watchdog = setTimeout(() => {
+        if (settled || started) return;
+        try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
+        if (!retried) { retried = true; next(); }
+        else settle(false);
+      }, 2500);
     };
-    void waitForVoices().then(() => {
-      if (gen !== generation || speechGen !== speechGeneration) { settle(false); return; }
-      next();
-    });
+    // Fala NA HORA, dentro do gesto do clique (reteste 31/12):
+    // esperar a lista de vozes carregarem jogava a fala para fora
+    // do toque e o navegador bloqueava em silêncio. Sem voz na
+    // lista ainda, o aparelho usa a voz padrão pt-BR.
+    next();
   });
 }
 

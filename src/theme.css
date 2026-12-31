@@ -4096,3 +4096,50 @@ html, body, .stage, .stage * {
   line-height: 1.35;
   text-wrap: balance;
 }
+
+/* ================================================================
+   Reteste oficial 31/12 — correções de verdade:
+   (1) botão "Você quer intervir?" cobria a 3ª carta da mão:
+       sobe para o topo do palco, longe das cartas de baixo;
+   (2) painel de credibilidade na interrogação cortado/vazio e
+       nome sem número: na coluna estreita da direita a fileira
+       vira lista vertical compacta — foto, nome inteiro e o
+       número sempre visíveis, sem rolagem escondida;
+   (3) descrição do Evento invisível: nunca mais opacity 0.
+   ================================================================ */
+.intervene-float {
+  top: 12px; bottom: auto; z-index: 46;
+  max-width: 96%;
+}
+.intervene-float-btn { min-height: 72px; padding: 12px 34px; font-size: 32px; }
+.card-scene-explain.is-waiting { opacity: 1; transform: none; }
+
+.game-grid-interrogating .area-right { overflow-y: auto; overflow-x: hidden; }
+.game-grid-interrogating .cred-list.cred-row {
+  flex-direction: column; flex-wrap: nowrap;
+  overflow: visible; gap: 6px; padding: 2px;
+}
+.game-grid-interrogating .cred-list.cred-row > li,
+.game-grid-interrogating .cred-list.cred-row > button {
+  flex: none; width: 100%; max-height: none; min-height: 0;
+  flex-direction: row; align-items: center; justify-content: flex-start;
+  text-align: left; gap: 8px; padding: 6px 8px;
+}
+.game-grid-interrogating .cred-list.cred-row > li > span,
+.game-grid-interrogating .cred-list.cred-row > button > span { width: auto; }
+.game-grid-interrogating .cred-list.cred-row .cred-photo svg,
+.game-grid-interrogating .cred-list.cred-row .cred-photo .character-face {
+  width: 46px !important; height: 46px !important;
+}
+.game-grid-interrogating .cred-list.cred-row .cred-name {
+  font-size: 16px; white-space: normal; overflow-wrap: anywhere;
+}
+.game-grid-interrogating .cred-list.cred-row .cred-sub {
+  font-size: 12.5px; white-space: normal; overflow-wrap: anywhere;
+}
+.game-grid-interrogating .cred-list.cred-row .cred-num {
+  margin-left: auto; margin-top: 0; padding-top: 0;
+  font-size: 32px; flex: none;
+}
+.game-grid-interrogating .cred-list.cred-row .cred-rank { flex: none; }
+.game-grid-interrogating .cred-row-hint { display: none; }
