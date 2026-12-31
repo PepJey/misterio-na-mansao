@@ -5197,3 +5197,131 @@ html, body, .stage, .stage * {
   width: 100%; margin-inline: 0; box-sizing: border-box;
 }
 .pc-layout .card-full-actions { width: 100%; margin: 0; }
+
+/* ================================================================
+   Reteste oficial 31/12 (depois do 1k) — três falhas:
+   (1) 4 peões na mesma casa: só um se distinguia e o clique
+       ficava coberto (botão da casa inteira um por cima do
+       outro). No App cada peão virou só o seu quadrante, com
+       figura maior e contorno claro; aqui entra o selo com a
+       letra na cor do jogador, na base da figura.
+   (2) Alvos abertos: o painel da carta transbordava — título e
+       botões cortados, aviso fora do painel. Agora quem encolhe
+       e rola é a carta (título sempre no topo, visível) e a
+       lista de alvos; botões e avisos ficam presos dentro do
+       painel, sempre visíveis. Idem nas cartas grandes de
+       intervir e nos botões do rebate.
+   (3) Banner da discussão ("DISCUSSÃO — SUA VEZ") cobria o
+       título da prévia das bolinhas de credibilidade: o banner
+       ancorado na coluna direita ficou compacto e termina
+       acima das bolinhas (coluna direita começa em ~310px do
+       palco; banner em 132px + ~140px de altura).
+   ================================================================ */
+
+/* (1) Selo de letra do peão na casa dividida. */
+.pawn-letter-badge {
+  position: absolute; left: 50%; bottom: -0.32em;
+  transform: translateX(-50%);
+  display: grid; place-items: center;
+  min-width: 1.35em; height: 1.35em; padding: 0 .18em;
+  border-style: solid; border-color: #fff8e1; border-radius: 9999px;
+  color: #fff; font-family: var(--font-display); font-weight: 900;
+  line-height: 1; pointer-events: none;
+  text-shadow: 0 1px 2px rgba(0,0,0,.75);
+  box-shadow: 0 2px 6px rgba(0,0,0,.65);
+}
+
+/* (2) Painel verde da carta inteira com alvos abertos: nada
+   transborda nem corta título/botões/aviso. */
+.pc-layout .card-full-arrow {
+  width: clamp(30px, calc(var(--pc-h) * .055), 40px);
+}
+.pc-layout .card-full-body {
+  overflow: hidden; justify-content: safe center; gap: .38rem;
+}
+.pc-layout .card-full-card {
+  flex: 0 2 auto; min-height: 68px; width: 100%;
+  overflow-y: auto; overflow-x: hidden; scrollbar-width: thin;
+  justify-content: flex-start;
+}
+.pc-layout .card-full-targets {
+  flex: 0 1 auto; min-height: 0; max-height: 54%;
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  padding-right: 2px;
+}
+.pc-layout .card-full-actions,
+.pc-layout .card-full-hint,
+.pc-layout .card-full-blocked,
+.pc-layout .card-full-intervene-hint {
+  flex: none;
+}
+.pc-layout .card-full-hint,
+.pc-layout .card-full-blocked,
+.pc-layout .card-full-intervene-hint {
+  max-height: 76px; overflow-y: auto; scrollbar-width: thin;
+}
+/* Alvos em grade de 2 colunas compactas: cabem mais nomes sem
+   empurrar a carta e os botões para fora do painel. */
+.card-full-targets .target-picker-row {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 5px;
+}
+.card-full-targets .target-chip {
+  min-height: 34px; font-size: 13px; padding: 4px 7px;
+  justify-content: center; text-align: center; line-height: 1.12;
+  overflow-wrap: break-word;
+}
+.card-full-targets .target-chip-dot { width: 9px; height: 9px; }
+.card-full-targets .target-picker-label { font-size: 12px; }
+
+/* (2b) Cartas grandes de intervir com alvos abertos: título no
+   topo da carta, alvos rolando dentro dela, botão de colocar e
+   voltar sempre visíveis dentro da tela. */
+.intervene-picker-cards { grid-template-rows: minmax(0, 1fr); }
+.intervene-picker-title,
+.intervene-picker-protest,
+.intervene-picker-hint,
+.intervene-cancel-btn { flex: none; }
+.intervene-big-card { min-height: 0; overflow: hidden; }
+.intervene-big-card-main {
+  flex: 0 2 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin;
+  justify-content: flex-start;
+}
+.intervene-big-targets {
+  flex: 0 1 auto; min-height: 0; max-height: 46%;
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  padding-right: 2px;
+}
+.intervene-place-btn { flex: none; }
+.intervene-big-targets .target-chip {
+  min-height: 40px; font-size: 15px; padding: 6px 11px;
+}
+
+/* (2c) Rebate: botões presos embaixo do painel, mesmo com a
+   lista de alvos aberta rolando por cima. */
+.rebate-actions {
+  position: sticky; bottom: 0; z-index: 2;
+  padding: 10px 0 2px;
+  background: linear-gradient(to bottom, transparent, var(--surface) 34%);
+}
+
+/* (3) Banner ancorado na coluna direita (SUA VEZ / DISCUSSÃO —
+   SUA VEZ / RODADA — SUA VEZ) compacto: termina acima do título
+   da prévia das bolinhas, sem cobrir credibilidade nem carta. */
+.front-cta-docked { top: 128px; }
+.front-cta-docked .front-cta-panel,
+.front-cta-docked.front-cta-banner-only .front-cta-panel {
+  padding: 10px 12px 11px; border-radius: 16px;
+}
+.front-cta-docked .front-cta-title,
+.front-cta-docked.front-cta-banner-only .front-cta-title {
+  font-size: 21px; line-height: 1.14;
+}
+.front-cta-docked .front-cta-hint,
+.front-cta-docked.front-cta-banner-only .front-cta-hint {
+  font-size: 13.5px; line-height: 1.28; margin-top: 4px;
+}
+.front-cta-docked .front-cta-btns { margin-top: 8px; gap: 7px; }
+.front-cta-docked .front-cta-btn {
+  min-height: 46px; font-size: 16.5px; padding: 7px 10px;
+  border-radius: 13px;
+}

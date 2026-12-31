@@ -2156,38 +2156,47 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
             // na mesma casa, nenhum centrado). Sozinho, o peão fica
             // no centro exato do quadrado. Dividindo a casa, o
             // GRUPO fica centrado no quadrado marrom: os peões se
-            // juntam em volta do centro (par lado a lado encostado
-            // no meio, trio em triângulo, quatro em quadrado), cada
-            // figura inteira dentro do recuo de 8% do desenho —
-            // ninguém encosta na borda nem fica jogado para o canto
-            // da subcasa, em nenhum cômodo.
+            // juntam em volta do centro (par lado a lado, trio em
+            // triângulo, quatro nos cantos do quadrado), cada
+            // figura inteira dentro da casa — ninguém encosta na
+            // borda nem fica jogado para fora, em nenhum cômodo.
+            // Reteste 31/12 (4 na mesma casa): só um se distinguia
+            // e o clique ficava coberto — cada botão era a casa
+            // INTEIRA com área de toque gigante por cima dos
+            // outros. Agora cada peão tem só o seu quadrante da
+            // casa (toque não cobre o vizinho), a figura é maior,
+            // com contorno claro e selo com a letra na cor dele:
+            // dá para contar e reconhecer todos na mesma casa.
             const cellH = 100 / 15;
             const n = sameTile.length;
+            const cols = n <= 1 ? 1 : n <= 4 ? 2 : Math.ceil(Math.sqrt(n));
+            const rows = n <= 2 ? 1 : n <= 4 ? 2 : Math.ceil(n / cols);
             // Posições em fração da casa, a partir do centro dela.
             const spots: [number, number][] =
               n <= 1 ? [[0, 0]]
-              : n === 2 ? [[-0.19, 0], [0.19, 0]]
-              : n === 3 ? [[-0.2, -0.17], [0.2, -0.17], [0, 0.18]]
-              : n === 4 ? [[-0.2, -0.19], [0.2, -0.19], [-0.2, 0.19], [0.2, 0.19]]
-              : (() => {
-                  const cols = Math.ceil(Math.sqrt(n));
-                  const rows = Math.ceil(n / cols);
-                  return Array.from({ length: n }, (_, i) => [
-                    ((i % cols) - (cols - 1) / 2) * (0.72 / cols),
-                    (Math.floor(i / cols) - (rows - 1) / 2) * (0.72 / rows),
-                  ] as [number, number]);
-                })();
+              : n === 2 ? [[-0.24, 0], [0.24, 0]]
+              : n === 3 ? [[-0.25, -0.24], [0.25, -0.24], [0, 0.25]]
+              : n === 4 ? [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]]
+              : Array.from({ length: n }, (_, i) => [
+                  ((i % cols) - (cols - 1) / 2) * (0.76 / cols),
+                  (Math.floor(i / cols) - (rows - 1) / 2) * (0.76 / rows),
+                ] as [number, number]);
             const [fx = 0, fy = 0] = spots[pos] ?? [0, 0];
             const offX = fx * CELL_W;
             const offY = fy * cellH;
             // Altura da figura (% da casa): sozinho quase enche o
-            // quadrado marrom; dividindo, encolhe o bastante para a
-            // silhueta inteira ficar dentro do recuo, com o grupo
-            // centrado. O botão segue sendo a casa inteira (toque
-            // fácil), centrado no mesmo ponto da figura.
-            const figPct = n <= 1 ? 82 : n === 2 ? 66 : n === 3 ? 48 : n === 4 ? 44 : n <= 6 ? 38 : 32;
-            const subW = CELL_W;
-            const subH = cellH;
+            // quadrado marrom; dividindo, continua grande o
+            // bastante para reconhecer cor e letra, sem sair da
+            // casa (4 peões: figura de metade da casa, encostando
+            // no vizinho sem cobrir a cabeça dele).
+            const figPct = n <= 1 ? 82 : n === 2 ? 68 : n === 3 ? 50 : n === 4 ? 50 : n <= 6 ? 42 : 34;
+            // Botão = só o quadrante do peão na casa dividida
+            // (sozinho, a casa inteira): nenhum toque cobre o
+            // peão do lado, e o meu fica por cima para o toque
+            // de ver as direções nunca ficar escondido.
+            const subW = CELL_W / cols;
+            const subH = cellH / rows;
+            const crowded = n >= 2;
             return (
               <button key={p.id} type="button"
                 aria-label={mine && myTurnDestino ? `Seu peão em ${st.rooms[p.room]} — toque para ver todas as direções do dado ${st.moveRoll}` : `Peão de ${p.name}${p.personality ? `, ${p.personality},` : ""} em ${st.rooms[p.room]}`}
@@ -2195,14 +2204,32 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
                 className="absolute z-30 flex min-h-0 -translate-x-1/2 -translate-y-1/2 items-center justify-center bg-transparent"
                 style={{
                   left: `${t.x + offX}%`, top: `${t.y + offY}%`,
-                  width: `${subW}%`, height: `${subH}%`, zIndex: 30 + idx,
+                  width: `${subW}%`, height: `${subH}%`,
+                  zIndex: 30 + idx + (mine ? 12 : 0),
                   transition: "left .32s ease, top .32s ease, width .32s ease, height .32s ease",
                 }}>
-                <span aria-hidden className="absolute -inset-[75%]" />
+                {!crowded && <span aria-hidden className="absolute -inset-[30%]" />}
                 <span className="relative block"
-                  style={{ height: `min(${figPct}%, calc(${figPct}% * var(--layout-pawn-scale, 1)))` }}>
+                  style={{
+                    // Na casa dividida a altura é medida na casa
+                    // inteira (o botão é só o quadrante).
+                    height: crowded
+                      ? `min(${Math.min(figPct * rows, 100)}%, calc(${Math.min(figPct * rows, 100)}% * var(--layout-pawn-scale, 1)))`
+                      : `min(${figPct}%, calc(${figPct}% * var(--layout-pawn-scale, 1)))`,
+                    filter: crowded ? "drop-shadow(0 0 1.6px rgba(255,248,225,.95)) drop-shadow(0 2px 2px rgba(0,0,0,.6))" : undefined,
+                  }}>
                   <PawnFigure color={p.color} letter={p.name.slice(0, 1).toUpperCase()}
                     className="relative mx-auto block h-full w-auto" style={{ transform: "none" }} />
+                  {crowded && (
+                    <span aria-hidden className="pawn-letter-badge"
+                      style={{
+                        background: p.color,
+                        fontSize: labelPx(0.4, 8.5, 14),
+                        borderWidth: thin(1.6),
+                      }}>
+                      {p.name.slice(0, 1).toUpperCase()}
+                    </span>
+                  )}
                   {p.jailed && <span aria-hidden className="absolute right-0 top-0 text-[9px] leading-none">⛓</span>}
                   {mine && (
                     <span aria-hidden className="board-you-label" style={{ top: -cellPx * 0.4, fontSize: labelPx(0.36, 7, 10.5) }}>
@@ -4294,7 +4321,7 @@ function RebatePrompt({ st, doAct, busy }: S) {
             )}
           </div>
         )}
-        <div className="mt-4 flex gap-2">
+        <div className="rebate-actions mt-4 flex gap-2">
           <button type="button" disabled={!canRebate}
             onClick={() => doAct("playCard", { uid: card.uid, mode: "rebate", targetId: targetId || undefined, target2Id: target2Id || undefined })}
             className="rebate-blink-btn flex-[1.4] rounded-xl bg-[var(--accent)] px-4 py-3.5 font-display text-base font-black text-[var(--on-accent)] disabled:opacity-40">
