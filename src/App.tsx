@@ -4957,6 +4957,13 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
   // termina (botão sincronizado com a fala); 2s depois prossegue.
   const [stage, setStage] = useState<"carta" | "cena" | "ok">("carta");
   const dice = ev.diceSeq && st.lastDice?.seq === ev.diceSeq ? st.lastDice : null;
+  // Rolagem que resolve o Evento mora dentro da carta (sem cena
+  // de dados própria): o barulho toca quando a carta aparece,
+  // como em toda rolagem (Yuri: barulho sempre).
+  useEffect(() => {
+    if (audioOn && dice) playDiceSound(dice.seq);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ev.seq, dice?.seq, audioOn]);
   const story = [...(st.chat ?? [])].reverse().find((m: S) =>
     m.kind === "historia" && m.mode === "evento" && m.card?.name === ev.name && m.round === st.round);
   // Efeito UMA vez só (reteste 31/12: efeito duplicado e ~40s

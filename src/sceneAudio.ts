@@ -35,6 +35,13 @@ export const SCENE_CLIP_RATE = 1;
 let current: HTMLAudioElement | null = null;
 let queue: Promise<boolean> = Promise.resolve(true);
 let generation = 0;
+// Janela em que o barulho dos dados manda no volume: narração
+// que JÁ está tocando abaixa, e narração que COMEÇA durante a
+// rolagem também nasce baixa (reteste oficial 1w: só a primeira
+// rolagem foi ouvida — nas seguintes, a fala do resultado
+// começava por cima do barulho em volume cheio e engolia o dado).
+let diceDuckUntil = 0;
+const narrationVolumeNow = () => (Date.now() < diceDuckUntil ? 0.16 : 1);
 
 // Narração programada para todos (Yuri): a tela sabe QUANDO a
 // fala começa e quando termina de verdade (fim do áudio/da voz,
@@ -113,7 +120,7 @@ function playAudioSrc(src: string, gen: number, hooks?: { onStart?: () => void; 
     const audio = new Audio(src);
     current = audio;
     audio.preload = "auto";
-    audio.volume = 1;
+    audio.volume = narrationVolumeNow();
     audio.playbackRate = SCENE_CLIP_RATE;
     (audio as S).preservesPitch = true;
     let done = false;
@@ -271,7 +278,6 @@ export function speakSecretPassage(hooks?: NarrationHooks): boolean {
 // Barulho de dado na mesa, sempre que o dado rola (Yuri): cliques
 // curtos de madeira gerados na hora, sem arquivo pesado.
 let diceAudioCtx: AudioContext | null = null;
-let lastDiceSoundSeq = -1;
 function diceContext(): AudioContext | null {
   try {
     const Ctx = window.AudioContext || (window as S).webkitAudioContext;
@@ -289,37 +295,86 @@ function diceContext(): AudioContext | null {
 // fala usa um elemento novo. Correção: destravamento uma vez só,
 // num elemento descartável que nunca é o dos dados; e cada
 // rolagem toca num elemento NOVO, volume máximo, fora da fila.
+//
+// Reteste oficial 1w (só a 1ª rolagem ouvida; movimento da rodada
+// 2 e interrogatórios mudos, narração normal): duas causas juntas.
+// (1) O som tocava na CHEGADA do estado, atrás da cena/narração
+// que ainda estava na tela, e a trava de 10s por seq impedia
+// tocar de novo quando a cena dos dados finalmente abria girando
+// — o barulho acontecia fora do momento visual e era engolido.
+// (2) O abaixamento da narração só valia para a fala que já
+// estava tocando; a fala do resultado, que começa logo depois da
+// rolagem, nascia em volume cheio por cima do barulho.
+// Correção 1x: a trava virou janela curta (1,5s) — chegada do
+// estado e cena visual juntas tocam uma vez; cena visual atrasada
+// toca de novo no momento em que os dados giram na tela. A
+// narração abaixa durante TODA a janela da rolagem, inclusive
+// fala que começa no meio dela. E a reprodução principal virou
+// WebAudio com o arquivo decodificado uma vez: cada rolagem cria
+// uma fonte nova, que nenhum destravamento, troca de cena, fila
+// de narração ou rolagem anterior consegue pausar; elemento de
+// áudio e cliques gerados entram como reforço/reserva.
 let diceUnlocked = false;
 let diceUnlocking = false;
-let currentDiceElement: HTMLAudioElement | null = null;
-let lastDiceSoundAt = 0;
+let diceBuffer: AudioBuffer | null = null;
+let diceBufferPromise: Promise<AudioBuffer | null> | null = null;
+let diceGain: GainNode | null = null;
+const lastDicePlayBySeq = new Map<number, number>();
 export type DiceAudioState = {
   seq: number | null; started: boolean; paused: boolean;
   currentTime: number; duration: number; volume: number;
   muted: boolean; readyState: number; error: string | null;
   fallback: boolean; updatedAt: number;
+  method: string; plays: number; ctxState: string;
 };
 const diceAudioState: DiceAudioState = {
   seq: null, started: false, paused: true, currentTime: 0,
   duration: 0, volume: 1, muted: false, readyState: 0,
   error: null, fallback: false, updatedAt: 0,
+  method: "", plays: 0, ctxState: "",
 };
+export type DicePlayRecord = {
+  seq: number | null; at: number; method: string;
+  started: boolean; ended: boolean; error: string | null;
+  ctxState: string; synth: boolean;
+};
+const dicePlayHistory: DicePlayRecord[] = [];
 function publishDiceAudioState(el: HTMLAudioElement | null, patch: Partial<DiceAudioState> = {}) {
   Object.assign(diceAudioState, patch, {
-    paused: el ? el.paused : true,
-    currentTime: el ? el.currentTime : 0,
-    duration: el && Number.isFinite(el.duration) ? el.duration : 0,
+    paused: el ? el.paused : diceAudioState.paused,
+    currentTime: el ? el.currentTime : diceAudioState.currentTime,
+    duration: el && Number.isFinite(el.duration) ? el.duration : diceAudioState.duration,
     volume: el ? el.volume : 1,
     muted: el ? el.muted : false,
-    readyState: el ? el.readyState : 0,
+    readyState: el ? el.readyState : diceAudioState.readyState,
+    ctxState: diceAudioCtx?.state ?? "",
     updatedAt: Date.now(),
   });
-  try { (window as S).__mansaoDiceAudio = diceAudioState; } catch { /* ignore */ }
+  try {
+    (window as S).__mansaoDiceAudio = diceAudioState;
+    (window as S).__mansaoDiceAudioHistory = dicePlayHistory;
+  } catch { /* ignore */ }
 }
 export function getDiceAudioState(): DiceAudioState { return { ...diceAudioState }; }
+export function getDicePlayHistory(): DicePlayRecord[] {
+  return dicePlayHistory.map((r) => ({ ...r }));
+}
+function loadDiceBuffer(): Promise<AudioBuffer | null> {
+  if (diceBuffer) return Promise.resolve(diceBuffer);
+  if (diceBufferPromise) return diceBufferPromise;
+  const ctx = diceContext();
+  if (!ctx || !diceSound || typeof fetch === "undefined") return Promise.resolve(null);
+  diceBufferPromise = fetch(diceSound)
+    .then((res) => res.arrayBuffer())
+    .then((bytes) => ctx.decodeAudioData(bytes))
+    .then((buffer) => { diceBuffer = buffer; return buffer; })
+    .catch(() => { diceBufferPromise = null; return null; });
+  return diceBufferPromise;
+}
 export function unlockDiceAudio() {
   const ctx = diceContext();
   if (ctx && ctx.state === "suspended") void ctx.resume().catch(() => {});
+  void loadDiceBuffer();
   if (diceUnlocked || diceUnlocking || !diceSound || typeof Audio === "undefined") return;
   diceUnlocking = true;
   // Elemento descartável, só para o gesto liberar o áudio da
@@ -334,70 +389,141 @@ export function unlockDiceAudio() {
   }).catch(() => { /* próximo gesto tenta de novo */ })
     .finally(() => { diceUnlocking = false; });
 }
+function duckNarrationForDice() {
+  diceDuckUntil = Date.now() + 2100;
+  if (current) { try { current.volume = 0.16; } catch { /* ignore */ } }
+  setTimeout(() => {
+    if (Date.now() >= diceDuckUntil && current) {
+      try { current.volume = 1; } catch { /* ignore */ }
+    }
+  }, 2150);
+}
 export function playDiceSound(seq?: number) {
-  // A mesma rolagem pode ser avisada pelo estado e pela cena dos
-  // dados: toca uma vez só por seq (janela curta: outra mesa pode
-  // reusar o mesmo número de seq minutos depois).
+  // Janela curta por seq: o aviso do estado e a cena visual da
+  // MESMA rolagem chegando juntos tocam uma vez só; se a cena
+  // visual abrir atrasada (atrás de cena/narração/intervenção),
+  // toca de novo no momento em que os dados giram na tela.
   const now = Date.now();
   if (typeof seq === "number") {
-    if (seq === lastDiceSoundSeq && now - lastDiceSoundAt < 10000) return;
-    lastDiceSoundSeq = seq;
-    lastDiceSoundAt = now;
-  }
-  if (!diceSound || typeof Audio === "undefined") { playDiceSynth(); return; }
-  try {
-    // Rolagem nova substitui a anterior; nenhum outro código
-    // (destravamento, narração, fila) encosta neste elemento.
-    if (currentDiceElement && !currentDiceElement.paused) {
-      try { currentDiceElement.pause(); } catch { /* ignore */ }
+    const last = lastDicePlayBySeq.get(seq) ?? 0;
+    if (now - last < 1500) return;
+    lastDicePlayBySeq.set(seq, now);
+    if (lastDicePlayBySeq.size > 60) {
+      const oldest = lastDicePlayBySeq.keys().next().value;
+      if (typeof oldest === "number") lastDicePlayBySeq.delete(oldest);
     }
+  }
+  duckNarrationForDice();
+  const record: DicePlayRecord = {
+    seq: seq ?? null, at: now, method: "", started: false,
+    ended: false, error: null, ctxState: diceAudioCtx?.state ?? "",
+    synth: false,
+  };
+  dicePlayHistory.push(record);
+  if (dicePlayHistory.length > 40) dicePlayHistory.shift();
+  // Cliques gerados SEMPRE junto, como reforço que corta a
+  // narração — nunca só de reserva depois que já ficou mudo.
+  record.synth = true;
+  playDiceSynth();
+  const ctx = diceContext();
+  const playBuffer = (buffer: AudioBuffer): boolean => {
+    if (!ctx) return false;
+    try {
+      if (!diceGain) {
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -12;
+        comp.connect(ctx.destination);
+        diceGain = ctx.createGain();
+        diceGain.gain.value = 1.6;
+        diceGain.connect(comp);
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.connect(diceGain);
+      src.onended = () => {
+        record.ended = true;
+        publishDiceAudioState(null, { started: true, paused: true });
+      };
+      const start = () => {
+        try {
+          src.start();
+          record.method = "webaudio-buffer";
+          record.started = true;
+          record.ctxState = ctx.state;
+          publishDiceAudioState(null, {
+            seq: seq ?? null, started: true, paused: false,
+            duration: buffer.duration, error: null, fallback: false,
+            method: record.method, plays: diceAudioState.plays + 1,
+          });
+        } catch (err) {
+          record.error = String((err as S)?.name ?? err ?? "buffer recusado");
+          playDiceElement(seq, record);
+        }
+      };
+      if (ctx.state === "suspended") {
+        void ctx.resume().then(start).catch(() => playDiceElement(seq, record));
+      } else start();
+      return true;
+    } catch { return false; }
+  };
+  if (diceBuffer && playBuffer(diceBuffer)) return;
+  // Arquivo ainda decodificando (primeira rolagem): toca pelo
+  // elemento agora e deixa o buffer pronto para as próximas.
+  void loadDiceBuffer();
+  playDiceElement(seq, record);
+}
+function playDiceElement(seq: number | undefined, record: DicePlayRecord) {
+  if (!diceSound || typeof Audio === "undefined") {
+    record.method = "synth";
+    record.started = true;
+    publishDiceAudioState(null, {
+      seq: seq ?? null, started: true, fallback: true,
+      method: "synth", plays: diceAudioState.plays + 1,
+    });
+    return;
+  }
+  try {
+    // Elemento NOVO a cada rolagem e ninguém pausa o anterior:
+    // rolagem nova pode soar por cima da cauda da antiga, nunca
+    // cancela nem é cancelada por ela.
     const el = new Audio(diceSound);
-    currentDiceElement = el;
     el.preload = "auto";
     el.volume = 1;
     el.muted = false;
     el.playbackRate = 1;
-    publishDiceAudioState(el, { seq: seq ?? null, started: false, error: null, fallback: false });
-    const narration = current;
-    const prevVolume = narration ? narration.volume : 1;
-    if (narration) narration.volume = Math.min(prevVolume, 0.22);
-    let restored = false;
-    const restore = () => {
-      if (restored) return;
-      restored = true;
-      if (narration && current === narration) narration.volume = prevVolume;
-    };
-    const restoreTimer = setTimeout(restore, 1900);
-    el.addEventListener("playing", () => publishDiceAudioState(el, { started: true }));
-    el.addEventListener("timeupdate", () => publishDiceAudioState(el, { started: el.currentTime > 0 }));
+    record.method = "audio-element";
+    publishDiceAudioState(el, {
+      seq: seq ?? null, started: false, error: null, fallback: false,
+      method: record.method, plays: diceAudioState.plays + 1,
+    });
+    el.addEventListener("playing", () => {
+      record.started = true;
+      publishDiceAudioState(el, { started: true, paused: false });
+    });
+    el.addEventListener("timeupdate", () => {
+      if (el.currentTime > 0) record.started = true;
+      publishDiceAudioState(el, { started: el.currentTime > 0 });
+    });
     el.addEventListener("ended", () => {
-      clearTimeout(restoreTimer); restore();
-      publishDiceAudioState(el, { started: true });
+      record.ended = true;
+      publishDiceAudioState(el, { started: true, paused: true });
     });
     el.addEventListener("error", () => {
-      publishDiceAudioState(el, { error: el.error?.message ?? "erro de áudio", fallback: true });
-      playDiceSynth();
+      record.error = el.error?.message ?? "erro de áudio";
+      publishDiceAudioState(el, { error: record.error, fallback: true });
     });
-    // Se o arquivo não começar a andar rapidinho, o som gerado
-    // entra junto como reserva — a rolagem nunca fica muda
-    // esperando a narração ou o arquivo.
-    setTimeout(() => {
-      if (currentDiceElement === el && el.paused && el.currentTime === 0) {
-        publishDiceAudioState(el, { fallback: true });
-        playDiceSynth();
-      }
-    }, 350);
     void el.play().then(() => {
-      publishDiceAudioState(el, { started: true });
+      record.started = true;
+      publishDiceAudioState(el, { started: true, paused: false });
     }).catch((err: S) => {
-      publishDiceAudioState(el, {
-        error: String(err?.name ?? err ?? "play recusado"), fallback: true,
-      });
-      playDiceSynth();
+      record.error = String(err?.name ?? err ?? "play recusado");
+      publishDiceAudioState(el, { error: record.error, fallback: true });
     });
   } catch {
-    publishDiceAudioState(null, { seq: seq ?? null, error: "exceção ao tocar", fallback: true });
-    playDiceSynth();
+    record.error = "exceção ao tocar";
+    publishDiceAudioState(null, {
+      seq: seq ?? null, error: record.error, fallback: true, method: "synth",
+    });
   }
 }
 function playDiceSynth() {
@@ -418,7 +544,7 @@ function playDiceSynth() {
         const filter = ctx.createBiquadFilter(); filter.type = "bandpass";
         filter.frequency.value = 1100 + Math.random() * 1500; filter.Q.value = 0.9;
         const gain = ctx.createGain();
-        gain.gain.setValueAtTime(Math.max(0.35, 0.95 - i * 0.07), t);
+        gain.gain.setValueAtTime(Math.max(0.22, 0.6 - i * 0.045), t);
         gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
         src.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
         src.start(t);
@@ -428,7 +554,7 @@ function playDiceSynth() {
         osc.frequency.setValueAtTime(190 + Math.random() * 90, t);
         osc.frequency.exponentialRampToValueAtTime(85, t + 0.09);
         const oscGain = ctx.createGain();
-        oscGain.gain.setValueAtTime(Math.max(0.16, 0.42 - i * 0.03), t);
+        oscGain.gain.setValueAtTime(Math.max(0.1, 0.28 - i * 0.02), t);
         oscGain.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
         osc.connect(oscGain); oscGain.connect(ctx.destination);
         osc.start(t); osc.stop(t + 0.11);
@@ -564,7 +690,7 @@ function speakPhrases(
       // Narrador: voz grossa e pausada. Alegre: leve e animada.
       utter.rate = kind === "narrador" ? 0.92 : 1.0;
       utter.pitch = kind === "narrador" ? 0.72 : 1.3;
-      utter.volume = 1;
+      utter.volume = narrationVolumeNow();
       utter.onstart = () => {
         if (!started) { started = true; hooks?.onStart?.(); }
         // Vigia da frase: passou do tempo dela + 4s sem terminar,
