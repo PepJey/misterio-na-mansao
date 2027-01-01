@@ -2823,7 +2823,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         setDice(st, "Pista na mansão", [{ name: p.name, value: roll }],
           ok ? `${p.name} desbloqueou a pista!` : `Precisava ${def?.req}. A pista continua escondida desta vez.`,
           { kind: "pista", winnerName: ok ? p.name : null,
-            proof: ok ? { forId: p.id, def: pr.def, name: def?.name, req: def?.req, room: roomName(st, p.room), roomIndex: p.room, unlocked: true }
+            proof: ok ? { id: pr.id, forId: p.id, def: pr.def, name: def?.name, req: def?.req, room: roomName(st, p.room), roomIndex: p.room, unlocked: true }
                       : { forId: p.id, def: null, name: null, req: def?.req, room: roomName(st, p.room), roomIndex: p.room, unlocked: false } });
         if (!ok) {
           log(st, `${p.name} investigou em ${roomName(st, p.room)}, tirou ${roll} (precisava ${def?.req}) e não conseguiu a prova.`, "bad");
@@ -3853,7 +3853,7 @@ export function viewFor(st: S, me: S) {
       .map((pr: S) => ({ id: pr.id, room: pr.room, behindDoor: false, doorCombo: null })),
     proofsDelivered: st.proofs
       .filter((pr: S) => pr.status === "detective")
-      .map((pr: S) => ({ id: pr.id, def: pr.def, name: PROOF_DEFS[pr.def]?.name, fake: pr.def === "pista_falsa" })),
+      .map((pr: S) => ({ id: pr.id, def: pr.def, name: PROOF_DEFS[pr.def]?.name, req: PROOF_DEFS[pr.def]?.req ?? "", fake: pr.def === "pista_falsa", originType: pr.originType ?? "comodo", acquiredFromId: pr.acquiredFromId ?? null, acquiredFromName: pr.acquiredFromName ?? null, forgedById: pr.forgedById ?? null, forgedByName: pr.forgedByName ?? null })),
     proofsFound: st.proofs.filter((pr: S) => pr.original && (pr.found || pr.status === "gone")).length,
     proofsTotal: st.proofs.filter((pr: S) => pr.original).length,
     players: st.players.map((p: S) => ({

@@ -1609,13 +1609,13 @@ function Die({ value, rolling, size = 64 }: { value: number; rolling?: boolean; 
 }
 // Arte da pista grande ao tocar no selo (teste oficial 1s:
 // "Pegada Suspeita" era só selo de texto e clicar não abria nada).
-function ProofArtDialog({ proof, onClose }: { proof: S; onClose: () => void }) {
+function ProofArtDialog({ proof, onClose, kicker }: { proof: S; onClose: () => void; kicker?: string }) {
   if (!proof) return null;
   return (
     <div className="proof-art-dialog" role="dialog" aria-modal="true"
       aria-label={`Arte da pista ${proof.name}`} onClick={onClose}>
       <div className="proof-art-dialog-card" onClick={(e) => e.stopPropagation()}>
-        <p className="proof-art-dialog-kicker">🔎 PISTA</p>
+        <p className="proof-art-dialog-kicker">{kicker ?? "🔎 PISTA"}</p>
         {proof.def && proofArt[proof.def] && (
           <img src={proofArt[proof.def]} alt={`Arte da pista ${proof.name}`} />
         )}
@@ -2804,14 +2804,14 @@ function DiscussionPanel({ st }: S) {
       aria-label={`O clima esquentou: discussão, ${actor.name} responde agora${next ? `, depois ${next.name}` : ""}`}>
       <strong>🔥 O clima esquentou</strong>
       <span className="discussion-panel-faces">
-        <span style={{ borderColor: actor.color }}>
-          <CharacterFace player={actor} size={58} mood="nervoso" />
-          <b>{actor.name}</b><small>agora</small>
+        <span className="discussion-panel-person" style={{ borderColor: actor.color }}>
+          <CharacterFace player={actor} size={54} mood="nervoso" />
+          <span className="discussion-panel-name"><b>{actor.name}</b><small>responde agora</small></span>
         </span>
         {next && (
-          <span style={{ borderColor: next.color }}>
-            <CharacterFace player={next} size={58} mood="neutro" />
-            <b>{next.name}</b><small>depois</small>
+          <span className="discussion-panel-person" style={{ borderColor: next.color }}>
+            <CharacterFace player={next} size={54} mood="neutro" />
+            <span className="discussion-panel-name"><b>{next.name}</b><small>vem depois</small></span>
           </span>
         )}
       </span>
@@ -2903,6 +2903,33 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [me.cred]);
+  // Arte grande de TODA pista que chega ao jogador (reteste 1u:
+  // "Vestígio de DNA" passou ao Detetive sem mostrar a arte).
+  // Pista nova na minha mão (achou, roubou, confronto, Evento,
+  // troca) e pista nova entregue a mim como Detetive entram numa
+  // fila de diálogos com OK, um por vez. A do desbloqueio pelos
+  // dados já aparece na cena dos dados, então não duplica.
+  const [proofArtQueue, setProofArtQueue] = useState<S[]>([]);
+  const prevVisibleProofIdsRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const mine: S[] = (me.proofs ?? []).map((p: S) => ({ ...p, artKicker: "🔎 PISTA COM VOCÊ" }));
+    const delivered: S[] = me.id === st.detectiveId
+      ? (st.proofsDelivered ?? []).map((p: S) => ({ ...p, artKicker: "🎩 PISTA ENTREGUE AO DETETIVE" }))
+      : [];
+    const visible = [...mine, ...delivered].filter((p: S) => p.id && p.name);
+    const ids = new Set(visible.map((p: S) => String(p.id)));
+    if (prevVisibleProofIdsRef.current === null) {
+      prevVisibleProofIdsRef.current = ids;
+      return;
+    }
+    const prev = prevVisibleProofIdsRef.current;
+    prevVisibleProofIdsRef.current = ids;
+    const fresh = visible.filter((p: S) => !prev.has(String(p.id)))
+      .filter((p: S) => !(st.lastDice?.proof?.unlocked
+        && st.lastDice.proof.id === p.id && st.lastDice.proof.forId === me.id));
+    if (fresh.length) setProofArtQueue((q) => [...q, ...fresh]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me.proofs, st.proofsDelivered, me.id, st.detectiveId]);
   const sceneAudio = useSceneAudio(st);
   const music = useMusic(st);
   const narrationBusy = useNarrationBusy();
@@ -3282,6 +3309,29 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                     </button>
                   </div>
                 )}
+                {/* Ação da vez NO FLUXO da coluna direita (reteste
+                    1u: o painel flutuante cobria o "Entendi" do
+                    segredo e as bolinhas/botões). Aqui ela empurra
+                    o resto para baixo e nunca fica sobre nada. */}
+                {frontVisible && (
+                  <div className={`front-cta ${frontBannerOnly ? "front-cta-banner-only" : ""}`} role="region" aria-label="Ação da vez">
+                    <div data-lb="partida:frente" className="front-cta-panel">
+                      <p className="front-cta-title" role="status">{frontTitle}</p>
+                      {frontHint && <p className="front-cta-hint">{frontHint}</p>}
+                      {frontCtas.length > 0 && (
+                        <div className="front-cta-btns">
+                          {frontCtas.map((c) => (
+                            <button key={c.aria} type="button"
+                              className={`front-cta-btn ${c.ghost ? "front-cta-btn-ghost" : ""} ${c.blink ? "front-cta-btn-blink" : ""}`} disabled={busy}
+                              aria-label={c.aria} onClick={() => (c.onClick ? c.onClick() : doAct(c.act as string, c.args))}>
+                              {busy ? "⏳ Um instante…" : c.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
                 {st.intervenedThisScene && !interveneHold && (
                   <p className="mt-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-[14px]" role="status">
                     ⚔️ Nesta cena já interveio <strong>{st.intervenedThisScene.byName}</strong> — só um intervém por cena. Na próxima cena libera.
@@ -3344,9 +3394,13 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
       </main>
       <NarrationSkip />
       <YourTurnSplash
-        active={myTurn && !overlayOpen && !drawer && !interveneFrozen && !["lobby", "fim"].includes(st.phase)}
+        active={myTurn && !overlayOpen && !drawer && !interveneFrozen && proofArtQueue.length === 0 && !["lobby", "fim"].includes(st.phase)}
         turnKey={`${st.phase}|${st.round}|${st.actorId ?? ""}|${st.turnStep ?? ""}|${st.discussionQueue?.[0] ?? ""}|${st.interrogation?.seq ?? ""}|${st.interrogation?.step ?? ""}`} />
-      <DiscussionScene st={st} blocked={interveneFrozen || eventOpen || diceOpen || sceneOpen || !!drawer} />
+      <DiscussionScene st={st} blocked={interveneFrozen || eventOpen || diceOpen || sceneOpen || !!drawer || proofArtQueue.length > 0} />
+      {proofArtQueue.length > 0 && !overlayOpen && !drawer && !interveneFrozen && (
+        <ProofArtDialog proof={proofArtQueue[0]} kicker={proofArtQueue[0].artKicker}
+          onClose={() => setProofArtQueue((q) => q.slice(1))} />
+      )}
       <FinalScenes st={st} audioOn={sceneAudio.on} />
       {(iHoldIntervene || intervenePending) && (
         <IntervenePicker key={interveneHold?.seq ?? "pending"} st={st}
@@ -3398,25 +3452,6 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
               agora não ✕
             </button>
           )}
-        </div>
-      )}
-      {frontVisible && (
-        <div className={`front-cta ${frontBannerOnly ? "front-cta-banner-only" : ""} ${frontTitle.includes("SUA VEZ") ? "front-cta-docked" : ""}`} role="region" aria-label="Ação da vez, no meio da tela">
-          <div data-lb="partida:frente" className="front-cta-panel">
-            <p className="front-cta-title" role="status">{frontTitle}</p>
-            {frontHint && <p className="front-cta-hint">{frontHint}</p>}
-            {frontCtas.length > 0 && (
-              <div className="front-cta-btns">
-                {frontCtas.map((c) => (
-                  <button key={c.aria} type="button"
-                    className={`front-cta-btn ${c.ghost ? "front-cta-btn-ghost" : ""} ${c.blink ? "front-cta-btn-blink" : ""}`} disabled={busy}
-                    aria-label={c.aria} onClick={() => (c.onClick ? c.onClick() : doAct(c.act as string, c.args))}>
-                    {busy ? "⏳ Um instante…" : c.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
         </div>
       )}
       {eventOpen && (

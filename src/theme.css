@@ -1,6 +1,5 @@
 @import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;900&family=EB+Garamond:ital,wght@0,500;0,600;1,500&family=Playfair+Display:wght@500;700;900&family=Pirata+One&family=Special+Elite&display=swap');
 @import "tailwindcss";
-@import "tailwindcss-safe-area";
 
 @theme {
   --text-xs: 12px; --text-xs--line-height: 16px;
@@ -5696,6 +5695,13 @@ div:has(> main .secret-notice) .intervene-float { top: 252px; }
   object-fit: cover; margin: .45rem auto .2rem; border-radius: 14px;
   border: 2px solid #c9a227; box-shadow: 0 12px 34px rgba(0,0,0,.55);
 }
+/* Pista desbloqueada: a arte grande aparece inteira na cena dos
+   dados, sem rolar a tela (reteste oficial 1t não capturou). */
+.dice-scene-proof-unlocked .dice-scene-inner { gap: 10px; padding-top: 4px; padding-bottom: 4px; }
+.stage .dice-scene-proof-unlocked .proof-unlocked { max-width: 780px; padding: 14px 30px 18px; }
+.dice-scene-proof-unlocked .proof-art-img { width: min(560px, 88%); margin-top: .3rem; }
+.stage .dice-scene-proof-unlocked .proof-unlocked h3 { font-size: 38px; }
+.stage .dice-scene-proof-unlocked .proof-unlocked p { font-size: 22px; }
 .proof-chip-art {
   width: 34px; height: 24px; object-fit: cover; border-radius: 5px;
   vertical-align: middle; margin-right: .3rem; border: 1px solid rgba(255,217,77,.7);
@@ -5888,10 +5894,114 @@ div:has(> main .secret-notice) .intervene-float { top: 252px; }
 .discussion-panel { font-size: 16px; }
 .discussion-panel-faces > span { padding: .3rem .6rem .3rem .3rem; }
 
-/* Pista desbloqueada: a arte grande aparece inteira na cena dos
-   dados, sem rolar a tela (reteste oficial 1t não capturou). */
-.dice-scene-proof-unlocked .dice-scene-inner { gap: 10px; padding-top: 4px; padding-bottom: 4px; }
-.stage .dice-scene-proof-unlocked .proof-unlocked { max-width: 780px; padding: 14px 30px 18px; }
-.dice-scene-proof-unlocked .proof-art-img { width: min(560px, 88%); margin-top: .3rem; }
-.stage .dice-scene-proof-unlocked .proof-unlocked h3 { font-size: 38px; }
-.stage .dice-scene-proof-unlocked .proof-unlocked p { font-size: 22px; }
+/* ================================================================
+   Reteste oficial 1u (01/01) — pista cortada, discussão cortada,
+   SUA VEZ sobre botões/segredo/bolinhas.
+   (1) Arte da pista: o diálogo era absolute dentro da faixa de
+       baixo (area-bottom, position:relative) — a carta nascia
+       numa caixa baixa e transbordava cortada embaixo. Agora é
+       fixed no palco 1280x720 (o transform do palco ancora o
+       fixed), carta com altura máxima do palco e arte INTEIRA
+       (contain, sem cover cortando), sem precisar rolar.
+   (2) Discussão: cena fixed no palco, retratos em grade
+       1fr/auto/1fr com min-width 0 — os dois inteiros frente a
+       frente; painel persistente em grade dentro da coluna
+       direita, sem margin-left auto empurrando para fora.
+   (3) SUA VEZ: título rápido sobre a área do mapa (esquerda),
+       pointer-events none, some em 1,6s; a ação da vez mora no
+       fluxo da coluna direita e nunca cobre botão/segredo/
+       bolinhas/cartas.
+   ================================================================ */
+.proof-art-dialog {
+  position: fixed; inset: 0; z-index: 130;
+  padding: 24px; box-sizing: border-box; overflow: hidden;
+}
+.proof-art-dialog-card {
+  width: min(680px, 94%); max-height: 100%; box-sizing: border-box;
+  display: flex; flex-direction: column; align-items: center;
+  padding: 18px 26px 20px;
+}
+.proof-art-dialog-card img {
+  width: 100%; height: 380px; max-height: 380px; flex: 0 1 auto;
+  min-height: 0; aspect-ratio: auto; object-fit: contain;
+  background: rgba(0,0,0,.45); margin: 10px auto 8px;
+}
+.proof-art-dialog-card h3 { font-size: 34px; }
+.proof-art-dialog-card p { font-size: 17.5px; margin-top: 4px; }
+.proof-art-dialog-ok {
+  flex: none; margin-top: 12px; min-height: 54px;
+  padding: .65rem 3.2rem; font-size: 21px;
+}
+.dice-scene-proof-unlocked .proof-art-img {
+  width: min(520px, 88%); height: 300px; max-height: 300px;
+  object-fit: contain; background: rgba(0,0,0,.45);
+}
+.proof-art-img { object-fit: contain; }
+
+.discussion-scene {
+  position: fixed; inset: 0; z-index: 125;
+  padding: 26px 40px; box-sizing: border-box; overflow: hidden;
+  gap: 12px;
+}
+.discussion-scene h2 { font-size: 58px; }
+.discussion-faces {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch; gap: 20px;
+  width: min(780px, 94%); box-sizing: border-box;
+}
+.discussion-face {
+  min-width: 0; width: auto; box-sizing: border-box;
+  padding: 14px 12px; overflow: hidden;
+}
+.discussion-face .character-face {
+  width: min(150px, 100%) !important; height: auto !important;
+  aspect-ratio: 1; flex: none;
+}
+.discussion-face strong { font-size: 23px; overflow-wrap: break-word; }
+.discussion-face small { overflow-wrap: break-word; }
+.discussion-panel {
+  display: flex; flex-direction: column; align-items: stretch;
+  gap: .45rem; width: 100%; box-sizing: border-box;
+  margin-top: 0; padding: .5rem .6rem; overflow: hidden;
+}
+.discussion-panel-faces {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .5rem; margin-left: 0; width: 100%; box-sizing: border-box;
+}
+.discussion-panel-faces > .discussion-panel-person {
+  display: flex; align-items: center; gap: .45rem;
+  min-width: 0; box-sizing: border-box;
+  padding: .3rem .5rem .3rem .3rem;
+}
+.discussion-panel-person .character-face { flex: none; }
+.discussion-panel-name {
+  display: flex; flex-direction: column; min-width: 0; line-height: 1.15;
+}
+.discussion-panel-name b { overflow-wrap: break-word; }
+.discussion-panel-name small { color: var(--dim); }
+
+.your-turn-splash {
+  left: 38%; top: 36%; z-index: 90; pointer-events: none;
+  font-size: 84px;
+}
+.area-right .front-cta,
+.area-right .front-cta.front-cta-banner-only {
+  position: static; inset: auto; width: 100%; padding: 0;
+  transform: none; pointer-events: auto; box-sizing: border-box;
+  display: block;
+}
+.area-right .front-cta-panel {
+  width: 100%; box-sizing: border-box;
+  padding: 12px 14px 14px; border-width: 3px; border-radius: 18px;
+}
+.area-right .front-cta-title { font-size: 22px; line-height: 1.15; }
+.area-right .front-cta-hint { font-size: 15px; line-height: 1.3; margin-top: 5px; }
+.area-right .front-cta-btns {
+  margin-top: 10px; gap: 8px; flex-direction: column; flex-wrap: nowrap;
+}
+.area-right .front-cta-btn {
+  flex: none; width: 100%; min-height: 54px;
+  font-size: 18px; line-height: 1.15; padding: 10px 12px;
+  border-radius: 14px; overflow-wrap: break-word;
+}
+.area-right .front-cta-btn-ghost { min-height: 48px; font-size: 16.5px; }
