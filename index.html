@@ -13,9 +13,9 @@
     <script>
       // Limpeza de cache da versão antiga, uma vez por aparelho:
       // apaga Cache Storage e service workers velhos (sem apagar
-      // mesa salva/layout) e reabre com ?v=teste-pre-oficial-1q.
+      // mesa salva/layout) e reabre com ?v=teste-pre-oficial-1s.
       (() => {
-        const VERSION = "teste-pre-oficial-1q";
+        const VERSION = "teste-pre-oficial-1s";
         try {
           const url = new URL(window.location.href);
           if (window.localStorage.getItem("mansao-versao-palco") === VERSION) return;
@@ -31,7 +31,7 @@
         } catch {}
       })();
     </script>
-    <link rel="stylesheet" href="./app.css?v=teste-pre-oficial-1q" />
+    <link rel="stylesheet" href="./app.css?v=teste-pre-oficial-1s" />
   </head>
   <body>
     <div data-mansao-root=""></div>
@@ -39,6 +39,10 @@
     <script src="./assets-audio-1.js"></script>
     <script src="./assets-audio-2.js"></script>
     <script src="./assets-audio-3.js"></script>
-    <script src="./app.js?v=teste-pre-oficial-1q"></script>
+    <script src="./assets-15-1.js"></script>
+    <script src="./assets-15-2.js"></script>
+    <script src="./assets-15-3.js"></script>
+    <script src="./assets-15-4.js"></script>
+    <script src="./app.js?v=teste-pre-oficial-1s"></script>
   </body>
 </html>
