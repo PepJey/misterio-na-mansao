@@ -112,3 +112,33 @@
   border-radius: 14px; overflow-wrap: break-word;
 }
 .area-right .front-cta-btn-ghost { min-height: 48px; font-size: 16.5px; }
+
+/* Discussão: a pilha da coluna direita (instrução + retratos +
+   ação da vez) precisa caber na fileira do mapa sem cortar o
+   botão PASSAR (probe 01/01: título visível, botão cortado). */
+.game-phase-discussao .area-right { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.game-phase-discussao .area-right > * { flex: none; }
+.game-phase-discussao .instruction-box { padding: .35rem .6rem; }
+.game-phase-discussao .instruction-box p[role="status"] { font-size: 16px; line-height: 1.2; }
+.game-phase-discussao .discussion-panel { padding: .4rem .55rem; gap: .35rem; }
+.game-phase-discussao .discussion-panel-person .character-face {
+  width: 42px !important; height: 42px !important;
+}
+.game-phase-discussao .area-right .front-cta-panel { padding: 9px 12px 11px; }
+.game-phase-discussao .area-right .front-cta-title { font-size: 20px; }
+.game-phase-discussao .area-right .front-cta-hint { display: none; }
+.game-phase-discussao .area-right .front-cta-btns { margin-top: 8px; }
+.game-phase-discussao .area-right .front-cta-btn { min-height: 48px; font-size: 17px; padding: 8px 10px; }
+.game-phase-discussao .area-right { gap: 4px; }
+.game-phase-discussao .game-topbar { padding: 0; }
+.game-phase-discussao .instruction-box { padding: .25rem .55rem; }
+.game-phase-discussao .instruction-box p[role="status"] { font-size: 15px; }
+.game-phase-discussao .discussion-panel { padding: .3rem .5rem; }
+.game-phase-discussao .discussion-panel-person .character-face {
+  width: 36px !important; height: 36px !important;
+}
+.game-phase-discussao .discussion-panel-name { font-size: 14px; line-height: 1.1; }
+.game-phase-discussao .area-right .front-cta-panel { padding: 7px 10px 9px; }
+.game-phase-discussao .area-right .front-cta-title { font-size: 18px; }
+.game-phase-discussao .area-right .front-cta-btns { margin-top: 6px; }
+.game-phase-discussao .area-right .front-cta-btn { min-height: 44px; font-size: 16px; padding: 6px 10px; }
