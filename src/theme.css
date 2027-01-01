@@ -5887,3 +5887,11 @@ div:has(> main .secret-notice) .intervene-float { top: 252px; }
 .discussion-scene { z-index: 85; }
 .discussion-panel { font-size: 16px; }
 .discussion-panel-faces > span { padding: .3rem .6rem .3rem .3rem; }
+
+/* Pista desbloqueada: a arte grande aparece inteira na cena dos
+   dados, sem rolar a tela (reteste oficial 1t não capturou). */
+.dice-scene-proof-unlocked .dice-scene-inner { gap: 10px; padding-top: 4px; padding-bottom: 4px; }
+.stage .dice-scene-proof-unlocked .proof-unlocked { max-width: 780px; padding: 14px 30px 18px; }
+.dice-scene-proof-unlocked .proof-art-img { width: min(560px, 88%); margin-top: .3rem; }
+.stage .dice-scene-proof-unlocked .proof-unlocked h3 { font-size: 38px; }
+.stage .dice-scene-proof-unlocked .proof-unlocked p { font-size: 22px; }

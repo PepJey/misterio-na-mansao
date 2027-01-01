@@ -1,4 +1,4 @@
-import { audioClips, voiceClips } from "./assets";
+import { audioClips, voiceClips, diceSound } from "./assets";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type S = any;
@@ -280,13 +280,28 @@ function diceContext(): AudioContext | null {
     return diceAudioCtx;
   } catch { return null; }
 }
-// O navegador só libera WebAudio num gesto de verdade: o primeiro
-// toque/clique/tecla cria e retoma o contexto. Sem isso, o barulho
-// dos dados era agendado num contexto suspenso e não saía som
-// nenhum nas rolagens dos robôs (teste oficial 1s).
+// O navegador só libera áudio num gesto de verdade: o primeiro
+// toque/clique/tecla destrava o elemento do barulho dos dados
+// (toca mudo e pausa) e retoma o contexto WebAudio de reserva.
+let diceElement: HTMLAudioElement | null = null;
+function diceAudioElement(): HTMLAudioElement | null {
+  if (!diceSound || typeof Audio === "undefined") return null;
+  if (!diceElement) {
+    diceElement = new Audio(diceSound);
+    diceElement.preload = "auto";
+  }
+  return diceElement;
+}
 export function unlockDiceAudio() {
   const ctx = diceContext();
   if (ctx && ctx.state === "suspended") void ctx.resume().catch(() => {});
+  const el = diceAudioElement();
+  if (el && el.paused && el.currentTime === 0) {
+    el.volume = 0;
+    void el.play().then(() => {
+      el.pause(); el.currentTime = 0; el.volume = 1;
+    }).catch(() => { el.volume = 1; });
+  }
 }
 export function playDiceSound(seq?: number) {
   // A mesma rolagem pode ser avisada pelo estado e pela cena dos
@@ -295,6 +310,30 @@ export function playDiceSound(seq?: number) {
     if (seq === lastDiceSoundSeq) return;
     lastDiceSoundSeq = seq;
   }
+  // Barulho de dados como ARQUIVO de áudio, igual à narração que
+  // foi ouvida no teste oficial 1t — o som gerado por WebAudio
+  // não saiu em nenhuma rolagem. Toca na hora, fora da fila de
+  // falas, e abaixa a narração por um instante para o dado não
+  // ser engolido por ela. Se o arquivo falhar, cai para o som
+  // gerado de reserva.
+  const el = diceAudioElement();
+  if (el) {
+    try {
+      const narration = current;
+      const prevVolume = narration ? narration.volume : 1;
+      if (narration) narration.volume = Math.min(prevVolume, 0.3);
+      const restore = () => { if (narration) narration.volume = prevVolume; };
+      el.pause(); el.currentTime = 0; el.volume = 1;
+      el.onended = restore;
+      void el.play().then(() => {
+        setTimeout(restore, 1700);
+      }).catch(() => { restore(); playDiceSynth(); });
+      return;
+    } catch { /* cai para o som gerado */ }
+  }
+  playDiceSynth();
+}
+function playDiceSynth() {
   const ctx = diceContext();
   if (!ctx) return;
   const schedule = () => {

@@ -155,4 +155,7 @@ export const voiceClips: Record<string, string> = {
   "narrador-tirou": get("voice:narrador-tirou"),
 };
 export const proofArt: Record<string, string> = { objeto: get("pista:objeto"), pegada: get("pista:pegada"), anotacao: get("pista:anotacao"), testemunha: get("pista:testemunha"), dna: get("pista:dna"), fragmento: get("pista:fragmento"), chave: get("pista:chave"), item: get("pista:item"), pista_falsa: get("pista:pista_falsa") };
+// Barulho dos dados rolando na mesa (arquivo de verdade, tocado
+// como a narração — WebAudio não foi ouvido no teste oficial 1t).
+export const diceSound: string = get("dadosRolando");
 export const finalArt = { escapou: get("final:escapou"), preso: get("final:preso"), retrovisor: get("final:retrovisor"), historia: get("final:historia") };

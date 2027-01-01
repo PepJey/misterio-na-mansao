@@ -1671,7 +1671,7 @@ function DiceOverlay({ dice, onClose, onExit, audioOn = true }: { dice: S; onClo
     // movimento é curto: mostra, fecha e o peão anda na tela.
     const spinMs = dice.kind === "movimento" ? 900 : 1100;
     const winnerMs = dice.kind === "movimento" ? 1750 : dice.kind === "confronto" ? 2200 : 2550;
-    const closeMs = dice.kind === "pista" ? 8000
+    const closeMs = dice.kind === "pista" ? 11000
       : dice.kind === "movimento" ? 4800
       : dice.kind === "interrogacao" ? 7500
       : dice.kind === "confronto" ? 6000 : 8000;
@@ -1691,7 +1691,7 @@ function DiceOverlay({ dice, onClose, onExit, audioOn = true }: { dice: S; onClo
     ? interrogationHit(dice.rolls[0].value, dice.rolls[1].value)
     : !!dice.hit;
   return (
-    <div className={`dice-scene dice-scene-${dice.kind} fixed inset-0 z-40 flex flex-col px-5 pt-3`} role="dialog" aria-label={stage === "jogando" ? `Dados girando: ${dice.label}` : `Dados: ${dice.label}. ${dice.text}`}>
+    <div className={`dice-scene dice-scene-${dice.kind}${proof?.unlocked && proof?.name ? " dice-scene-proof-unlocked" : ""} fixed inset-0 z-40 flex flex-col px-5 pt-3`} role="dialog" aria-label={stage === "jogando" ? `Dados girando: ${dice.label}` : `Dados: ${dice.label}. ${dice.text}${proof?.unlocked && proof?.name ? `. Pista desbloqueada: ${proof.name}` : ""}`}>
       <p className="shrink-0 text-center font-display text-base font-black tracking-[.3em] text-[var(--accent)]">
         🎲 <AnimatedTitle text={String(dice.label).toUpperCase()} />
       </p>
@@ -1709,7 +1709,7 @@ function DiceOverlay({ dice, onClose, onExit, audioOn = true }: { dice: S; onClo
                   aria-hidden={gone}>
                   <Die value={stage === "jogando" ? (faces[i] ?? r.value) : r.value}
                     rolling={stage === "jogando"}
-                    size={big ? 196 : dice.rolls.length > 3 ? 100 : 144} />
+                    size={proof?.unlocked && proof?.name ? (big ? 104 : 88) : big ? 196 : dice.rolls.length > 3 ? 100 : 144} />
                   <span className={`dice-roll-name text-center leading-tight text-[#efe3c8] ${big ? "dice-roll-name-big font-display font-black" : ""}`}>
                     {r.name}{stage === "jogando" ? "…" : `: ${r.value}`}
                   </span>
