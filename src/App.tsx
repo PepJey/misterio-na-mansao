@@ -3262,7 +3262,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                 cima, personagem redondo + provas + minhas cartas
                 embaixo do mapa, carta inteira com setas à direita
                 embaixo. */}
-            <div className={`game-grid ${st.phase === "interrogacao" ? "game-grid-interrogating" : tvMode && !(st.phase === "turnos" && st.turnStep === "destino" && myTurn) ? "game-grid-tv" : ""}`}>
+            <div className={`game-grid game-phase-${st.phase} ${st.phase === "interrogacao" ? "game-grid-interrogating" : tvMode && !(st.phase === "turnos" && st.turnStep === "destino" && myTurn) ? "game-grid-tv" : ""}`}>
               <div data-lb={st.phase === "interrogacao" ? undefined : "partida:board"} className="area-board">
                 {st.phase === "interrogacao" && (
                   <InterrogationScene st={st} doAct={doAct} busy={busy} myTurn={myTurn}
