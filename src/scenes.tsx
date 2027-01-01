@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { characterImg } from "./characters";
 import { personalityLineFor } from "./engine";
 import { votacaoImg as votacaoFundo } from "./assets";
-// Limites dos campos do bate-papo (mesmos do servidor do Space).
+// Limites dos campos da tela (iguais aos do servidor).
 const FIELDS = {
   act: { text: { maxLength: 400 }, reason: { maxLength: 280 } },
   spectatorChat: { name: { maxLength: 24, required: true }, text: { maxLength: 400, required: true } },
@@ -10,6 +10,10 @@ const FIELDS = {
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type S = any;
+// Gênero na tela: nome de robô manda; gente segue a personalidade.
+const FEMALE_BOT_NAMES = new Set(["Helena", "Camila", "Marina", "Lívia"]);
+const adjS = (name: string | null | undefined, personality: string | null | undefined, masc: string, fem: string) =>
+  (FEMALE_BOT_NAMES.has(String(name ?? "")) || String(personality ?? "").startsWith("A ") ? fem : masc);
 
 // ================================================================
 // Cenas do jogo (Yuri): títulos grandes animados com a tela
@@ -119,7 +123,7 @@ export function SceneOverlay({ scene, onClose }: S) {
     const dupla = cards.length > 1;
     return (
       <div className="card-scene fixed inset-0 z-40" role="dialog" aria-modal="true"
-        aria-label={`${scene.title}. ${scene.subtitle}. ${cards.map((c: S) => `${c.byName} usou ${c.name}${c.targetName ? ` em ${c.targetName}` : " sem jogador alvo"}${c.target2Name ? ` e em ${c.target2Name}` : ""}. ${c.text}`).join(" ")}`}>
+        aria-label={`${scene.title}. ${scene.subtitle}. ${cards.map((c: S) => `${c.byName} usou ${c.name}${c.targetRoomName ? ` para ${c.targetRoomName}` : c.targetName ? ` em ${c.targetName}` : " sem jogador alvo"}${c.target2Name ? ` e em ${c.target2Name}` : ""}. ${c.text}`).join(" ")}`}>
         <div className="card-scene-center">
           <p data-lb="cena:titulo" className="scene-cards-kicker font-display text-sm font-black tracking-[.3em] text-[var(--accent)]">
             {scene.kind === "rebate" ? "⚔️ REBATE — AS DUAS LADO A LADO"
@@ -143,9 +147,11 @@ export function SceneOverlay({ scene, onClose }: S) {
                   </p>
                   <h2 className="card-scene-name">{c.name}</h2>
                   <p className="card-scene-target">
-                    {c.targetName
-                      ? <>🎯 em <strong>{c.targetName}</strong>{c.target2Name ? <> e em <strong>{c.target2Name}</strong></> : null}</>
-                      : "🎯 sem jogador alvo"}
+                    {c.targetRoomName
+                      ? <>🚪 cômodo escolhido: <strong>{c.targetRoomName}</strong></>
+                      : c.targetName
+                        ? <>🎯 em <strong>{c.targetName}</strong>{c.target2Name ? <> e em <strong>{c.target2Name}</strong></> : null}</>
+                        : "🎯 sem jogador alvo"}
                   </p>
                   <div className={`card-scene-explain ${stage === "carta" ? "is-waiting" : "is-shown"}`}
                     aria-hidden={stage === "carta"}>
@@ -819,7 +825,10 @@ export function ChatTabs({ st, mode, busy, onSendPlayer, onSendSpectator }: S) {
                     )}
                     {m.outcome && <p className="story-outcome"><strong>Resultado:</strong> {m.outcome}</p>}
                     {m.prompt && <p className="story-prompt">🎭 {m.prompt}</p>}
-                    {mode === "player" && (
+                    {mode === "player" && me?.silenced && (
+                      <p className="story-silenced" role="status">🤐 Silêncio Forçado: você não reage nem fala nesta rodada. “Prefiro ficar em silêncio.”</p>
+                    )}
+                    {mode === "player" && !me?.silenced && (
                       <div className="story-actions">
                         <button type="button" onClick={() => interpret(m)}
                           aria-label={`Interpretar a cena ${m.sceneNo}: ${m.title}`}
@@ -866,7 +875,10 @@ export function ChatTabs({ st, mode, busy, onSendPlayer, onSendSpectator }: S) {
         )}
         <div ref={endRef} />
       </div>
-      {tab === "jogadores" && mode === "player" && (
+      {tab === "jogadores" && mode === "player" && me?.silenced && (
+        <p className="story-silenced mt-3" role="status">🤐 Silêncio Forçado: sem falar na mesa nesta rodada. “Prefiro ficar em silêncio.”</p>
+      )}
+      {tab === "jogadores" && mode === "player" && !me?.silenced && (
         <div className="mt-3">
           {replyTo && (
             <div className="chat-replying" role="status">
@@ -1006,8 +1018,9 @@ export function VotingScene({ st, me, doAct, busy, tv, embedded, onClose }: S) {
                   {isLowest && <span className="voting-suspect-risk">⚠️ menor ⭐</span>}
                 </span>
                 <span className="voting-suspect-plate">
+                  <span className="voting-suspect-rank">{suspects.filter((x: S) => x.cred > p.cred).length + 1}º no ranking</span>
                   <strong style={{ color: p.color }}>{p.name}</strong>
-                  <small>{p.personality ?? ""}{p.jailed ? " · ⛓ preso" : ""}{p.silenced ? " · 🤐 silêncio" : ""}</small>
+                  <small>{p.personality ?? ""}{p.jailed ? ` · ⛓ ${adjS(p.name, p.personality, "preso", "presa")}` : ""}{p.silenced ? " · 🤐 silêncio" : ""}</small>
                   <span className="voting-suspect-cred">⭐ {p.cred}</span>
                 </span>
               </button>

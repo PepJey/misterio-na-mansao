@@ -465,29 +465,49 @@ function reachableTiles(st: S, fromTile: number, steps: number): number[] {
   return [...tilePaths(st, fromTile, steps).keys()];
 }
 function tilePaths(st: S, fromTile: number, steps: number): Map<number, number[]> {
-  // Casas = dado (Yuri): tirou 5, anda exatamente 5 casas — nem
-  // menos, nem mais. O caminho pode passar de novo por uma casa
-  // (ida e volta conta), mas o destino fica a exatamente `steps`
-  // passos da casa de partida.
+  // Peão um sentido só (Yuri, 01/01): tirou 6, anda 6 casas
+  // seguindo o caminho — não avança 3 e volta 3, não passa pela
+  // mesma casa duas vezes na mesma jogada. Pode virar esquina se
+  // o caminho virar, mas sem voltar para trás. A tela mostra só
+  // o número final do dado nas casas onde ele pode parar.
   const tiles = tilesFor(st);
   const byCell = new Map(tiles.filter((t) => !t.off).map((t) => [`${t.c},${t.r}`, t.id]));
   const start = tiles[fromTile];
-  if (!start || start.off) return new Map();
-  let frontier = new Map<number, number[]>([[fromTile, [fromTile]]]);
-  for (let i = 0; i < steps; i++) {
-    const next = new Map<number, number[]>();
-    for (const [t, path] of frontier) {
-      const cell = tiles[t];
-      if (!cell) continue;
-      for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const n = byCell.get(`${cell.c + (dc ?? 0)},${cell.r + (dr ?? 0)}`);
-        if (n !== undefined && !next.has(n)) next.set(n, [...path, n]);
-      }
+  const out = new Map<number, number[]>();
+  if (!start || start.off) return out;
+  if (steps <= 0) { out.set(fromTile, [fromTile]); return out; }
+  const bestTurns = new Map<number, number>();
+  const seen = new Set<number>([fromTile]);
+  const path = [fromTile];
+  const turnsOf = (candidate: number[]) => {
+    let turns = 0;
+    for (let i = 2; i < candidate.length; i++) {
+      const a = tiles[candidate[i - 2] as number], b = tiles[candidate[i - 1] as number], c = tiles[candidate[i] as number];
+      if (a && b && c && (b.c - a.c !== c.c - b.c || b.r - a.r !== c.r - b.r)) turns += 1;
     }
-    frontier = next;
-    if (!frontier.size) break;
-  }
-  return frontier;
+    return turns;
+  };
+  const walk = (tile: number, left: number) => {
+    if (left === 0) {
+      const turns = turnsOf(path);
+      if (!out.has(tile) || turns < (bestTurns.get(tile) ?? 99)) {
+        out.set(tile, [...path]);
+        bestTurns.set(tile, turns);
+      }
+      return;
+    }
+    const cell = tiles[tile];
+    if (!cell) return;
+    for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const next = byCell.get(`${cell.c + (dc ?? 0)},${cell.r + (dr ?? 0)}`);
+      if (next === undefined || seen.has(next)) continue;
+      seen.add(next); path.push(next);
+      walk(next, left - 1);
+      path.pop(); seen.delete(next);
+    }
+  };
+  walk(fromTile, steps);
+  return out;
 }
 function tilesInRoom(st: S, room: number): Tile[] {
   return tilesFor(st).filter((t) => t.room === room && !t.off);
@@ -511,11 +531,11 @@ const randomRoom = (st: S) => {
 };
 
 // ---------------------------------------------------------------- cards
-type CardDef = { name: string; text: string; kind: "acao" | "acao-resposta"; role?: string; target?: "outro" | "dois" | "suspeito"; copies: number };
+type CardDef = { name: string; text: string; kind: "acao" | "acao-resposta"; role?: string; target?: "outro" | "dois" | "suspeito" | "comodo"; copies: number };
 const ACTION_CARDS: Record<string, CardDef> = {
   falsa_acusacao: { name: "Falsa Acusação", text: "Ganhe +1 de credibilidade agora e perca 1 ao final da rodada.", kind: "acao", copies: 2 },
   evidencia_clara: { name: "Evidência Clara", text: "Ganhe +3 de credibilidade e o jogador apontado perde 2.", kind: "acao-resposta", target: "outro", copies: 1 },
-  manipulacao: { name: "Manipulação", text: "Você não ganha nem perde credibilidade nesta rodada.", kind: "acao-resposta", copies: 1 },
+  manipulacao: { name: "Manipulação", text: "Você não ganha nem perde credibilidade nesta rodada, incluindo a investigação com o Detetive, até ela acabar.", kind: "acao-resposta", copies: 1 },
   substituicao: { name: "Substituição", text: "Troque de lugar (cômodo) com outro jogador.", kind: "acao", target: "outro", copies: 1 },
   fuga: { name: "Fuga Estratégica", text: "Carta de Ação: escape da situação e cancele silêncio e bloqueio sobre você. A fuga entra na história como cena de distração.", kind: "acao-resposta", copies: 3 },
   pistas_falsas: { name: "Pistas Falsas", text: "Plante pistas falsas: você perde 2 de credibilidade depois que a rodada acabar.", kind: "acao", copies: 2 },
@@ -533,10 +553,11 @@ const ACTION_CARDS: Record<string, CardDef> = {
   troca_discreta: { name: "Troca Discreta", text: "Troque uma carta da sua mão com uma carta aleatória de outro jogador, sem ninguém ver.", kind: "acao", target: "outro", copies: 1 },
   duvida_fatal: { name: "Dúvida Fatal", text: "Escolha dois jogadores e troque a credibilidade deles.", kind: "acao", target: "dois", copies: 1 },
   efeito_domino: { name: "Efeito Dominó", text: "Maior credibilidade perde 1; menor credibilidade ganha 1.", kind: "acao", copies: 1 },
-  forjar_prova: { name: "Forjar Prova", text: "Invente uma pista falsa: uma prova nova aparece escondida num cômodo (não conta para encerrar o jogo).", kind: "acao", copies: 1 },
+  forjar_prova: { name: "Forjar Prova", text: "Carta curinga de Ação: pegue uma carta escrita “Pista Falsa” e adicione ao cômodo escolhido. Quem achar pode entregar ao Detetive — ele examina e descobre quem forjou. Não conta para encerrar o jogo.", kind: "acao", target: "comodo", copies: 1 },
+  passagem_secreta: { name: "Passagem Secreta", text: "Ache uma passagem secreta e apareça em qualquer cômodo da mansão. A cena entra na história.", kind: "acao-resposta", target: "comodo", copies: 3 },
   descoberta_tardia: { name: "Descoberta Tardia", text: "Pegue uma prova escondida de um cômodo sorteado, se houver.", kind: "acao", copies: 1 },
-  confissao: { name: "Confissão Suspeita", text: "Obrigüe o Detetive a interrogá-lo na próxima rodada. Ganhe +1 de credibilidade.", kind: "acao", copies: 1 },
-  falso_testemunho: { name: "Falso Testemunho", text: "O próximo jogador a ser interrogado perde 2 de credibilidade automaticamente.", kind: "acao-resposta", copies: 1 },
+  confissao: { name: "Confissão Suspeita", text: "Force o Detetive a fazer sua interrogação na próxima rodada. Ganhe +1 de credibilidade.", kind: "acao", copies: 1 },
+  falso_testemunho: { name: "Falso Testemunho", text: "A próxima pessoa interrogada perde 2 de credibilidade automaticamente.", kind: "acao-resposta", copies: 1 },
   desvio: { name: "Desvio de Atenção", text: "Só Cúmplice: o Detetive interroga outro jogador em vez do alvo; um jogador à sua escolha perde 1.", kind: "acao-resposta", role: "cumplice", target: "outro", copies: 1 },
   destruicao: { name: "Destruição de Pista", text: "Só Cúmplice: remova uma prova revelada/entregue do jogo.", kind: "acao-resposta", role: "cumplice", copies: 1 },
   troca_identidade: { name: "Troca de Identidade", text: "Só Cúmplice: na votação final, o Assassino troca de lugar com outro jogador. Ganhe +2 de credibilidade agora.", kind: "acao", role: "cumplice", copies: 1 },
@@ -554,9 +575,9 @@ const EVENT_CARDS: Record<string, { name: string; text: string }> = {
   nova_testemunha: { name: "Nova Testemunha", text: "O jogador de menor credibilidade ganha uma prova extra (não conta para encerrar)." },
   voto_confianca: { name: "Voto de Confiança", text: "O jogador de maior credibilidade pega uma carta de Ação de outro jogador." },
   panico_geral: { name: "Pânico Geral", text: "Jogadores podem trocar provas secretamente: as provas carregadas são embaralhadas entre quem carrega." },
-  investigacao_avancada: { name: "Investigação Avançada", text: "Na próxima interrogação, o Detetive puxa uma carta extra do baralho embaralhado para o mesmo interrogado." },
+  investigacao_avancada: { name: "Investigação Avançada", text: "Na próxima interrogação, o Detetive puxa uma carta extra do baralho embaralhado para a mesma pessoa." },
   rumores: { name: "Rumores Espalhados", text: "Todos ganham ou perdem 1 de credibilidade, no sorteio." },
-  porta_trancada: { name: "Porta Trancada", text: "Quem estiver num cômodo sorteado fica preso nele por uma rodada." },
+  porta_trancada: { name: "Porta Trancada", text: "Quem estiver num cômodo sorteado fica em prisão nele por uma rodada." },
   mudanca_entrevista: { name: "Mudança de Ordem na Entrevista", text: "A ordem dos interrogatórios inverte e o sentido do jogo muda." },
   bloqueio: { name: "Bloqueio Temporário", text: "Um jogador sorteado fica uma rodada sem jogar (mas pode usar Resposta)." },
   reviravolta_investigacao: { name: "Reviravolta na Investigação", text: "Se quem puxou tem a maior credibilidade, todos revelam uma carta; se tem menos, troca uma carta com alguém." },
@@ -582,13 +603,13 @@ const DETECTIVE_CARDS: Record<string, { name: string; text: string }> = {
   teste_confianca: { name: "Teste de Confiança", text: "Troque uma carta da sua mão por uma de outro jogador, sem olhar." },
   investigacao_reaberta: { name: "Investigação Reaberta", text: "Force um jogador a trocar uma carta com o baralho de Ação." },
   verdade_consequencia: { name: "Verdade ou Consequência", text: "Pergunte sobre o caso: quem recusar perde a próxima rodada. O alvo perde 1 de credibilidade ou responde." },
-  prova_irrefutavel: { name: "Prova Irrefutável", text: "Revele uma carta sua e descarte outra da mão. O interrogado ganha +1 de credibilidade." },
+  prova_irrefutavel: { name: "Prova Irrefutável", text: "Revele uma carta sua e descarte outra da mão. A pessoa interrogada ganha +1 de credibilidade." },
 };
 // Interrogation questions: the Detective looks the suspect in the eye
 // and asks, out loud, one by one. {nome} {personalidade} {comodo}
 // {crime} are filled per interrogated player.
 const DETECTIVE_QUESTIONS = [
-  "{nome}, onde você estava quando o crime aconteceu em {crime}? Olhe nos meus olhos e responda.",
+  "{nome}, onde você estava quando o crime aconteceu em {crime}? Responda.",
   "O que você estava fazendo em {comodo}, {nome}? E não me venha com história ensaiada.",
   "{nome}, quem você viu perto de {crime} naquela noite?",
   "Se você é inocente, {nome}, por que a sua credibilidade está onde está?",
@@ -608,7 +629,9 @@ const PROOF_DEFS: Record<string, { name: string; req: string; test: (d: number) 
   fragmento: { name: "Fragmento de Roupas", req: "tirar 2 ou mais (2+)", test: (d) => d >= 2 },
   chave: { name: "Chave de um Cômodo", req: "tirar mais que 3 (+3)", test: (d) => d > 3 },
   item: { name: "Item Fora do Lugar", req: "tirar menos que 4 (−4)", test: (d) => d < 4 },
+  pista_falsa: { name: "Pista Falsa", req: "tirar 2 ou mais (2+)", test: (d) => d >= 2 },
 };
+const REAL_PROOF_DEFS = Object.keys(PROOF_DEFS).filter((def) => def !== "pista_falsa");
 // Personality cards (RPG interpretation only — they never reveal the
 // secret role). Each suspect is dealt one at match start, no repeats;
 // the credibility cartela sits next to this card, per Yuri's rules.
@@ -880,7 +903,7 @@ const INTERVENTION_PHRASE_BY_CARD: Record<string, number> = {
   troca_identidade: 1, manipulacao: 1, efeito_domino: 1, duvida_fatal: 1,
   silencio: 2, falso_testemunho: 2, mudanca_ordem: 2, ultima_reviravolta: 2,
   fuga: 3, substituicao: 3, troca_lugares: 3, escolha_dupla: 3, troca_discreta: 3,
-  roubo_pista: 4, esconder_pista: 4, destruicao: 4, forjar_prova: 4,
+  roubo_pista: 4, esconder_pista: 4, destruicao: 4, forjar_prova: 4, passagem_secreta: 3,
   descoberta_tardia: 4, pistas_falsas: 4,
 };
 export function interventionPhraseFor(def: string, seed = 0): string {
@@ -971,7 +994,8 @@ const CARD_STORY_BEATS: Record<string, string> = {
   troca_discreta: "Mãos se cruzaram por baixo da mesa entre {actor} e {target}. Ninguém viu o quê.",
   duvida_fatal: "{actor} trocou o destino de {target} e {target2} com uma única carta cruel.",
   efeito_domino: "A primeira peça caiu, e a credibilidade da mesa desabou em dominó.",
-  forjar_prova: "Uma pista nova apareceu na mansão… mas quem garante que ela nasceu da verdade?",
+  forjar_prova: "{actor} plantou uma carta escrita “Pista Falsa” em {room}, como se fosse uma pista de verdade esperando ser achada.",
+  passagem_secreta: "Atrás de um painel, {actor} achou uma passagem secreta e surgiu em {room}, sem cruzar o corredor.",
   descoberta_tardia: "{actor} voltou de um canto esquecido carregando algo que a mansão tentou esconder.",
   confissao: "{actor} pediu para sentar diante do Detetive, como quem desafia a própria culpa.",
   falso_testemunho: "Alguém plantou uma mentira esperando o próximo interrogado cair nela.",
@@ -1207,7 +1231,7 @@ export function detectiveQuestion(st: S, target: S): string {
     "A Herdeira Rebelde": "Rebeldia não é álibi. Responda.",
     "O Sobrinho Ambicioso": "Ambição eu conheço. Quero saber até onde a sua foi.",
   };
-  return `${question} ${pressure[canonical] ?? "Olhe nos meus olhos e responda."}`;
+  return `${question} ${pressure[canonical] ?? "Responda sem rodeio."}`;
 }
 // Quem senta para a investigação/interrogação nesta rodada: todos
 // os suspeitos, um por um — INCLUSIVE quem está preso (Yuri: preso
@@ -1241,14 +1265,34 @@ function ensureInterrogationState(st: S) {
         .map((id: string) => st.players.find((x: S) => x.id === id))
         .filter((x: S) => x?.jailed).map((x: S) => x.name);
       if (jailedNames.length)
-        log(st, `⛓️ ${jailedNames.join(", ")} está em prisão, mas senta para a investigação com o Detetive nesta rodada — quem está em prisão também é interrogado.`, "event");
+        log(st, `⛓️ ${jailedNames.join(", ")} está em prisão, mas senta para a investigação com o Detetive nesta rodada — também senta diante do Detetive.`, "event");
     }
   }
 }
 function newProof(st: S, def: string, room: number, original: boolean, behindDoor?: string) {
-  const proof = { id: uid(), def, room, status: "hidden", holder: null, behindDoor: behindDoor ?? null, found: false, original, deliveredOnce: false };
+  const proof = { id: uid(), def, room, status: "hidden", holder: null, behindDoor: behindDoor ?? null, found: false, original, deliveredOnce: false,
+    // Origem da pista (Yuri, 01/01): cada pista guarda de quem
+    // veio. Achou no cômodo/evento = só entrega. Roubou, ganhou
+    // no confronto ou trocou = veio daquela pessoa e só ela pode
+    // ser incriminada na entrega. Forjada = Pista Falsa.
+    originType: "comodo", acquiredFromId: null, acquiredFromName: null,
+    forgedById: null, forgedByName: null, fake: def === "pista_falsa" };
   st.proofs.push(proof);
   return proof;
+}
+function carryProof(pr: S, holder: S, originType: string, fromPlayer: S = null) {
+  if (!pr || !holder) return;
+  pr.status = "carried"; pr.holder = holder.id; pr.room = null; pr.found = true;
+  pr.originType = originType;
+  pr.acquiredFromId = fromPlayer && fromPlayer.id !== holder.id ? fromPlayer.id : null;
+  pr.acquiredFromName = pr.acquiredFromId ? fromPlayer.name : null;
+  pr.fake = pr.def === "pista_falsa";
+}
+function hideProof(pr: S, room: number) {
+  if (!pr) return;
+  pr.status = "hidden"; pr.holder = null; pr.room = room; pr.behindDoor = null;
+  pr.originType = pr.fake || pr.def === "pista_falsa" ? "forjada" : "comodo";
+  pr.acquiredFromId = null; pr.acquiredFromName = null;
 }
 
 // ---------------------------------------------------------------- setup
@@ -1282,6 +1326,7 @@ export function makePlayer(name: string, bot: boolean, host = false) {
     silencedUntil: -1, blockedRound: -1, lockedRound: -1, noActionRound: -1,
     frozenRound: -1, visitedCrime: false, usedAction: false, usedResponse: false,
     interrogateNext: false, initialRoll: null,
+    online: true, lastSeenAt: Date.now(), leftAt: null,
   };
 }
 export function startMatch(st: S) {
@@ -1345,7 +1390,7 @@ export function startMatch(st: S) {
   // proofs: players-1, one per room, livre dentro do cômodo
   // (Yuri: sem porta como barreira — só os quadrados de dentro)
   st.proofs = [];
-  const proofDefs = shuffle(Object.keys(PROOF_DEFS));
+  const proofDefs = shuffle([...REAL_PROOF_DEFS]);
   const roomsForProofs = shuffle(playableRooms(st)).slice(0, n - 1);
   roomsForProofs.forEach((room: number, i: number) => {
     newProof(st, proofDefs[i % proofDefs.length] as string, room, true);
@@ -1392,7 +1437,7 @@ export function startMatch(st: S) {
     target: starter ? storyPerson(starter, personalityLine(st, starter, "confronto")) : null,
     prompt: "Apresente seu personagem na mesa: quem é você nesta mansão — e em quem você já desconfia?",
   });
-  log(st, `🎴 Baralho do Detetive embaralhado: ${st.detectiveDeck.length} cartas viradas para baixo. Na interrogação, para cada jogador interrogado, o Detetive puxa uma carta do topo — sem escolher.`);
+  log(st, `🎴 Baralho do Detetive embaralhado: ${st.detectiveDeck.length} cartas viradas para baixo. Na interrogação, para cada pessoa, o Detetive puxa uma carta do topo — sem escolher.`);
   setDice(st, "Dados da mesa", suspects(st).map((p: S) => ({ name: p.name, value: p.initialRoll ?? 0 })),
     `${starter?.name} tirou o maior dado e começa a rodada.`, { kind: "inicio", winnerName: starter?.name });
   st.phase = "direcao";
@@ -1515,13 +1560,114 @@ function ackActor(st: S) {
 function canVote(st: S, p: S) {
   return st.round > (p.silencedUntil ?? -1) && p.id !== suspendedId(st);
 }
+// Presença + relógio da vez (Yuri, 01/01): sair/fechar fecha a
+// presença na sala; quem demorar mais de 2 minutos na vez perde
+// a vez (a tela avisa faltando 30 segundos). O anfitrião/servidor
+// fiscaliza mesmo se o jogador saiu — nunca trava esperando.
+export const TURN_LIMIT_MS = 120000;
+export function markPresence(_st: S, p: S, online: boolean) {
+  if (!p || p.bot) return;
+  p.online = online;
+  p.lastSeenAt = Date.now();
+  p.leftAt = online ? null : Date.now();
+}
+function turnActor(st: S): S | null {
+  if (!st || st.phase === "lobby" || st.phase === "fim") return null;
+  if (st.interveneHold) return playerById(st, st.interveneHold.byId) ?? null;
+  if (st.rebate) return playerById(st, st.rebate.toId) ?? null;
+  if (st.intervention?.waitingIds?.length) {
+    const waiting = st.intervention.waitingIds
+      .map((id: string) => playerById(st, id)).filter(Boolean);
+    return waiting.find((x: S) => !x.bot) ?? waiting[0] ?? null;
+  }
+  return currentActor(st);
+}
+function turnActorKey(st: S, actor: S | null): string | null {
+  if (!actor || actor.bot) return null;
+  return [st.phase, st.round, st.turnIndex, st.turnStep ?? "", actor.id,
+    st.discussionQueue?.[0] ?? "", st.discardQueue?.[0] ?? "",
+    st.interrogation?.targetId ?? "", st.interrogation?.step ?? "",
+    st.eventDrawn ? 1 : 0, st.voteEvent?.step ?? "", st.voteEvent?.deciderId ?? "",
+    Object.keys(st.votes ?? {}).length, st.rebate?.toId ?? "",
+    st.interveneHold?.byId ?? "", (st.intervention?.waitingIds ?? []).join(","),
+  ].join("|");
+}
+export function refreshTurnClock(st: S, now = Date.now()): boolean {
+  const actor = turnActor(st);
+  const key = turnActorKey(st, actor);
+  if (!key) {
+    const changed = !!st.turnDeadlineAt || !!st.turnActorKey;
+    st.turnDeadlineAt = null; st.turnActorKey = null; st.turnActorId = null;
+    return changed;
+  }
+  if (st.turnActorKey !== key || !st.turnDeadlineAt) {
+    st.turnActorKey = key;
+    st.turnActorId = actor.id;
+    st.turnDeadlineAt = now + TURN_LIMIT_MS;
+    return true;
+  }
+  st.turnActorId = actor.id;
+  return false;
+}
+export function enforceTurnTimeout(st: S, now = Date.now()): boolean {
+  if (!st || st._timeoutApplying) return false;
+  const actor = turnActor(st);
+  const key = turnActorKey(st, actor);
+  if (!key || !actor) { refreshTurnClock(st, now); return false; }
+  if (st.turnActorKey !== key || !st.turnDeadlineAt) { refreshTurnClock(st, now); return false; }
+  if (now < st.turnDeadlineAt) return false;
+  st._timeoutApplying = true;
+  try {
+    log(st, `⏰ Tempo esgotado para ${actor.name}: passaram 2 minutos e a vez passou.`, "bad");
+    if (st.interveneHold?.byId === actor.id) doAct(st, actor, "cancelIntervene", {});
+    else if (st.rebate?.toId === actor.id) doAct(st, actor, "passRebate", {});
+    else if (st.intervention?.waitingIds?.includes(actor.id)) doAct(st, actor, "passIntervention", {});
+    else if (st.phase === "direcao") doAct(st, actor, "direction", { direction: 1 });
+    else if (st.phase === "evento") doAct(st, actor, st.eventDrawn ? "ackEvent" : "drawEvent", {});
+    else if (st.phase === "turnos") {
+      clearEncounter(st); st.pendingEntry = false;
+      advanceTurn(st);
+    } else if (st.phase === "discussao") doAct(st, actor, "passDiscussion", {});
+    else if (st.phase === "descarte") {
+      const card = actor.hand.find((c: S) => c.def !== "cumplice");
+      if (card) doAct(st, actor, "discard", { uid: card.uid });
+      else {
+        st.discardQueue = st.discardQueue.filter((id: string) => id !== actor.id);
+        if (!st.discardQueue.length) finishRound(st);
+      }
+    } else if (st.phase === "interrogacao") {
+      if (!st.interrogation) {
+        ensureInterrogationState(st);
+        const targetId = st.interrogationQueue?.[0];
+        if (targetId) doAct(st, actor, "interrogate", { targetId });
+        else endRound(st);
+      } else if (st.interrogation.step === "dado") doAct(st, actor, "rollInterrogationDice", {});
+      else doAct(st, actor, "interrogationAnswer", { choice: "nada", text: "" });
+    } else if (st.phase === "votacaoEvento") {
+      if (!st.voteEvent) doAct(st, actor, "drawEvent", {});
+      else doAct(st, actor, "voteEventDecision", { apply: false });
+    } else if (st.phase === "votacao") {
+      if (st.arrestTie?.length && actor.id === st.detectiveId) doAct(st, actor, "arrest", { targetId: st.arrestTie[0] });
+      else {
+        const target = suspects(st).filter((x: S) => x.id !== actor.id)
+          .sort((a: S, b: S) => a.cred - b.cred)[0];
+        if (target) doAct(st, actor, "vote", { targetId: target.id, reason: "Tempo esgotado: voto automático em quem tem menos credibilidade." });
+      }
+    }
+  } finally {
+    st._timeoutApplying = false;
+  }
+  st.turnActorKey = null; st.turnDeadlineAt = null;
+  refreshTurnClock(st, now);
+  return true;
+}
 function advanceTurn(st: S, first = false) {
   if (!first) st.turnIndex += 1;
   while (st.turnIndex < st.turnOrder.length) {
     const p = playerById(st, st.turnOrder[st.turnIndex]);
     if (!p) { st.turnIndex++; continue; }
     if (p.jailed || p.blockedRound === st.round || p.id === suspendedId(st)) {
-      log(st, `${p.name} ${p.jailed ? "está preso" : p.blockedRound === st.round ? "está bloqueado" : "está suspenso do caso"} e perde a vez nesta rodada.`);
+      log(st, `${p.name} ${p.jailed ? `está ${adjFor(p, "preso", "presa")}` : p.blockedRound === st.round ? `está ${adjFor(p, "bloqueado", "bloqueada")}` : "está suspenso do caso"} e perde a vez nesta rodada.`);
       st.turnIndex++; continue;
     }
     st.currentId = p.id;
@@ -1542,26 +1688,29 @@ function beginDiscussion(st: S) {
   st.discussionQueue = seatingOrder(st, st.roundStarterId ?? st.starterId)
     .filter((p: S) => !p.jailed && st.round > (p.silencedUntil ?? -1) && p.id !== suspendedId(st))
     .map((p: S) => p.id);
-  log(st, "Discussão aberta: cada um pode usar 1 carta como Resposta, ou passar.");
+  log(st, "🔥 O clima esquentou: discussão aberta. Cada um pode usar 1 carta como Resposta, ou passar.", "event");
+  st.seq = (st.seq ?? 0) + 1;
+  st.lastDiscussion = { seq: st.seq, round: st.round, actorId: st.discussionQueue[0] ?? null, nextId: st.discussionQueue[1] ?? null };
   if (!st.discussionQueue.length) beginInterrogation(st);
 }
 function beginInterrogation(st: S) {
   st.phase = "interrogacao";
   st.interrogation = null;
+  st.interrogationOpeningSaid = false;
   ensureInterrogationState(st);
   st.interrogationQueue = interrogationQueueFor(st);
   st.interrogatedIds = [];
   const det = detective(st);
   const falseDet = st.detectiveId !== st.originalDetectiveId;
   if (!st.interrogationQueue.length) {
-    log(st, "Interrogação: ninguém pode sentar para ser interrogado nesta rodada.", "event");
+    log(st, "Interrogação: ninguém pode sentar diante do Detetive nesta rodada.", "event");
     endRound(st);
     return;
   }
-  log(st, `🕵️ Interrogação: ${det?.name}${falseDet ? ` (${det?.personality}), o falso Detetive` : ", o Detetive"}, interroga um por um — ${st.interrogationQueue.length} jogador(es). Para cada um, puxa uma carta do topo do baralho do Detetive embaralhado e faz a pergunta olhando nos olhos.${st.interrogationQueue.some((id: string) => st.players.find((x: S) => x.id === id)?.jailed) ? " Quem está preso também senta para a investigação." : ""}`, "event");
+  log(st, `🕵️ Interrogação: ${det?.name}${falseDet ? ` (${det?.personality}), o falso Detetive` : ", o Detetive"}, interroga um por um — ${st.interrogationQueue.length} jogador(es). Para cada um, puxa uma carta do topo do baralho do Detetive embaralhado e anuncia a carta que puxou.${st.interrogationQueue.some((id: string) => st.players.find((x: S) => x.id === id)?.jailed) ? " Quem está em prisão também senta para a investigação." : ""}`, "event");
   addStoryScene(st, {
     title: "Acabou a brincadeira: roda de investigação",
-    text: `A luminária acendeu sobre a mesa. ${det?.name}${falseDet ? `, ${det?.personality}, assumindo como falso Detetive,` : ", o Detetive,"} chamou um por um: ${st.interrogationQueue.map((id: string) => st.players.find((x: S) => x.id === id)?.name).filter(Boolean).join(", ")}. Para cada interrogado, uma carta verde nova do topo do baralho embaralhado — e uma pergunta olhando nos olhos.`,
+    text: `A luminária acendeu sobre a mesa. ${det?.name}${falseDet ? `, ${det?.personality}, assumindo como falso Detetive,` : ", o Detetive,"} chamou um por um: ${st.interrogationQueue.map((id: string) => st.players.find((x: S) => x.id === id)?.name).filter(Boolean).join(", ")}. Para cada pessoa, uma carta verde nova do topo do baralho embaralhado — e a carta anunciada para cada pessoa.`,
     outcome: "Quem sentar diante do Detetive responde, entrega prova ou esconde — e a resposta entra na história.",
     mode: "interrogacao",
     actor: det ? storyPerson(det, personalityLine(st, det, "interrogacao")) : null,
@@ -1644,7 +1793,7 @@ function beginVoting(st: S, forcePresence: boolean) {
   log(st, `Etapa final! ${detective(st)?.name}, o Detetive, puxa e lê a carta de Evento da votação.`, "event");
   addStoryScene(st, {
     chapter: "Capítulo final", title: "Votação final: todos enfileirados",
-    text: `Todos os suspeitos foram enfileirados no salão, e o Detetive ficou de costas para a mesa, olhando um por um. ${detective(st)?.name} puxa o Evento da votação; depois, cada voto precisa ser falado e justificado — mas quem é preso é a pessoa de menor credibilidade.`,
+    text: `Todos os suspeitos foram enfileirados no salão, e o Detetive ficou de costas para a mesa, olhando um por um. ${detective(st)?.name} puxa o Evento da votação; depois, cada voto precisa ser falado e justificado — mas quem vai para a prisão é a pessoa de menor credibilidade.`,
     outcome: "A história escrita pelas cartas chega ao julgamento.",
     mode: "votacao",
     actor: detective(st) ? storyPerson(detective(st), personalityLine(st, detective(st), "voto")) : null,
@@ -1665,7 +1814,7 @@ function resolveArrest(st: S, arrested: S) {
     st.winner = "assassino";
     log(st, `O Detetive prendeu ${arrested.name}, mas o Assassino era ${assassin?.name}, que ficou escondido e incriminou outro no lugar dele. O Assassino vence${accomplice ? `, junto do Cúmplice ${accomplice.name}` : ""}.`, "bad");
   }
-  const delivered = st.proofs.filter((pr: S) => pr.status === "detective").length;
+  const delivered = st.proofs.filter((pr: S) => pr.status === "detective" && pr.def !== "pista_falsa").length;
   const cardScenes = (st.chat ?? []).filter((m: S) => m.kind === "historia" && m.card);
   const storyTitles = cardScenes.slice(-6).map((m: S) => m.card.name).join(", ");
   st.finalStory =
@@ -1779,8 +1928,8 @@ function resolveEvent(st: S, def: string, drawer: S): string[] {
     }
     case "nova_testemunha":
       if (min) {
-        const pr = newProof(st, pick(Object.keys(PROOF_DEFS)) as string, min.room, false);
-        pr.status = "carried"; pr.holder = min.id; pr.found = true; min.proofs.push(pr.id);
+        const pr = newProof(st, pick(REAL_PROOF_DEFS) as string, min.room, false);
+        carryProof(pr, min, "evento"); min.proofs.push(pr.id);
         log(st, `${min.name} (menor credibilidade) ganhou uma prova extra da nova testemunha.`);
       }
       break;
@@ -1798,13 +1947,17 @@ function resolveEvent(st: S, def: string, drawer: S): string[] {
     case "panico_geral": {
       const carriers = st.players.filter((p: S) => p.proofs.length);
       if (carriers.length > 1) {
+        const previousHolder = new Map<string, S>();
+        for (const carrier of carriers) for (const proofId of carrier.proofs) previousHolder.set(proofId, carrier);
         const all = shuffle(carriers.flatMap((p: S) => p.proofs));
         carriers.forEach((p: S) => { p.proofs = []; });
         all.forEach((proofId: S, i: number) => {
           const owner = carriers[i % carriers.length];
           owner.proofs.push(proofId);
           const pr = st.proofs.find((x: S) => x.id === proofId);
-          if (pr) pr.holder = owner.id;
+          const from = previousHolder.get(proofId);
+          if (pr && from && from.id !== owner.id) carryProof(pr, owner, "jogador", from);
+          else if (pr) { pr.holder = owner.id; pr.status = "carried"; }
         });
         log(st, "No pânico, as provas carregadas trocaram de mãos secretamente.");
       } else log(st, "Quase ninguém carregava prova; o pânico passou.");
@@ -1813,7 +1966,7 @@ function resolveEvent(st: S, def: string, drawer: S): string[] {
     case "investigacao_avancada": {
       const det = detective(st);
       st.detectiveBonusCard = true;
-      log(st, `Investigação Avançada: na próxima interrogação, ${det?.name}, o Detetive, puxa uma carta extra do baralho embaralhado para o mesmo interrogado.`);
+      log(st, `Investigação Avançada: na próxima interrogação, ${det?.name}, o Detetive, puxa uma carta extra do baralho embaralhado para a mesma pessoa.`);
       break;
     }
     case "rumores":
@@ -1823,7 +1976,7 @@ function resolveEvent(st: S, def: string, drawer: S): string[] {
       const room = randomRoom(st);
       const trapped = st.players.filter((p: S) => p.room === room);
       for (const p of trapped) p.lockedRound = st.round;
-      log(st, `A porta de ${roomName(st, room)} trancou! ${trapped.length ? trapped.map((p: S) => p.name).join(", ") + " fica(m) preso(s) lá nesta rodada." : "Ninguém estava lá dentro."}`, "bad");
+      log(st, `A porta de ${roomName(st, room)} trancou! ${trapped.length ? trapped.map((p: S) => p.name).join(", ") + " fica(m) em prisão lá nesta rodada." : "Ninguém estava lá dentro."}`, "bad");
       break;
     }
     case "mudanca_entrevista":
@@ -1832,7 +1985,7 @@ function resolveEvent(st: S, def: string, drawer: S): string[] {
       break;
     case "bloqueio": {
       const victim = pick(st.players.filter((p: S) => p.id !== st.detectiveId && !p.jailed));
-      if (victim) { victim.blockedRound = st.round; log(st, `${victim.name} ficou bloqueado e não joga nesta rodada (mas pode usar Resposta).`, "bad"); }
+      if (victim) { victim.blockedRound = st.round; log(st, `${victim.name} ficou ${adjFor(victim, "bloqueado", "bloqueada")} e não joga nesta rodada (mas pode usar Resposta).`, "bad"); }
       break;
     }
     case "reviravolta_investigacao": {
@@ -1881,10 +2034,10 @@ function resolveEvent(st: S, def: string, drawer: S): string[] {
       if (min && min.proofs.length) {
         const oldId = min.proofs.shift();
         const old = st.proofs.find((x: S) => x.id === oldId);
-        if (old) { old.status = "hidden"; old.holder = null; old.room = randomRoom(st); }
+        if (old) hideProof(old, randomRoom(st));
         const hidden = st.proofs.filter((pr: S) => pr.status === "hidden");
         const pr = pick(hidden);
-        if (pr) { pr.status = "carried"; pr.holder = min.id; pr.found = true; min.proofs.push(pr.id); }
+        if (pr) { carryProof(pr, min, "evento"); min.proofs.push(pr.id); }
         log(st, `${min.name} descartou uma prova e pegou outra na reviravolta.`);
       } else log(st, "O jogador de menor credibilidade não tinha prova para trocar.");
       break;
@@ -1894,7 +2047,7 @@ function resolveEvent(st: S, def: string, drawer: S): string[] {
       break;
     case "pista_final": {
       const room = randomRoom(st);
-      newProof(st, pick(Object.keys(PROOF_DEFS)) as string, room, false);
+      newProof(st, pick(REAL_PROOF_DEFS) as string, room, false);
       log(st, `Uma pista final apareceu escondida em algum cômodo da mansão.`);
       break;
     }
@@ -1931,7 +2084,7 @@ function canUseCard(st: S, p: S, def: string): string | null {
   if (meta.role === "detetive" && p.id !== st.detectiveId) return "Só o Detetive pode usar esta carta. Você pode guardá-la escondida ou descartá-la.";
   return null;
 }
-function playActionCard(st: S, p: S, def: string, targetId?: string, target2Id?: string) {
+function playActionCard(st: S, p: S, def: string, targetId?: string, target2Id?: string, roomChoice?: number) {
   const meta = ACTION_CARDS[def] as CardDef;
   const target = targetId ? playerById(st, targetId) : null;
   const target2 = target2Id ? playerById(st, target2Id) : null;
@@ -1948,7 +2101,7 @@ function playActionCard(st: S, p: S, def: string, targetId?: string, target2Id?:
       break;
     case "manipulacao":
       p.frozenRound = st.round;
-      log(st, `${p.name} usou Manipulação: credibilidade congelada nesta rodada.`);
+      log(st, `${p.name} usou Manipulação: credibilidade congelada nesta rodada, incluindo a investigação com o Detetive, até ela acabar.`);
       break;
     case "substituicao": case "troca_lugares":
       if (target) { [p.room, target.room] = [target.room, p.room]; [p.tile, target.tile] = [target.tile, p.tile]; log(st, `${p.name} trocou de lugar com ${target.name}: agora está em ${roomName(st, p.room)}.`); }
@@ -1987,7 +2140,7 @@ function playActionCard(st: S, p: S, def: string, targetId?: string, target2Id?:
         const proofId = target.proofs.shift();
         p.proofs.push(proofId);
         const pr = st.proofs.find((x: S) => x.id === proofId);
-        if (pr) { pr.holder = p.id; pr.found = true; }
+        if (pr) carryProof(pr, p, "jogador", target);
         log(st, `${p.name} roubou uma prova de ${target.name} e foi descoberto!`, "bad");
         applyCred(st, p, -3, "Roubo de Pista descoberto");
       } else log(st, `${p.name} tentou roubar uma prova de ${target?.name}, mas não havia prova para pegar.`);
@@ -2020,7 +2173,7 @@ function playActionCard(st: S, p: S, def: string, targetId?: string, target2Id?:
       const proofId = p.proofs.shift();
       if (proofId) {
         const pr = st.proofs.find((x: S) => x.id === proofId);
-        if (pr) { pr.status = "hidden"; pr.holder = null; pr.room = randomRoom(st); pr.behindDoor = null; }
+        if (pr) hideProof(pr, randomRoom(st));
         log(st, `${p.name} escondeu uma prova em algum cômodo da mansão.`);
       } else log(st, `${p.name} não carregava prova para esconder.`);
       break;
@@ -2052,6 +2205,9 @@ function playActionCard(st: S, p: S, def: string, targetId?: string, target2Id?:
         if (target.jailed || target2.jailed) {
           const preso = target.jailed ? target : target2;
           log(st, `⛓️ Dúvida Fatal não mexeu em ninguém: ${preso.name} está ${adjFor(preso, "preso", "presa")} e a credibilidade está congelada em ${preso.cred}.`, "event");
+        } else if (target.frozenRound === st.round || target2.frozenRound === st.round) {
+          const protegido = target.frozenRound === st.round ? target : target2;
+          log(st, `Dúvida Fatal não mexeu em ninguém: ${protegido.name} está sob Manipulação nesta rodada, incluindo a investigação, e a credibilidade está congelada em ${protegido.cred}.`, "event");
         } else {
           [target.cred, target2.cred] = [target2.cred, target.cred];
           log(st, `Dúvida Fatal: ${target.name} e ${target2.name} trocaram a credibilidade. Agora ${target.name} tem ${target.cred} e ${target2.name} tem ${target2.cred}.`, "event");
@@ -2065,16 +2221,32 @@ function playActionCard(st: S, p: S, def: string, targetId?: string, target2Id?:
       break;
     }
     case "forjar_prova": {
-      const room = randomRoom(st);
-      newProof(st, pick(Object.keys(PROOF_DEFS)) as string, room, false);
-      log(st, `Uma pista nova apareceu escondida na mansão... será verdadeira?`);
+      const room = typeof roomChoice === "number" && playableRooms(st).includes(roomChoice) ? roomChoice : p.room;
+      const pr = newProof(st, "pista_falsa", room, false);
+      pr.originType = "forjada"; pr.forgedById = p.id; pr.forgedByName = p.name; pr.fake = true;
+      log(st, `${p.name} pegou uma carta escrita “Pista Falsa” e adicionou ao cômodo ${roomName(st, room)}. Ela fica lá esperando alguém achar.`, "event");
+      break;
+    }
+    case "passagem_secreta": {
+      const room = typeof roomChoice === "number" && playableRooms(st).includes(roomChoice) ? roomChoice : randomRoom(st);
+      const from = p.room;
+      setRoom(st, p, room);
+      log(st, `🚪 ${p.name} achou uma Passagem Secreta e apareceu em ${roomName(st, room)}${from !== room ? `, vindo de ${roomName(st, from)}` : ""}.`, "event");
+      if (room === st.crimeRoom && !p.visitedCrime) {
+        p.visitedCrime = true;
+        applyCred(st, p, -3, "entrou na cena do crime pela Passagem Secreta");
+      }
+      // Chegou na própria vez num cômodo ocupado: encontro igual
+      // a entrar andando. Fora da vez, a cena fica na história.
+      if (st.phase === "turnos" && st.currentId === p.id && st.turnStep === "acao")
+        maybeEncounter(st, p, from !== room);
       break;
     }
     case "descoberta_tardia": {
       const hidden = st.proofs.filter((pr: S) => pr.status === "hidden");
       const pr = pick(hidden);
       if (pr) {
-        pr.status = "carried"; pr.holder = p.id; pr.found = true; pr.room = null;
+        carryProof(pr, p, "comodo");
         p.proofs.push(pr.id);
         log(st, `${p.name} fez uma Descoberta Tardia e pegou uma prova escondida.`);
         notice(p, `Você pegou a prova: ${PROOF_DEFS[pr.def]?.name}.`);
@@ -2088,7 +2260,7 @@ function playActionCard(st: S, p: S, def: string, targetId?: string, target2Id?:
       break;
     case "falso_testemunho":
       st.falseTestimonyNext = true;
-      log(st, "Um Falso Testemunho foi plantado: o próximo interrogado perde 2 de credibilidade.");
+      log(st, "Um Falso Testemunho foi plantado: a próxima pessoa interrogada perde 2 de credibilidade.");
       break;
     case "desvio":
       if (target) applyCred(st, target, -1, "Desvio de Atenção");
@@ -2117,7 +2289,7 @@ function playActionCard(st: S, p: S, def: string, targetId?: string, target2Id?:
         const proofId = other.proofs.shift();
         if (proofId) {
           const pr = st.proofs.find((x: S) => x.id === proofId);
-          if (pr) { pr.status = "hidden"; pr.holder = null; pr.room = randomRoom(st); }
+          if (pr) hideProof(pr, randomRoom(st));
         }
       }
       log(st, "Última Reviravolta: todos perderam uma prova, que voltou escondida à mansão.", "event");
@@ -2390,7 +2562,10 @@ function encounter(st: S, p: S) {
     const proofId = loser.proofs.shift();
     winner.proofs.push(proofId);
     const pr = st.proofs.find((x: S) => x.id === proofId);
-    if (pr) { pr.holder = winner.id; pr.found = true; if (winner.id === st.detectiveId) { pr.status = "detective"; winner.proofs = winner.proofs.filter((id: string) => id !== proofId); } }
+    if (pr) {
+      carryProof(pr, winner, "jogador", loser);
+      if (winner.id === st.detectiveId) { pr.status = "detective"; pr.room = null; winner.proofs = winner.proofs.filter((id: string) => id !== proofId); }
+    }
     const proofName = pr ? (PROOF_DEFS[pr.def]?.name ?? "uma prova") : "uma prova";
     loser.knownProofs = loser.knownProofs ?? {}; loser.knownProofs[winner.id] = proofId;
     notice(winner, `No confronto em ${roomName(st, p.room)}, ${loser.name} carregava ${proofName} — agora está com você.`);
@@ -2417,6 +2592,25 @@ export function addRobot(st: S) {
   log(st, `${name} (robô) entrou na sala.`);
 }
 export function doAct(st: S, p: S, type: string, a: S): string | null {
+  if (type !== "leave") markPresence(st, p, true);
+  if (type === "presence") { refreshTurnClock(st); return null; }
+  if (type === "tick") { enforceTurnTimeout(st); refreshTurnClock(st); return null; }
+  if (type === "leave") {
+    const wasOnline = p.online !== false;
+    markPresence(st, p, false);
+    if (st.interveneHold?.byId === p.id) {
+      st.interveneHold = null;
+      log(st, `▶️ ${p.name} saiu enquanto escolhia a intervenção — o jogo continua da cena onde parou.`, "event");
+    }
+    if (st.intervention?.waitingIds?.includes(p.id)) {
+      st.intervention.waitingIds = st.intervention.waitingIds.filter((id: string) => id !== p.id);
+      closeInterventionIfDone(st);
+    }
+    if (wasOnline) log(st, `🚪 ${p.name} saiu da mesa. O personagem, as cartas e a credibilidade ficam guardados para voltar.`, "event");
+    refreshTurnClock(st);
+    return null;
+  }
+  if (!st._timeoutApplying) enforceTurnTimeout(st);
   const actor = currentActor(st);
   // Apertou INTERVIR, o jogo PARA (Yuri, 30/12): a etapa atual
   // congela onde está, ele escolhe entre as 3 cartas grandes sem
@@ -2574,7 +2768,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       const destTile = typeof a.tile === "number" ? a.tile
         : typeof a.room === "number" ? (tilesInRoom(st, a.room)[0]?.id ?? p.tile) : p.tile;
       const dest = boardTiles[destTile]?.room ?? p.room;
-      if (p.lockedRound === st.round && destTile !== p.tile) return "Você está preso neste cômodo nesta rodada (Porta Trancada).";
+      if (p.lockedRound === st.round && destTile !== p.tile) return `Você está ${adjFor(p, "preso", "presa")} neste cômodo nesta rodada (Porta Trancada).`;
       const reach = reachableTiles(st, p.tile, st.moveRoll ?? 0);
       const lockedStay = p.lockedRound === st.round && destTile === p.tile;
       if (!lockedStay && reach.length && !reach.includes(destTile))
@@ -2623,8 +2817,8 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         setDice(st, "Pista na mansão", [{ name: p.name, value: roll }],
           ok ? `${p.name} desbloqueou a pista!` : `Precisava ${def?.req}. A pista continua escondida desta vez.`,
           { kind: "pista", winnerName: ok ? p.name : null,
-            proof: ok ? { forId: p.id, name: def?.name, req: def?.req, room: roomName(st, p.room), unlocked: true }
-                      : { forId: p.id, name: null, req: def?.req, room: roomName(st, p.room), unlocked: false } });
+            proof: ok ? { forId: p.id, def: pr.def, name: def?.name, req: def?.req, room: roomName(st, p.room), roomIndex: p.room, unlocked: true }
+                      : { forId: p.id, def: null, name: null, req: def?.req, room: roomName(st, p.room), roomIndex: p.room, unlocked: false } });
         if (!ok) {
           log(st, `${p.name} investigou em ${roomName(st, p.room)}, tirou ${roll} (precisava ${def?.req}) e não conseguiu a prova.`, "bad");
           addStoryScene(st, {
@@ -2642,12 +2836,14 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       pr.behindDoor = null;
       if (p.id === st.detectiveId) {
         pr.status = "detective"; pr.holder = p.id; pr.room = null;
+        pr.originType = pr.fake || pr.def === "pista_falsa" ? "forjada" : "comodo";
+        pr.acquiredFromId = null; pr.acquiredFromName = null;
         log(st, `${p.name}, o Detetive, encontrou a prova ${PROOF_DEFS[pr.def]?.name} em ${roomName(st, p.room)}.`, "good");
       } else {
-        pr.status = "carried"; pr.holder = p.id; pr.room = null;
+        carryProof(pr, p, pr.fake || pr.def === "pista_falsa" ? "forjada" : "comodo");
         p.proofs.push(pr.id);
         log(st, `${p.name} encontrou uma prova em ${roomName(st, p.room)} e está carregando escondida. Cruzar com alguém agora é perigoso!`, "good");
-        notice(p, `Você achou a prova: ${PROOF_DEFS[pr.def]?.name}. Entregue ao Detetive na interrogação por +1, ou esconda.`);
+        notice(p, pr.def === "pista_falsa" ? "Você achou uma carta escrita “Pista Falsa”. Entregue ao Detetive para ele examinar, ou esconda." : `Você achou a prova: ${PROOF_DEFS[pr.def]?.name}. Entregue ao Detetive na interrogação por +1, ou esconda.`);
       }
       addStoryScene(st, {
         title: `${p.name} desbloqueou uma pista em ${roomName(st, p.room)}`,
@@ -2684,7 +2880,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       if (st.rebate?.toId === p.id) return "Você é quem responde ao confronto: rebate ou passa no painel do rebate.";
       const jaInterveio = intervenedThisScene(st);
       if (jaInterveio) return `Nesta cena já interveio ${jaInterveio.byName} — só um intervém por cena. Na próxima cena libera.`;
-      if (p.jailed || p.id === suspendedId(st)) return "Quem está preso ou suspenso não intervém nesta rodada.";
+      if (p.jailed || p.id === suspendedId(st)) return "Quem está em prisão ou suspenso não intervém nesta rodada.";
       if (p.usedAction) return "Você já usou sua carta de Ação nesta rodada — é 1 por pessoa por rodada.";
       if (p.noActionRound === st.round) return "Apagão: você perdeu a carta de Ação nesta rodada.";
       if (!p.hand.some((c: S) => !canUseCard(st, p, c.def)))
@@ -2739,6 +2935,8 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       if (roleErr) return roleErr;
       if (meta.target === "outro" && !a.targetId) return "Escolha um jogador alvo.";
       if (meta.target === "dois" && (!a.targetId || !a.target2Id)) return "Escolha dois jogadores.";
+      if (meta.target === "comodo" && (typeof a.room !== "number" || !playableRooms(st).includes(a.room)))
+        return card.def === "passagem_secreta" ? "Escolha o cômodo onde você vai aparecer." : "Escolha o cômodo onde a Pista Falsa vai ficar.";
       if (mode === "rebate") {
         // Rebate do confronto (Yuri): carta jogada em quem está no
         // mesmo cômodo abre a janela — ele rebate com 1 carta de
@@ -2758,7 +2956,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         if (investigating) return "Na hora da investigação ninguém intervém com carta de Ação.";
         if (["lobby", "fim", "direcao"].includes(st.phase))
           return "A partida ainda não está em jogo para intervir com carta de Ação.";
-        if (p.jailed || p.id === suspendedId(st)) return "Quem está preso ou suspenso não intervém nesta rodada.";
+        if (p.jailed || p.id === suspendedId(st)) return "Quem está em prisão ou suspenso não intervém nesta rodada.";
         const ownActionStep = st.phase === "turnos" && st.currentId === p.id && st.turnStep === "acao";
         if (!ownActionStep) {
           const jaInterveio = intervenedThisScene(st);
@@ -2782,11 +2980,12 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       const target2P = a.target2Id ? playerById(st, a.target2Id) : null;
       // Em quem foi usada (Yuri): só conta alvo de verdade — carta
       // sem alvo não ganha um nome errado de seleção antiga/robô.
-      const alvoP = meta.target ? targetP : null;
+      const alvoP = meta.target && meta.target !== "comodo" ? targetP : null;
       const alvo2P = meta.target === "dois" ? target2P : null;
+      const chosenRoom = meta.target === "comodo" && typeof a.room === "number" ? a.room : null;
       const alvoTexto = alvoP
         ? ` em ${alvoP.name}${alvo2P ? ` e em ${alvo2P.name}` : ""}`
-        : " (sem jogador alvo)";
+        : chosenRoom !== null ? ` para ${roomName(st, chosenRoom)}` : " (sem jogador alvo)";
       const intervening = mode === "acao"
         && !(st.phase === "turnos" && st.currentId === p.id && st.turnStep === "acao");
       const confronto = mode === "acao"
@@ -2805,6 +3004,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       const played: S = { def: card.def, name: meta.name, text: meta.text, kind: meta.kind, byId: p.id, byName: p.name, byPersonality: p.personality ?? null, byColor: p.color, mode,
         targetId: alvoP?.id ?? null, targetName: alvoP?.name ?? null, targetPersonality: alvoP?.personality ?? null,
         target2Id: alvo2P?.id ?? null, target2Name: alvo2P?.name ?? null, target2Personality: alvo2P?.personality ?? null,
+        targetRoom: chosenRoom, targetRoomName: chosenRoom !== null ? roomName(st, chosenRoom) : null,
         interventionPhrase };
       p.hand.splice(idx, 1);
       st.actionDiscard.push(card);
@@ -2829,7 +3029,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
           confronto
             ? `${p.name} ${intervening ? "interveio e jogou" : "jogou"} ${meta.name} em ${alvoP?.name}, no mesmo cômodo. ${alvoP?.name} pode rebater.`
             : `${p.name} ${intervening ? "interveio com a carta" : "jogou a carta"} ${meta.name}${alvoTexto}.`,
-          { cards: [played], room: roomName(st, p.room), confronto,
+          { cards: [played], room: roomName(st, chosenRoom ?? p.room), confronto,
             interventionPhrase, interventionBy: intervening ? actorOf(p) : null,
             actors: alvoP && alvoP.id !== p.id ? [actorOf(p), actorOf(alvoP)] : undefined });
       }
@@ -2838,12 +3038,12 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         const replyBy = playerById(st, pendingRebate.toId);
         log(st, `⚔️ ${p.name} interveio enquanto ${firstBy?.name ?? "o outro"} lia a carta ${pendingRebate.card?.name ?? ""}: a carta de ${p.name} (${meta.name}${alvoTexto}) entra agora, antes de ${replyBy?.name ?? "o outro"} responder. A história segue, carta usada em quem foi usada.`, "event");
       }
-      const cardResult = playActionCard(st, p, card.def, alvoP?.id, alvo2P?.id);
+      const cardResult = playActionCard(st, p, card.def, alvoP?.id, alvo2P?.id, chosenRoom ?? undefined);
       if (cardResult.recorded) {
         const storyTarget = mode === "rebate" && !alvoP && rebateFirst ? playerById(st, rebateFirst.byId) : alvoP;
         const story = addCardStoryScene(st, {
           p, target: storyTarget, target2: alvo2P, def: card.def, meta, mode,
-          room: roomName(st, mode === "rebate" ? rebateRoom : roomBefore),
+          room: roomName(st, mode === "rebate" ? rebateRoom : (chosenRoom ?? roomBefore)),
           outcomes: cardResult.outcomes, confronto, intervening, first: rebateFirst,
         });
         played.storySeq = story.seq;
@@ -2868,7 +3068,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
           log(st, `🤐 ${replyTarget.name} ${replyTarget.jailed ? `foi ${adjFor(replyTarget, "preso", "presa")}` : `foi ${adjFor(replyTarget, "silenciado", "silenciada")}`} antes de responder à carta ${firstCard?.name ?? ""}: a resposta foi cancelada na hora, não pode falar nem rebater. ${replyTarget.name}: “Prefiro ficar em silêncio.” O efeito vale para essa pessoa e a história segue.`, "bad");
           addStoryScene(st, {
             title: `${replyTarget.name} não pôde responder`,
-            text: `A intervenção entrou antes da resposta e ${replyTarget.name}, ${replyTarget.personality ?? "o convidado"}, ficou ${replyTarget.jailed ? "preso" : "em Silêncio Forçado"} diante da mesa. A carta ${firstCard?.name ?? ""} de ${firstCard?.byName ?? ""} ficou valendo sem rebate.`,
+            text: `A intervenção entrou antes da resposta e ${replyTarget.name}, ${replyTarget.personality ?? "o convidado"}, ficou ${replyTarget.jailed ? adjFor(replyTarget, "preso", "presa") : "em Silêncio Forçado"} diante da mesa. A carta ${firstCard?.name ?? ""} de ${firstCard?.byName ?? ""} ficou valendo sem rebate.`,
             outcome: `${replyTarget.name} não fala nem rebate nesta rodada.`,
             room: roomName(st, replyTarget.room), mode: "sem-rebate", confronto: true,
             actor: storyPerson(p, personalityLine(st, p, "carta")),
@@ -2984,13 +3184,24 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       const question = detectiveQuestion(st, target);
       // A cada rodada o Detetive fica mais agressivo (Yuri): calmo,
       // firme, e na reta final bate na mesa e aponta o dedo.
-      const aggression = st.round >= st.totalRounds || st.round >= 3 ? 3 : st.round >= 2 ? 2 : 1;
+      // Investigação esquenta a cada rodada (Yuri): 1 calmo
+      // apontando, 2 firme com a mão na mesa, 3 de pé batendo
+      // na mesa, 4+ clima pesado encarando.
+      const aggression = Math.min(4, Math.max(st.round, st.round >= st.totalRounds && st.totalRounds >= 3 ? 4 : st.round));
       const cardNamesAnnounce = cards.map((c: S) => c.name).filter(Boolean).join(" + ");
+      const openingPhrase = !st.interrogationOpeningSaid;
+      if (openingPhrase) st.interrogationOpeningSaid = true;
       const phrases = [
-        ...(aggression >= 3 ? ["Chega de brincadeira! Sente-se."] : aggression === 2 ? ["Sem rodeio desta vez. Sente-se."] : ["Sente-se. Vamos conversar."]),
-        `Puxei esta carta para você, ${target.name}: ${cardNamesAnnounce || "carta do Detetive"}.`,
+        // “Senta. Olha nos meus olhos.” só na abertura da
+        // investigação, uma vez — não para cada interrogado.
+        ...(openingPhrase ? ["Senta. Olha nos meus olhos."]
+          : aggression >= 4 ? ["O clima pesou. Responda."]
+          : aggression === 3 ? ["De pé diante de você: agora é sério."]
+          : aggression === 2 ? ["Mão na mesa. Sem rodeio."]
+          : ["Vamos conversar."]),
+        `Puxei esta carta para você: ${cardNamesAnnounce || "carta do Detetive"}.`,
         ...cards.map((c: S) => `${c.name}: ${c.text}`),
-        "Agora jogamos os dados, você contra mim. Se eu empatar ou tirar maior, a conversa é NEGATIVA para você e a carta vale. Se você tirar maior, a conversa é POSITIVA e você escapa.",
+        "Agora jogamos os dados, você contra mim. Se eu tirar maior, a conversa é NEGATIVA para você e a carta vale. Se você empatar ou tirar maior, a conversa é POSITIVA e você escapa — empate ganha.",
       ];
       const targetQuote = personalityLine(st, target, "interrogacao");
       log(st, `🕵️ ${p.name}${falseDet ? ` (${p.personality}), o falso Detetive` : ", o Detetive"}, olha para ${target.name} e anuncia a carta ${cardNamesAnnounce}: os dados vêm antes da história por trás dela.`, "event");
@@ -2999,7 +3210,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       const talkScene = addStoryScene(st, {
         title: `O Detetive anunciou a carta para ${target.name}: ${cardNamesAnnounce || "carta verde"}`,
         text: `${p.name}${falseDet ? `, ${p.personality}, como falso Detetive,` : ", o Detetive,"} puxou a carta verde ${cardNamesAnnounce || "do baralho"} e anunciou diante de ${target.name}, ${target.personality ?? adjFor(target, "o interrogado", "a interrogada")}. Antes da história por trás da carta, os dados contra o Detetive confirmam se a conversa vai ser negativa ou positiva para ${target.name}.`,
-        outcome: "Carta anunciada, dados primeiro: negativa se o Detetive empatar ou tirar maior, positiva se o interrogado tirar maior.",
+        outcome: "Carta anunciada, dados primeiro: negativa só se o Detetive tirar maior; empate ou dado maior do interrogado escapa da carta.",
         card: cards[0] ? { def: cards[0].def, name: cards[0].name, kind: "detetive", mode: "interrogacao" } : null,
         room: roomName(st, target.room), mode: "interrogacao",
         actor: storyPerson(p, personalityLine(st, p, "interrogacao")),
@@ -3010,6 +3221,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       st.interrogation = {
         step: "dado", seq: st.seq, targetId: target.id, detectiveId: p.id,
         falseDetective: falseDet, question, phrases, aggression, cards, reshuffled, targetQuote,
+        openingPhrase, cardNames: cards.map((c: S) => c.name).filter(Boolean),
         // Cartas esperando o dado contra o Detetive (só valem se
         // o interrogado for atingido) + Falso Testemunho pendente.
         pendingCards: drawn.map((card: S) => ({ uid: card.uid, def: card.def, bonus: !!card.bonus })),
@@ -3022,11 +3234,16 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
     }
     case "interrogationAnswer": {
       if (st.phase !== "interrogacao" || st.interrogation?.step !== "resposta") return "Nenhuma interrogação esperando resposta.";
-      if (p.id !== st.interrogation.targetId) return "O interrogado é quem responde.";
+      if (p.id !== st.interrogation.targetId) return "Quem está diante do Detetive é quem responde.";
       ensureInterrogationState(st);
       const det = detective(st);
-      const answer = String(a.text ?? "").trim().slice(0, 400);
-      if (answer && st.round > (p.silencedUntil ?? -1)) {
+      // Silenciado não reage falando (pancada): a única resposta
+      // dele é a frase do silêncio — texto enviado é descartado
+      // aqui e nunca aparece na conversa, na história nem no
+      // "última pessoa interrogada".
+      const silencedNow = st.round <= (p.silencedUntil ?? -1);
+      const answer = silencedNow ? "Prefiro ficar em silêncio." : String(a.text ?? "").trim().slice(0, 400);
+      if (answer) {
         st.seq = (st.seq ?? 0) + 1;
         st.chat = st.chat ?? [];
         const lastDetectiveScene = [...st.chat].reverse().find((m: S) => m.seq === st.interrogation.talkSceneSeq)
@@ -3037,19 +3254,50 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         log(st, `💬 ${p.name} (${p.personality}) respondeu ao Detetive: “${answer}”`, "fala");
       }
       if (a.choice === "entregar" && p.proofs.length) {
-        const proofId = p.proofs.shift();
-        const pr = st.proofs.find((x: S) => x.id === proofId);
-        if (pr) {
-          pr.status = "detective"; pr.holder = det?.id; pr.found = true;
-          log(st, `${p.name} entregou a prova ${PROOF_DEFS[pr.def]?.name} ao Detetive.`, "good");
-          if (!pr.deliveredOnce) { pr.deliveredOnce = true; applyCred(st, p, 1, "entregou prova ao Detetive"); }
+        // Entregar todas de uma vez (Yuri): +1 por pista real.
+        // O Detetive pergunta se quer contar mais alguma coisa:
+        // só entregar, ou incriminar quem ele roubou/adquiriu a
+        // pista. Incriminado perde 1 na hora da entrega — quem
+        // perdeu a pista roubada só perde ponto agora, nunca no
+        // momento do roubo. Pista sozinha não é negativa.
+        const requested = Array.isArray(a.proofIds) && a.proofIds.length
+          ? a.proofIds.filter((id: string) => p.proofs.includes(id))
+          : [...p.proofs];
+        const incriminateIds = new Set(Array.isArray(a.incriminateProofIds) ? a.incriminateProofIds : []);
+        let realDelivered = 0;
+        for (const proofId of requested) {
+          p.proofs = p.proofs.filter((id: string) => id !== proofId);
+          const pr = st.proofs.find((x: S) => x.id === proofId);
+          if (!pr) continue;
+          const fake = pr.fake || pr.def === "pista_falsa";
+          pr.status = "detective"; pr.holder = det?.id; pr.room = null; pr.found = true;
+          if (fake) {
+            const forger = pr.forgedById ? playerById(st, pr.forgedById) : null;
+            log(st, `${p.name} entregou uma carta escrita “Pista Falsa” ao Detetive. Ele examinou e descobriu: era forjada${forger ? ` por ${forger.name}` : ""}.`, "bad");
+            if (forger) applyCred(st, forger, -1, "Pista Falsa descoberta pelo Detetive");
+          } else {
+            realDelivered += 1;
+            pr.deliveredOnce = true;
+            log(st, `${p.name} entregou a prova ${PROOF_DEFS[pr.def]?.name} ao Detetive.`, "good");
+            applyCred(st, p, 1, `entregou ${PROOF_DEFS[pr.def]?.name} ao Detetive`);
+          }
+          if (incriminateIds.has(proofId) && pr.acquiredFromId) {
+            const accused = playerById(st, pr.acquiredFromId);
+            if (accused && accused.id !== p.id) {
+              log(st, `👉 ${p.name} incriminou ${accused.name} com a pista que veio dele(a): “Você quer me contar mais alguma coisa sobre essa pista?” — contou.`, "bad");
+              applyCred(st, accused, -1, `incriminado(a) por ${p.name} com pista entregue ao Detetive`);
+            }
+          }
         }
+        if (requested.length > 1)
+          log(st, `${p.name} entregou ${requested.length} pista(s) de uma vez (${realDelivered} verdadeira(s)): +1 por pista verdadeira.`, "good");
       } else if (a.choice === "esconder" && p.proofs.length) {
-        const proofId = p.proofs.shift();
+        const proofId = a.proofId && p.proofs.includes(a.proofId) ? a.proofId : p.proofs[0];
+        p.proofs = p.proofs.filter((id: string) => id !== proofId);
         const pr = st.proofs.find((x: S) => x.id === proofId);
         const room = typeof a.room === "number" && playableRooms(st).includes(a.room) ? a.room : p.room;
-        if (pr) { pr.status = "hidden"; pr.holder = null; pr.room = room; pr.behindDoor = null; }
-        log(st, `${p.name} não entregou nada ao Detetive... e escondeu uma prova em algum cômodo.`);
+        if (pr) hideProof(pr, room);
+        log(st, `${p.name} não entregou nada ao Detetive... e escondeu uma pista em algum cômodo.`);
       } else if (!answer) {
         log(st, `${p.name} respondeu às perguntas do Detetive sem entregar prova.`);
       }
@@ -3092,15 +3340,15 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
     case "rollInterrogationDice": {
       if (st.phase !== "interrogacao" || st.interrogation?.step !== "dado")
         return "Nenhum dado da conversa esperando ser jogado.";
-      if (p.id !== st.interrogation.targetId) return "Quem joga o dado contra o Detetive é o interrogado.";
+      if (p.id !== st.interrogation.targetId) return "Quem joga o dado contra o Detetive é quem está diante dele.";
       ensureInterrogationState(st);
       const det = detective(st);
       if (!det) return "O Detetive não está na mesa.";
       const inter = st.interrogation;
       const targetRoll = d6();
       const detectiveRoll = d6();
-      // Empate atinge: a pressão do Detetive vence a conversa.
-      const hit = detectiveRoll >= targetRoll;
+      // Empate ganha (Yuri): só atinge se o Detetive tirar maior.
+      const hit = detectiveRoll > targetRoll;
       const dice = { targetRoll, detectiveRoll, hit };
       const cardNames = (inter.pendingCards ?? []).map((c: S) => DETECTIVE_CARDS[c.def]?.name).filter(Boolean);
       log(st, hit
@@ -3110,8 +3358,8 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       setDice(st, "Dados contra o Detetive",
         [{ name: p.name, value: targetRoll }, { name: `${det.name} (Detetive)`, value: detectiveRoll }],
         hit
-          ? `💥 Conversa NEGATIVA para ${p.name}: foi ATINGIDO! ${det.name} (Detetive) tirou ${detectiveRoll} contra ${targetRoll}${cardNames.length ? ` — a carta ${cardNames.join(" + ")} vai valer` : ""}. Agora o Detetive conta a história por trás da carta.`
-          : `🛡️ Conversa POSITIVA para ${p.name}: NÃO foi ${adjFor(p, "atingido", "atingida")}! Tirou ${targetRoll} contra ${detectiveRoll} do Detetive${cardNames.length ? ` — escapou da carta ${cardNames.join(" + ")}` : ""}. Agora o Detetive conta a história por trás da carta.`,
+          ? `💥 Conversa NEGATIVA para ${p.name}: foi ${adjFor(p, "ATINGIDO", "ATINGIDA")}! ${det.name} (Detetive) tirou ${detectiveRoll} contra ${targetRoll}${cardNames.length ? ` — a carta ${cardNames.join(" + ")} vai valer` : ""}. Agora o Detetive conta a história por trás da carta.`
+          : `🛡️ Conversa POSITIVA para ${p.name}: NÃO foi ${adjFor(p, "atingido", "atingida")}! Tirou ${targetRoll} contra ${detectiveRoll} do Detetive${targetRoll === detectiveRoll ? " — empate ganha" : ""}${cardNames.length ? ` — escapou da carta ${cardNames.join(" + ")}` : ""}. Agora o Detetive conta a história por trás da carta.`,
         { kind: "interrogacao", winnerName: hit ? det.name : p.name, hit,
           targetName: p.name, targetPersonality: p.personality ?? null, detectiveName: det.name, cardNames, nextName: null });
       // Dados confirmados: o Detetive conta a história por trás
@@ -3169,7 +3417,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       addStoryScene(st, {
         chapter: "Capítulo final", title: `Voto de ${p.name} em ${target.name}`,
         text: `${p.name}, ${p.personality ?? "o convidado"}, apontou para ${target.name} diante da fileira inteira e falou o porquê: “${st.votes[p.id].reason || "sem justificativa"}”`,
-        outcome: `Votos até agora: ${Object.keys(st.votes).length}. Quem é preso continua sendo a menor credibilidade.`,
+        outcome: `Votos até agora: ${Object.keys(st.votes).length}. Quem vai para a prisão continua sendo a pessoa de menor credibilidade.`,
         room: roomName(st, target.room), mode: "voto",
         actor: storyPerson(p, personalityLine(st, p, "voto")),
         target: storyPerson(target, personalityLine(st, target, "alvo")),
@@ -3277,10 +3525,15 @@ function chooseBotPlay(st: S, p: S, mode: string, strategicOnly: boolean): S {
   if (!card) return null;
   const meta = ACTION_CARDS[card.def];
   const pool = suspectsAlive.filter((x: S) => !(BOT_NEGATIVE.includes(card.def) && x.cred <= 2));
-  const target = meta?.target ? pick(pool.length ? pool : suspectsAlive) : null;
+  const target = meta?.target && meta.target !== "comodo" ? pick(pool.length ? pool : suspectsAlive) : null;
   const target2 = meta?.target === "dois"
     ? pick(suspectsAlive.filter((x: S) => x.id !== target?.id)) : null;
-  return { card, targetId: target?.id, target2Id: target2?.id, reason: "jogada da vez dele" };
+  const room = meta?.target === "comodo"
+    ? (card.def === "passagem_secreta"
+      ? (pick(st.proofs.filter((pr: S) => pr.status === "hidden").map((pr: S) => pr.room)) ?? randomRoom(st))
+      : randomRoom(st))
+    : undefined;
+  return { card, targetId: target?.id, target2Id: target2?.id, room, reason: "jogada da vez dele" };
 }
 // Intervenção de robô fora da vez dele: avalia UMA vez por cena
 // nova (carta/Evento/dado/etapa), só com motivo estratégico, só
@@ -3333,7 +3586,7 @@ function botInterveneStep(st: S): boolean {
     const play = chooseBotPlay(st, p, "acao", true);
     if (!play) continue;
     const err = doAct(st, p, "playCard", { uid: play.card.uid, mode: "acao",
-      targetId: play.targetId, target2Id: play.target2Id });
+      targetId: play.targetId, target2Id: play.target2Id, room: play.room });
     if (!err) {
       log(st, `🤖 ${p.name} (robô) interveio por estratégia: ${play.reason}.`, "event");
       return true;
@@ -3346,6 +3599,7 @@ function botInterveneStep(st: S): boolean {
 // para a câmera acompanhar o robô andando (runBots é o modo
 // instantâneo, usado só pelo vigia anti-travamento).
 export function botStep(st: S): boolean {
+  if (enforceTurnTimeout(st)) return true;
   if (st.interveneHold) return false; // jogo parado: quem apertou INTERVIR está escolhendo a carta
   const actor = currentActor(st);
   if (!actor || !actor.bot) return botInterveneStep(st);
@@ -3365,7 +3619,7 @@ export function botStep(st: S): boolean {
     const card = playable.length && Math.random() < 0.65 ? pick(playable) : null;
     if (card) {
       const target2 = pick(others.filter((x: S) => x.id !== st.rebate.fromId));
-      const err = doAct(st, p, "playCard", { uid: card.uid, mode: "rebate", targetId: st.rebate.fromId, target2Id: target2?.id });
+      const err = doAct(st, p, "playCard", { uid: card.uid, mode: "rebate", targetId: st.rebate.fromId, target2Id: target2?.id, room: ACTION_CARDS[card.def]?.target === "comodo" ? randomRoom(st) : undefined });
       if (!err) return true;
     }
     doAct(st, p, "passRebate", {});
@@ -3376,7 +3630,7 @@ export function botStep(st: S): boolean {
     // (1 por rodada), senão passa — nunca trava a mesa.
     const play = chooseBotPlay(st, p, "acao", true);
     if (play) {
-      const err = doAct(st, p, "playCard", { uid: play.card.uid, mode: "acao", targetId: play.targetId, target2Id: play.target2Id });
+      const err = doAct(st, p, "playCard", { uid: play.card.uid, mode: "acao", targetId: play.targetId, target2Id: play.target2Id, room: play.room });
       if (!err) { log(st, `🤖 ${p.name} (robô) interveio por estratégia: ${play.reason}.`, "event"); return true; }
     }
     doAct(st, p, "passIntervention", {});
@@ -3397,7 +3651,7 @@ export function botStep(st: S): boolean {
         const card = playable.length && Math.random() < 0.65 ? pick(playable) : null;
         if (card) {
           const target2 = pick(others.filter((x: S) => x.id !== st.rebate.fromId));
-          const err = doAct(st, p, "playCard", { uid: card.uid, mode: "rebate", targetId: st.rebate.fromId, target2Id: target2?.id });
+          const err = doAct(st, p, "playCard", { uid: card.uid, mode: "rebate", targetId: st.rebate.fromId, target2Id: target2?.id, room: ACTION_CARDS[card.def]?.target === "comodo" ? randomRoom(st) : undefined });
           if (!err) return true;
         }
         doAct(st, p, "passRebate", {});
@@ -3429,7 +3683,7 @@ export function botStep(st: S): boolean {
       if (!p.usedAction && p.noActionRound !== st.round) {
         const play = chooseBotPlay(st, p, "acao", false);
         if (play) {
-          const err = doAct(st, p, "playCard", { uid: play.card.uid, mode: "acao", targetId: play.targetId, target2Id: play.target2Id });
+          const err = doAct(st, p, "playCard", { uid: play.card.uid, mode: "acao", targetId: play.targetId, target2Id: play.target2Id, room: play.room });
           if (!err) return true;
         }
       }
@@ -3440,7 +3694,7 @@ export function botStep(st: S): boolean {
       if (!p.usedResponse) {
         const play = chooseBotPlay(st, p, "resposta", false);
         if (play) {
-          const err = doAct(st, p, "playCard", { uid: play.card.uid, mode: "resposta", targetId: play.targetId, target2Id: play.target2Id });
+          const err = doAct(st, p, "playCard", { uid: play.card.uid, mode: "resposta", targetId: play.targetId, target2Id: play.target2Id, room: play.room });
           if (!err) return true;
         }
       }
@@ -3464,12 +3718,21 @@ export function botStep(st: S): boolean {
       const answers = [
         "Eu não estava perto da cena do crime, Detetive. Pode conferir.",
         "Vi movimento no corredor, mas não reconheci ninguém.",
-        "Se eu fosse o Assassino, não estaria aqui respondendo tão calmo.",
+        `Se eu fosse o Assassino, não estaria aqui respondendo tão ${adjFor(p, "calmo", "calma")}.`,
         "Pergunte aos outros. Alguém aqui está mentindo, e não sou eu.",
         "Eu só quero sair desta mansão com a minha credibilidade inteira.",
       ];
+      const incriminateProofIds = choice === "entregar"
+        ? p.proofs.filter((id: string) => {
+            const pr = st.proofs.find((x: S) => x.id === id);
+            return !!pr?.acquiredFromId && pr.acquiredFromId !== p.id;
+          })
+        : [];
       doAct(st, p, "interrogationAnswer", { choice, room: randomRoom(st),
-        text: `${personalityLine(st, p, "interrogacao")} ${pick(answers)}` });
+        proofIds: choice === "entregar" ? [...p.proofs] : undefined,
+        proofId: choice === "esconder" ? p.proofs[0] : undefined,
+        incriminateProofIds,
+        text: st.round <= (p.silencedUntil ?? -1) ? "Prefiro ficar em silêncio." : `${personalityLine(st, p, "interrogacao")} ${pick(answers)}` });
       return true;
     }
     case "descarte": {
@@ -3528,7 +3791,9 @@ function cardView(c: S) {
 }
 export function viewFor(st: S, me: S) {
   const finished = st.phase === "fim";
+  refreshTurnClock(st);
   const actor = currentActor(st);
+  const now = Date.now();
   return {
     phase: st.phase, round: st.round, totalRounds: st.totalRounds,
     direction: st.direction, crimeRoom: st.crimeRoom, rooms: roomDefsFor(st).map((d) => d.name),
@@ -3550,7 +3815,9 @@ export function viewFor(st: S, me: S) {
           .map(([tile, path]) => ({ tile, dist: path.length - 1, path }))
       : [],
     actorId: actor?.id ?? null,
-    discussionQueue: st.discussionQueue, discardQueue: st.discardQueue,
+    turnActorId: st.turnActorId ?? null, turnDeadlineAt: st.turnDeadlineAt ?? null,
+    turnLimitMs: TURN_LIMIT_MS, now,
+    discussionQueue: st.discussionQueue, discardQueue: st.discardQueue, lastDiscussion: st.lastDiscussion ?? null,
     interrogation: st.interrogation, interrogationQueue: st.interrogationQueue ?? [],
     interrogatedIds: st.interrogatedIds ?? [], lastInterrogation: st.lastInterrogation ?? null,
     votes: st.votes, voteEvent: st.voteEvent,
@@ -3562,7 +3829,7 @@ export function viewFor(st: S, me: S) {
     // mão): os outros e a TV veem os dados e o resultado, nunca o
     // que a prova é.
     lastDice: st.lastDice && st.lastDice.proof && st.lastDice.proof.forId !== me.id
-      ? { ...st.lastDice, proof: { unlocked: !!st.lastDice.proof.unlocked, room: st.lastDice.proof.room, req: st.lastDice.proof.unlocked ? null : st.lastDice.proof.req, name: null } }
+      ? { ...st.lastDice, proof: { unlocked: !!st.lastDice.proof.unlocked, room: st.lastDice.proof.room, roomIndex: st.lastDice.proof.roomIndex ?? null, req: st.lastDice.proof.unlocked ? null : st.lastDice.proof.req, name: null, def: null, forId: null } }
       : st.lastDice,
     biography: st.biography.slice(-180),
     chat: (st.chat ?? []).slice(-160),
@@ -3577,7 +3844,7 @@ export function viewFor(st: S, me: S) {
       .map((pr: S) => ({ id: pr.id, room: pr.room, behindDoor: false, doorCombo: null })),
     proofsDelivered: st.proofs
       .filter((pr: S) => pr.status === "detective")
-      .map((pr: S) => ({ id: pr.id, name: PROOF_DEFS[pr.def]?.name })),
+      .map((pr: S) => ({ id: pr.id, def: pr.def, name: PROOF_DEFS[pr.def]?.name, fake: pr.def === "pista_falsa" })),
     proofsFound: st.proofs.filter((pr: S) => pr.original && (pr.found || pr.status === "gone")).length,
     proofsTotal: st.proofs.filter((pr: S) => pr.original).length,
     players: st.players.map((p: S) => ({
@@ -3594,6 +3861,8 @@ export function viewFor(st: S, me: S) {
       isOriginalDetective: p.id === st.originalDetectiveId,
       usedAction: p.usedAction, usedResponse: p.usedResponse,
       interrogateNext: p.interrogateNext,
+      online: !!p.bot || (p.online !== false && (!p.lastSeenAt || now - p.lastSeenAt < 45000)),
+      lastSeenAt: p.lastSeenAt ?? null, leftAt: p.leftAt ?? null,
       role: finished || p.id === st.originalDetectiveId ? p.role : null,
       accomplice: finished ? p.accomplice : null,
     })),
@@ -3608,7 +3877,11 @@ export function viewFor(st: S, me: S) {
       detectiveHand: [],
       proofs: me.proofs.map((id: string) => {
         const pr = st.proofs.find((x: S) => x.id === id);
-        return { id, name: pr ? PROOF_DEFS[pr.def]?.name : "Prova", req: pr ? PROOF_DEFS[pr.def]?.req : "" };
+        return { id, def: pr?.def ?? null, name: pr ? PROOF_DEFS[pr.def]?.name : "Prova", req: pr ? PROOF_DEFS[pr.def]?.req : "",
+          originType: pr?.originType ?? "comodo",
+          acquiredFromId: pr?.acquiredFromId ?? null, acquiredFromName: pr?.acquiredFromName ?? null,
+          forgedById: pr?.forgedById ?? null, forgedByName: pr?.forgedByName ?? null,
+          fake: !!pr && (pr.fake || pr.def === "pista_falsa") };
       }),
       notices: me.notices ?? [],
       canPlay: Object.fromEntries(me.hand.map((c: S) => [c.uid, canUseCard(st, me, c.def)])),
@@ -3663,6 +3936,7 @@ export function joinState(st: S, name: string, token?: string):
   if (returning) {
     if (!token || token !== returning.token)
       return { ok: false, error: "Esse nome já está na mesa. Para voltar ao seu personagem, use o aparelho em que você estava jogando, pelo botão “↩️ Voltar para a mesa”.", player: null };
+    markPresence(st, returning, true);
     log(st, `${returning.name} voltou à mesa.`);
     return { ok: true, error: null, player: returning };
   }
@@ -3672,6 +3946,7 @@ export function joinState(st: S, name: string, token?: string):
     return { ok: false, error: "Sala cheia: máximo de 8 jogadores.", player: null };
   const p = makePlayer(name, false);
   p.color = COLORS[st.players.length % COLORS.length] as string;
+  markPresence(st, p, true);
   st.players.push(p);
   log(st, `${name} sentou à mesa.`);
   return { ok: true, error: null, player: p };
@@ -3682,7 +3957,8 @@ export function actState(st: S, me: S, args: S, opts?: { paceBots?: boolean }): 
   // Recuperação automática ("travou"): qualquer jogador pode acordar
   // a mesa — se a vez é de um robô e nada andou (mesa reaberta, rede
   // caiu no meio), os robôs jogam agora, sem perder a mesa.
-  if (args.type === "despertar") { runBots(st); return null; }
+  markPresence(st, me, args.type !== "leave");
+  if (args.type === "despertar") { enforceTurnTimeout(st); runBots(st); refreshTurnClock(st); return null; }
   if (args.type === "chat") {
     const text = String(args.text ?? "").trim().slice(0, 400);
     if (!text) return "Escreva alguma coisa para a mesa.";
@@ -3704,5 +3980,6 @@ export function actState(st: S, me: S, args: S, opts?: { paceBots?: boolean }): 
   // paceBots: quem chama espaça os passos dos robôs (câmera
   // acompanha cada um andando); sem isso, robôs jogam na hora.
   if (!error && !opts?.paceBots) runBots(st);
+  refreshTurnClock(st);
   return error;
 }

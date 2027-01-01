@@ -23,6 +23,10 @@ type S = any;
 // ================================================================
 
 export const LAYOUT_STORAGE_KEY = "mansao-layout-v1";
+// Campo editado (casas + cômodos) salvo SEPARADO do layout
+// (Yuri, 01/01): edição salva para sempre neste aparelho —
+// atualizar o jogo/layout não apaga as casas que ele editou.
+export const FIELD_STORAGE_KEY = "mansao-campo-salvo-v1";
 
 export const DEFAULT_LAYOUT: S = {
   version: 2,
@@ -306,17 +310,55 @@ export function normalizeLayout(raw: S): S {
   };
 }
 
+export function loadSavedField(): { houses: S; rooms: S } | null {
+  try {
+    const raw = localStorage.getItem(FIELD_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || !("houses" in parsed) || !("rooms" in parsed)) return null;
+    return {
+      houses: Number(parsed.version) >= 2 ? normalizeHousesLayout(parsed.houses) : null,
+      rooms: normalizeRoomDefs(parsed.rooms),
+    };
+  } catch { return null; }
+}
+export function saveSavedField(houses: S, rooms: S): boolean {
+  try {
+    const clean = {
+      version: 2,
+      houses: normalizeHousesLayout(houses),
+      rooms: normalizeRoomDefs(rooms),
+      savedAt: Date.now(),
+    };
+    const text = JSON.stringify(clean);
+    localStorage.setItem(FIELD_STORAGE_KEY, text);
+    return localStorage.getItem(FIELD_STORAGE_KEY) === text;
+  } catch { return false; }
+}
 export function loadLayout(): S {
   try {
     const raw = localStorage.getItem(LAYOUT_STORAGE_KEY);
-    return raw ? normalizeLayout(JSON.parse(raw)) : normalizeLayout(null);
+    const layout = raw ? normalizeLayout(JSON.parse(raw)) : normalizeLayout(null);
+    const field = loadSavedField();
+    if (field) {
+      // Campo salvo separado manda: mesmo se o layout voltar ao
+      // padrão numa atualização, casas/cômodos editados ficam.
+      layout.houses = field.houses;
+      layout.rooms = field.rooms;
+    } else if (layout.houses || layout.rooms) {
+      // Migração: edição antiga dentro do layout vira campo salvo.
+      saveSavedField(layout.houses, layout.rooms);
+    }
+    return layout;
   } catch { return normalizeLayout(null); }
 }
 
 export function saveLayout(cfg: S): boolean {
   try {
-    const text = JSON.stringify(normalizeLayout(cfg));
+    const clean = normalizeLayout(cfg);
+    const text = JSON.stringify(clean);
     localStorage.setItem(LAYOUT_STORAGE_KEY, text);
+    saveSavedField(clean.houses, clean.rooms);
     // Confere a gravação de verdade: salvar só conta se reler igual.
     return localStorage.getItem(LAYOUT_STORAGE_KEY) === text;
   } catch { return false; }
@@ -646,6 +688,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
   const [selHouse, setSelHouse] = useState<string>("");
   const [houseMsg, setHouseMsg] = useState("");
   const [houseHistory, setHouseHistory] = useState<S[]>([]);
+  const [showHouseArrows, setShowHouseArrows] = useState(true);
   const roomDefs: RoomDef[] = roomDefsOrDefault(cfg.rooms);
   const houses: S[] = cfg.houses ?? defaultHouses(roomDefs);
   const houseAt = (c: number, r: number) => houses.find((h: S) => h.c === c && h.r === r);
@@ -667,9 +710,12 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
   const isSoleiraAt = (c: number, r: number) =>
     !!cfg.houses && !visibleHouseAt(c, r)
     && connectHouses(houses, roomDefs).some((h: S) => h.c === c && h.r === r && !h.off && !h.gone);
-  const applyHouses = (list: S[], msg: string) => {
+  const applyHouses = (list: S[] | null, msg: string) => {
     setHouseHistory((prev) => [...prev.slice(-29), houses]);
-    setHouseMsg(msg);
+    // Salva na hora, separado: não precisa lembrar do Salvar e
+    // não se perde quando o jogo atualiza.
+    const saved = saveSavedField(list, cfg.rooms);
+    setHouseMsg(saved ? `${msg} ✅ Salvo para sempre neste aparelho.` : `${msg} ⚠️ Não consegui gravar neste aparelho.`);
     set({ houses: list });
   };
   const houseTap = (c: number, r: number) => {
@@ -682,7 +728,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
       if (house || isSoleiraAt(c, r)) { setHouseMsg(`Já tem uma casa aí, em ${roomLabel}.`); return; }
       applyHouses(
         [...houses.filter((h: S) => !(h.c === c && h.r === r)), { c, r }],
-        `Casa adicionada em ${roomLabel}. Toque em 💾 Salvar para valer no jogo.`);
+        `Casa adicionada em ${roomLabel}.`);
       setSelHouse(key);
       return;
     }
@@ -702,8 +748,8 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
       applyHouses(
         [...houses.filter((h: S) => !(h.c === c && h.r === r)), { c, r, gone: true }],
         soleira
-          ? `Casa verde de passagem (↔) removida de ${roomLabel} — ela não volta sozinha. Toque em 💾 Salvar para valer no jogo.`
-          : `Casa removida de ${roomLabel} — ela não volta sozinha. Toque em 💾 Salvar para valer no jogo.`);
+          ? `Casa verde de passagem (↔) removida de ${roomLabel} — ela não volta sozinha.`
+          : `Casa removida de ${roomLabel} — ela não volta sozinha.`);
       if (selHouse === key) setSelHouse("");
       return;
     }
@@ -755,7 +801,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
     const next = houses
       .filter((h: S) => !(h.gone && h.c === c && h.r === r))
       .map((h: S) => h === moving ? { c, r, ...(h.off ? { off: true } : {}) } : h);
-    applyHouses(next, `Casa movida para ${roomDefs[room]?.name}. Toque em 💾 Salvar para valer no jogo.`);
+    applyHouses(next, `Casa movida para ${roomDefs[room]?.name}.`);
     setSelHouse(`${c},${r}`);
   };
   const moveSelectedHouse = (dc: number, dr: number) => {
@@ -820,6 +866,34 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
           {d.name}
         </span>
       ))}
+      {showHouseArrows && (
+        <svg className="house-editor-arrows" viewBox="0 0 24 15" preserveAspectRatio="none" aria-hidden>
+          <defs>
+            <marker id="house-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="3.2" markerHeight="3.2" orient="auto-start-reverse">
+              <path d="M0,0 L10,5 L0,10 z" fill="#ffd94d" />
+            </marker>
+            <marker id="house-arrow-sel" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="3.6" markerHeight="3.6" orient="auto-start-reverse">
+              <path d="M0,0 L10,5 L0,10 z" fill="#22c55e" />
+            </marker>
+          </defs>
+          {connectedHouses.filter((h: S) => !h.off && !h.gone).flatMap((h: S) =>
+            [[1, 0], [0, 1]].flatMap(([dc = 0, dr = 0]) => {
+              const n = connectedHouses.find((x: S) => !x.off && !x.gone && x.c === h.c + dc && x.r === h.r + dr);
+              if (!n) return [];
+              const selected = selHouse === `${h.c},${h.r}` || selHouse === `${n.c},${n.r}`;
+              const x1 = h.c + 0.5 + dc * 0.2, y1 = h.r + 0.5 + dr * 0.2;
+              const x2 = n.c + 0.5 - dc * 0.2, y2 = n.r + 0.5 - dr * 0.2;
+              return [(
+                <line key={`${h.c},${h.r}-${n.c},${n.r}`} x1={x1} y1={y1} x2={x2} y2={y2}
+                  stroke={selected ? "#22c55e" : "#ffd94d"}
+                  strokeWidth={selected ? 0.11 : 0.055}
+                  strokeOpacity={selected ? 0.98 : 0.62}
+                  markerStart={`url(#${selected ? "house-arrow-sel" : "house-arrow"})`}
+                  markerEnd={`url(#${selected ? "house-arrow-sel" : "house-arrow"})`} />
+              )];
+            }))}
+        </svg>
+      )}
       <div className="house-editor-grid">
         {Array.from({ length: 15 }, (_, r) => Array.from({ length: 24 }, (_, c) => {
           const house = visibleHouseAt(c, r);
@@ -870,7 +944,8 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
       setRoomHistory((prev) => [...prev.slice(-29), cfg.rooms]);
       roomHistoryAt.current = Date.now();
     }
-    setRoomMsg(msg);
+    const saved = saveSavedField(cfg.houses, list);
+    setRoomMsg(saved ? `${msg} ✅ Salvo para sempre neste aparelho.` : `${msg} ⚠️ Não consegui gravar neste aparelho.`);
     set({ rooms: list });
   };
   const updateRoom = (i: number, patch: S, msg: string, history = true) => {
@@ -882,17 +957,17 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
     const x = Math.min(24 - d.w, Math.max(0, Math.round((d.x + dx) * 10) / 10));
     const y = Math.min(15 - d.h, Math.max(0, Math.round((d.y + dy) * 10) / 10));
     if (x === d.x && y === d.y) { setRoomMsg(`${d.name} já está na borda do campo.`); return; }
-    updateRoom(i, { x, y }, `${d.name} movido. Toque em 💾 Salvar para valer no jogo.`);
+    updateRoom(i, { x, y }, `${d.name} movido.`);
   };
   const resizeRoom = (i: number, patch: S) => {
     const d = roomDefs[i] as RoomDef;
     const history = Date.now() - roomHistoryAt.current > 900;
-    updateRoom(i, patch, `Tamanho de ${d.name} ajustado. Toque em 💾 Salvar para valer no jogo.`, history);
+    updateRoom(i, patch, `Tamanho de ${d.name} ajustado.`, history);
   };
   const toggleRemoveRoom = (i: number) => {
     const d = roomDefs[i] as RoomDef;
     if (d.removed) {
-      updateRoom(i, { removed: false }, `${d.name} voltou para a casa. Toque em 💾 Salvar para valer no jogo.`);
+      updateRoom(i, { removed: false }, `${d.name} voltou para a casa.`);
       return;
     }
     if (activeRoomsCount <= 4) {
@@ -900,7 +975,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
       return;
     }
     updateRoom(i, { removed: true },
-      `${d.name} removido da casa: sai do desenho, das provas, do crime e do caminho. Toque em 💾 Salvar para valer no jogo.`);
+      `${d.name} removido da casa: sai do desenho, das provas, do crime e do caminho.`);
   };
   const roomDragRef = useRef<S>(null);
   const roomResizeRef = useRef<S>(null);
@@ -992,7 +1067,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
     try {
       const parsed = JSON.parse(text);
       onChange(normalizeLayout(parsed));
-      setMsg("✅ Layout importado na prévia. Toque em 💾 Salvar para valer no jogo.");
+      setMsg("✅ Layout importado na prévia.");
     } catch {
       setMsg("⚠️ Esse código não é um layout válido. Confira se copiou tudo.");
     }
@@ -1009,7 +1084,7 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
     }
     setResetArmed(false);
     onChange(normalizeLayout(null));
-    setMsg("↩️ Prévia no padrão. Toque em 💾 Salvar para valer no jogo.");
+    setMsg("↩️ Prévia no padrão.");
   };
 
   const fs = (px: number) => Math.round(px * cfg.textScale);
@@ -1082,8 +1157,8 @@ export function LayoutEditor({ cfg, onChange, onSave, onClose, images }: S) {
     blockDragRef.current = null;
     if (drag?.moved) {
       setMsg(drag.mode === "move"
-        ? `🧩 Bloco "${blockLabel(drag.screen, drag.block)}" movido nesta etapa. Toque em 💾 Salvar para valer no jogo.`
-        : `🧩 Tamanho do bloco "${blockLabel(drag.screen, drag.block)}" mudado nesta etapa. Toque em 💾 Salvar para valer no jogo.`);
+        ? `🧩 Bloco "${blockLabel(drag.screen, drag.block)}" movido nesta etapa.`
+        : `🧩 Tamanho do bloco "${blockLabel(drag.screen, drag.block)}" mudado nesta etapa.`);
     }
   };
   const stageBlock = (screenId: string, block: string, content: S, extra: S = {}, opts: S = {}) => {
@@ -1636,7 +1711,7 @@ const dieMock = (value: number, size: number) => {
             <p style={{ fontFamily: "var(--font-display)", fontWeight: 900, fontSize: fs(28) }}>O Detetive venceu!</p>
             <p style={{ fontStyle: "italic", fontSize: fs(15), textAlign: "left", marginTop: 8 }}>🎩 O Detetive conta a história final: a pista na Biblioteca entregou quem apagou a luz…</p>
             <div style={{ display: "grid", gap: 5, marginTop: 10, textAlign: "left" }}>
-              {[["Yuri", "era 🕯️ Inocente · ⭐ 6"], ["Helena", "era 🔪 Assassino · ⭐ 2 · ⛓ preso"], ["Rafael", "era 🕵️ Detetive"]].map(([n, s]) => (
+              {[["Yuri", "era 🕯️ Inocente · ⭐ 6"], ["Helena", "era 🔪 Assassino · ⭐ 2 · ⛓ presa"], ["Rafael", "era 🕵️ Detetive"]].map(([n, s]) => (
                 <p key={n} style={{ background: "var(--surface2)", borderRadius: cfg.radius, padding: "6px 12px", fontSize: fs(14) }}><strong>{n}</strong> <span style={{ color: "var(--dim)" }}>{s}</span></p>
               ))}
             </div>
@@ -1882,7 +1957,7 @@ const dieMock = (value: number, size: number) => {
                         aria-label={`Voltar o bloco ${label} ao lugar e tamanho padrão`}
                         onClick={() => {
                           setBlock(screen, selected, { x: 0, y: 0, sx: 1, sy: 1 });
-                          setMsg(`🧩 Bloco "${label}" de volta ao padrão nesta etapa. Toque em 💾 Salvar para valer no jogo.`);
+                          setMsg(`🧩 Bloco "${label}" de volta ao padrão nesta etapa.`);
                         }}>
                         ↩️ Bloco no padrão
                       </button>
@@ -1892,7 +1967,7 @@ const dieMock = (value: number, size: number) => {
                           const reset: S = {};
                           for (const [id] of LAYOUT_BLOCKS[screen] ?? []) reset[id] = { x: 0, y: 0, sx: 1, sy: 1 };
                           set({ blocks: { ...cfg.blocks, [screen]: reset } });
-                          setMsg("🧩 Blocos desta etapa de volta ao padrão. Toque em 💾 Salvar para valer no jogo.");
+                          setMsg("🧩 Blocos desta etapa de volta ao padrão.");
                         }}>
                         ↩️ Etapa no padrão
                       </button>
@@ -2010,6 +2085,16 @@ const dieMock = (value: number, size: number) => {
                     className={`layout-editor-screen-btn ${houseTool === id ? "is-on" : ""}`}>{label}</button>
                 ))}
               </div>
+              <div className="layout-editor-toggle-row">
+                <button type="button" aria-pressed={showHouseArrows}
+                  onClick={() => setShowHouseArrows((v) => !v)}
+                  className={`layout-editor-screen-btn ${showHouseArrows ? "is-on" : ""}`}>
+                  {showHouseArrows ? "➡️ Flechas do caminho: ligadas" : "➡️ Flechas do caminho: desligadas"}
+                </button>
+              </div>
+              <p className="layout-editor-note">
+                As <strong>flechas</strong> mostram a ligação/ordem entre casas vizinhas: o peão anda seguindo essas ligações, um sentido só na jogada. Toque numa casa para destacar as ligações dela em verde.
+              </p>
               <p className="layout-editor-note">
                 {houseTool === "mover" && "Arraste uma casa marrom para um quadrado vazio, ou toque nela e depois no destino. As setas movem a casa selecionada."}
                 {houseTool === "adicionar" && "Toque num quadrado vazio (com +) para criar uma casa nova ali."}
@@ -2030,13 +2115,14 @@ const dieMock = (value: number, size: number) => {
                   onClick={() => {
                     const prev = houseHistory[houseHistory.length - 1];
                     setHouseHistory(houseHistory.slice(0, -1));
-                    if (prev) { set({ houses: prev }); setHouseMsg("Última mudança nas casas desfeita."); }
+                    if (prev) { saveSavedField(prev, cfg.rooms); set({ houses: prev }); setHouseMsg("Última mudança nas casas desfeita. ✅ Salvo para sempre neste aparelho."); }
                   }}
                   className="layout-editor-btn layout-editor-btn-ghost">↩️ Desfazer casa</button>
                 <button type="button" disabled={!cfg.houses}
                   onClick={() => {
                     setHouseHistory((prev) => [...prev.slice(-29), houses]);
-                    setHouseMsg("Casas de volta ao desenho padrão. Toque em 💾 Salvar para valer no jogo.");
+                    saveSavedField(null, cfg.rooms);
+                    setHouseMsg("Casas de volta ao desenho padrão. ✅ Salvo para sempre neste aparelho.");
                     set({ houses: null });
                   }}
                   className="layout-editor-btn layout-editor-btn-ghost">🏠 Casas do desenho padrão</button>
@@ -2044,7 +2130,7 @@ const dieMock = (value: number, size: number) => {
               <p className="layout-editor-note">
                 Cada cômodo guarda pelo menos 1 casa ligada, para prova e peão sempre terem onde pisar.
                 Pode deixar poucos quadrados: onde faltar ligação entre cômodos vizinhos, o jogo põe só as casas de passagem (↔) do caminho mais curto — nenhuma casa fica ilhada. E casa removida (inclusive a verde ↔) nunca volta sozinha: se precisar ligar, o caminho contorna por outro quadrado.
-                Depois de mexer, toque em <strong>💾 Salvar</strong> lá em cima.
+                Cada mexida nas casas salva na hora, separada do layout: edição salva para sempre neste aparelho, mesmo quando o jogo atualizar.
               </p>
             </div>
           )}
@@ -2078,7 +2164,7 @@ const dieMock = (value: number, size: number) => {
                           roomHistoryAt.current = Date.now();
                         }}
                         onChange={(e) => updateRoom(selRoom, { name: e.target.value },
-                          "Nome ajustado. Toque em 💾 Salvar para valer no jogo.", false)} />
+                          "Nome ajustado.", false)} />
                     </label>
                     <p className="layout-editor-note">
                       Posição: coluna {Math.round(d.x) + 1}, linha {Math.round(d.y) + 1} · tamanho {d.w} × {d.h} casas
@@ -2123,18 +2209,19 @@ const dieMock = (value: number, size: number) => {
                   onClick={() => {
                     const prev = roomHistory[roomHistory.length - 1];
                     setRoomHistory(roomHistory.slice(0, -1));
+                    saveSavedField(cfg.houses, prev ?? null);
                     set({ rooms: prev ?? null });
-                    setRoomMsg("Última mudança nos cômodos desfeita.");
+                    setRoomMsg("Última mudança nos cômodos desfeita. ✅ Salvo para sempre neste aparelho.");
                   }}
                   className="layout-editor-btn layout-editor-btn-ghost">↩️ Desfazer cômodo</button>
                 <button type="button" disabled={!cfg.rooms}
-                  onClick={() => applyRooms(null, "Cômodos de volta à arte deitada. Toque em 💾 Salvar para valer no jogo.")}
+                  onClick={() => applyRooms(null, "Cômodos de volta à arte deitada.")}
                   className="layout-editor-btn layout-editor-btn-ghost">🚪 Cômodos da arte</button>
               </div>
               <p className="layout-editor-note">
                 Cômodo removido sai do desenho, das provas, do crime e do caminho das casas.
-                A casa guarda pelo menos 4 cômodos de pé. Depois de mexer, toque em
-                <strong> 💾 Salvar</strong> lá em cima — vale para todos os jogadores e para a TV.
+                A casa guarda pelo menos 4 cômodos de pé. Cada mexida nos cômodos salva na hora,
+                separada do layout — edição salva para sempre neste aparelho e vale nas mesas novas, para todos e para a TV.
               </p>
             </div>
           )}

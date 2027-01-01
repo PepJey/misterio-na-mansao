@@ -1,4 +1,4 @@
-import { audioClips } from "./assets";
+import { audioClips, voiceClips } from "./assets";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type S = any;
@@ -117,9 +117,18 @@ function playAudioSrc(src: string, gen: number, hooks?: { onStart?: () => void; 
     audio.playbackRate = SCENE_CLIP_RATE;
     (audio as S).preservesPitch = true;
     let done = false;
+    let watchdog: ReturnType<typeof setTimeout> | null = null;
+    const armWatchdog = (ms: number) => {
+      if (watchdog) clearTimeout(watchdog);
+      watchdog = setTimeout(() => {
+        try { audio.pause(); } catch { /* ignore */ }
+        finish(false);
+      }, ms);
+    };
     const finish = (ok: boolean) => {
       if (done) return;
       done = true;
+      if (watchdog) clearTimeout(watchdog);
       if (current === audio) current = null;
       if (currentFinish === skipFinish) currentFinish = null;
       hooks?.onEnd?.();
@@ -129,6 +138,14 @@ function playAudioSrc(src: string, gen: number, hooks?: { onStart?: () => void; 
     currentFinish = skipFinish;
     audio.onended = () => finish(true);
     audio.onerror = () => finish(false);
+    audio.onloadedmetadata = () => {
+      const dur = Number.isFinite(audio.duration) ? audio.duration * 1000 : 12000;
+      armWatchdog(Math.min(45000, Math.max(5000, dur + 4000)));
+    };
+    // Nunca travar esperando o narrador (Yuri): se o arquivo não
+    // começar em 3s, desiste e a fila anda; o botão pular discreto
+    // aparece na tela nesse meio-tempo.
+    armWatchdog(3000);
     // onStart só quando o aparelho LIBERA o som de verdade
     // (reteste 31/12: avisar antes fazia a tela achar que a voz
     // saiu quando o navegador tinha bloqueado em silêncio).
@@ -138,6 +155,8 @@ function playAudioSrc(src: string, gen: number, hooks?: { onStart?: () => void; 
         finish(false);
         return;
       }
+      const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration * 1000 : 12000;
+      armWatchdog(Math.min(45000, Math.max(5000, dur + 4000)));
       hooks?.onStart?.();
     }).catch(() => finish(false));
   });
@@ -149,7 +168,133 @@ export function playSceneClip(
 ): Promise<boolean> {
   const src = audioClips[key];
   if (!src || typeof Audio === "undefined") return Promise.resolve(false);
-  return enqueue((gen) => playAudioSrc(src, gen, hooks));
+  return enqueue((gen) => playAudioSrc(src, gen, hooks), 9000);
+}
+
+// ---------------------------------------------------------------
+// Vozes gravadas dos 15 itens: narrador, Detetive, personagem
+// homem e personagem mulher, em trechos curtos montados em
+// sequência na mesma fila única. Nome do jogador nunca é falado:
+// personagem quando dá, senão “Jogador 1”, “Jogador 2”…
+export type VoiceSegment = { key: string; text?: string };
+export function playRecordedSequence(segments: VoiceSegment[], hooks?: NarrationHooks): boolean {
+  const usable = segments.filter((seg) => !!voiceClips[seg.key]);
+  if (!usable.length || typeof Audio === "undefined") return false;
+  const expected = usable.reduce((n, seg) => n + Math.max(900, (seg.text ?? "").length * 72), 0);
+  void enqueue(async (gen) => {
+    let started = false;
+    for (let i = 0; i < usable.length; i++) {
+      if (gen !== generation) return false;
+      const seg = usable[i] as VoiceSegment;
+      if (seg.text) hooks?.onPhrase?.(i, seg.text, usable.length);
+      const ok = await playAudioSrc(voiceClips[seg.key] as string, gen, {
+        onStart: () => { if (!started) { started = true; hooks?.onStart?.(); } },
+      });
+      if (!ok && gen !== generation) return false;
+      // Um trecho falhou: segue para o próximo, nunca trava.
+    }
+    hooks?.onEnd?.();
+    return started;
+  }, expected);
+  return true;
+}
+const PERSONALITY_ORDER = [
+  "A Viúva Elegante", "O Mordomo Fiel", "A Jornalista Curiosa", "O Médico da Família",
+  "O Herdeiro Arrogante", "A Governanta Silenciosa", "O Padre Visitante", "A Atriz Famosa",
+  "A Herdeira Rebelde", "O Sobrinho Ambicioso",
+];
+const PROOF_ORDER = ["objeto", "pegada", "anotacao", "testemunha", "dna", "fragmento", "chave", "item", "pista_falsa"];
+const DETECTIVE_CARD_ORDER = [
+  "testemunha_ocular", "dedo_duro", "mentira_exposta", "falsas_pistas", "jogo_psicologico",
+  "pressao_policial", "duvida_razoavel", "infiltrado", "teste_confianca",
+  "investigacao_reaberta", "verdade_consequencia", "prova_irrefutavel",
+];
+export function speakDiceCall(hooks?: NarrationHooks): boolean {
+  return playRecordedSequence([{ key: "narrador-role-dados", text: "Rolem os dados, pessoal." }], hooks);
+}
+export function speakDiceResult(
+  opts: { personality?: string | null; playerIndex?: number; value: number; callFirst?: boolean },
+  hooks?: NarrationHooks,
+): boolean {
+  const idx = opts.personality ? PERSONALITY_ORDER.indexOf(opts.personality) : -1;
+  const who: VoiceSegment = idx >= 0
+    ? { key: `narrador-personagem-${idx}`, text: opts.personality ?? "" }
+    : { key: `narrador-jogador-${Math.min(8, Math.max(1, opts.playerIndex ?? 1))}`, text: `Jogador ${Math.min(8, Math.max(1, opts.playerIndex ?? 1))}` };
+  return playRecordedSequence([
+    ...(opts.callFirst ? [{ key: "narrador-role-dados", text: "Rolem os dados, pessoal." }] : []),
+    who,
+    { key: "narrador-tirou", text: "tirou" },
+    { key: `narrador-numero-${Math.min(6, Math.max(1, opts.value))}`, text: String(opts.value) },
+  ], hooks);
+}
+export function speakProofFound(
+  opts: { def?: string | null; roomIndex?: number | null; known?: boolean },
+  hooks?: NarrationHooks,
+): boolean {
+  const proofIdx = opts.def ? PROOF_ORDER.indexOf(opts.def) : -1;
+  const segments: VoiceSegment[] = [{ key: "narrador-pista-encontrada", text: "Pista encontrada" }];
+  if (opts.known && proofIdx >= 0) segments.push({ key: `narrador-pista-${proofIdx}` });
+  if (typeof opts.roomIndex === "number" && opts.roomIndex >= 0 && opts.roomIndex < 12)
+    segments.push({ key: `narrador-comodo-${opts.roomIndex}` });
+  return playRecordedSequence(segments, hooks);
+}
+export function speakDetectiveAnnounce(
+  opts: { opening?: boolean; cardDefs?: string[] },
+  hooks?: NarrationHooks,
+): boolean {
+  const segments: VoiceSegment[] = [];
+  if (opts.opening) segments.push({ key: "detetive-senta-olhos", text: "Senta. Olha nos meus olhos." });
+  segments.push({ key: "detetive-puxei-carta", text: "Puxei esta carta para você:" });
+  for (const def of opts.cardDefs ?? []) {
+    const idx = DETECTIVE_CARD_ORDER.indexOf(def);
+    if (idx >= 0) segments.push({ key: `detetive-carta-${idx}` });
+  }
+  return playRecordedSequence(segments, hooks);
+}
+export function speakDetectiveProofQuestion(hooks?: NarrationHooks): boolean {
+  return playRecordedSequence([
+    { key: "detetive-contar-pista", text: "Você quer me contar mais alguma coisa sobre essa pista?" },
+  ], hooks);
+}
+export function speakDiscussionScene(hooks?: NarrationHooks): boolean {
+  return playRecordedSequence([
+    { key: "narrador-clima-esquentou", text: "O clima esquentou." },
+    { key: "narrador-discussao", text: "Discussão na mesa." },
+  ], hooks);
+}
+export function speakEventRecorded(def: string, hooks?: NarrationHooks): boolean {
+  return playRecordedSequence([{ key: `narrador-evento-${def}` }], hooks);
+}
+export function speakSecretPassage(hooks?: NarrationHooks): boolean {
+  return playRecordedSequence([{ key: "narrador-passagem-secreta", text: "Passagem secreta encontrada." }], hooks);
+}
+// Barulho de dado na mesa, sempre que o dado rola (Yuri): cliques
+// curtos de madeira gerados na hora, sem arquivo pesado.
+let diceAudioCtx: AudioContext | null = null;
+export function playDiceSound() {
+  try {
+    const Ctx = window.AudioContext || (window as S).webkitAudioContext;
+    if (!Ctx) return;
+    diceAudioCtx = diceAudioCtx ?? new Ctx();
+    const ctx = diceAudioCtx;
+    if (ctx.state === "suspended") void ctx.resume();
+    const clicks = 7;
+    for (let i = 0; i < clicks; i++) {
+      const t = ctx.currentTime + i * 0.13 + Math.random() * 0.04;
+      const dur = 0.045;
+      const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * dur), ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let j = 0; j < data.length; j++) data[j] = (Math.random() * 2 - 1) * Math.pow(1 - j / data.length, 2.2);
+      const src = ctx.createBufferSource(); src.buffer = buffer;
+      const filter = ctx.createBiquadFilter(); filter.type = "bandpass";
+      filter.frequency.value = 1800 + Math.random() * 1400; filter.Q.value = 1.1;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.5 - i * 0.045, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      src.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
+      src.start(t);
+    }
+  } catch { /* sem som de dado neste aparelho: segue o jogo */ }
 }
 
 // ------------------------------------------------------------------
@@ -277,8 +422,15 @@ function speakPhrases(
       utter.pitch = kind === "narrador" ? 0.72 : 1.3;
       utter.volume = 1;
       utter.onstart = () => {
-        if (watchdog) clearTimeout(watchdog);
         if (!started) { started = true; hooks?.onStart?.(); }
+        // Vigia da frase: passou do tempo dela + 4s sem terminar,
+        // cancela e segue — nunca trava esperando o narrador.
+        if (watchdog) clearTimeout(watchdog);
+        watchdog = setTimeout(() => {
+          if (settled) return;
+          try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
+          i += 1; next();
+        }, expectedSpeechMs(phrase) + 4000);
       };
       utter.onend = () => { if (watchdog) clearTimeout(watchdog); i += 1; next(); };
       utter.onerror = (e) => {
@@ -423,38 +575,6 @@ export const PERSONALITY_VOICES: Record<string, { pitch: number; rate: number; f
   "A Detetive": { pitch: 0.85, rate: 0.9, female: true },
 };
 
-function speakAsCharacter(
-  personality: string | null | undefined,
-  phrase: string,
-  gen: number,
-): Promise<boolean> {
-  const spec = (personality && PERSONALITY_VOICES[personality]) || null;
-  return new Promise<boolean>((resolve) => {
-    let settled = false;
-    const settle = (ok: boolean) => {
-      if (settled) return;
-      settled = true;
-      if (currentFinish === skipFinish) currentFinish = null;
-      resolve(ok && gen === generation);
-    };
-    const skipFinish = () => settle(false);
-    currentFinish = skipFinish;
-    const utter = new SpeechSynthesisUtterance(phrase);
-    const voice = pickVoice(spec?.female ? "alegre" : "narrador");
-    utter.lang = voice?.lang || "pt-BR";
-    if (voice) utter.voice = voice;
-    utter.pitch = spec?.pitch ?? 1;
-    utter.rate = spec?.rate ?? 0.98;
-    utter.volume = 1;
-    utter.onend = () => settle(true);
-    utter.onerror = () => settle(false);
-    try {
-      window.speechSynthesis.resume();
-      window.speechSynthesis.speak(utter);
-    } catch { settle(false); }
-  });
-}
-
 // Apertou o botão: só o anúncio do Detetive (a frase vem depois,
 // conforme a carta que ele colocar).
 export function speakIntervention(
@@ -482,17 +602,50 @@ export function speakIntervention(
 // Colocou a carta: o personagem fala a frase universal daquela
 // carta/história com a voz da personalidade dele. Vale também
 // para o "Prefiro ficar em silêncio." de quem foi silenciado.
+const CHARACTER_PHRASE_KEYS: Record<string, string> = {
+  [INTERVENTION_PHRASES[0] as string]: "intervencao-0",
+  [INTERVENTION_PHRASES[1] as string]: "intervencao-1",
+  [INTERVENTION_PHRASES[2] as string]: "intervencao-2",
+  [INTERVENTION_PHRASES[3] as string]: "intervencao-3",
+  [INTERVENTION_PHRASES[4] as string]: "intervencao-4",
+  "Prefiro ficar em silêncio.": "silencio",
+  "Mais uma noite tranquila nesta mansão. Ninguém viu nada.": "final-escapou",
+  "Não era para terminar assim. Eu quase consegui.": "final-preso",
+  "Prenderam a pessoa errada. Eu vou embora sem olhar para trás.": "final-inocente-preso",
+};
+export function characterVoiceKind(personality: string | null | undefined): "homem" | "mulher" {
+  const spec = personality ? PERSONALITY_VOICES[personality] : null;
+  if (spec) return spec.female ? "mulher" : "homem";
+  return String(personality ?? "").startsWith("A ") ? "mulher" : "homem";
+}
 export function speakCharacterPhrase(
   personality: string | null | undefined,
   phrase: string,
   hooks?: NarrationHooks,
 ): boolean {
-  if (!eventSpeechSupported() || !phrase.trim()) return false;
-  void enqueue(async (gen) => {
-    hooks?.onStart?.();
-    const ok = await speakAsCharacter(personality, phrase, gen);
-    hooks?.onEnd?.();
-    return ok;
-  }, expectedSpeechMs(phrase));
-  return true;
+  // Voz do personagem gravada (homem/mulher) para as frases
+  // fixas. Frase livre/digitada não volta para voz robótica:
+  // fica como legenda escrita na tela.
+  const key = CHARACTER_PHRASE_KEYS[phrase.trim()];
+  if (!key) return false;
+  return playRecordedSequence(
+    [{ key: `${characterVoiceKind(personality)}-${key}`, text: phrase }], hooks);
+}
+export function speakFinalCharacter(
+  personality: string | null | undefined,
+  kind: "escapou" | "preso" | "inocente-preso",
+  hooks?: NarrationHooks,
+): boolean {
+  const text = kind === "escapou"
+    ? "Mais uma noite tranquila nesta mansão. Ninguém viu nada."
+    : kind === "preso"
+      ? "Não era para terminar assim. Eu quase consegui."
+      : "Prenderam a pessoa errada. Eu vou embora sem olhar para trás.";
+  return playRecordedSequence(
+    [{ key: `${characterVoiceKind(personality)}-final-${kind}`, text }], hooks);
+}
+export function speakDetectiveFinalStory(hooks?: NarrationHooks): boolean {
+  return playRecordedSequence([
+    { key: "detetive-historia-final", text: "Agora eu conto como tudo aconteceu." },
+  ], hooks);
 }

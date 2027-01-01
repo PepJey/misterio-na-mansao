@@ -23,6 +23,7 @@
 import {
   freshLobby, startMatch, addRobot, botStep, viewFor, spectatorView, currentActor,
   joinState, actState, addSpectatorChat, log, playerById, tilesFor,
+  markPresence, refreshTurnClock, enforceTurnTimeout,
 } from "./engine";
 import { MqttPool, type MqttMsg } from "./mqtt";
 
@@ -135,6 +136,8 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
   let tvState: S = null;
   let tvVersion = -1;
   let heartbeat: ReturnType<typeof setInterval> | null = null;
+  let presenceTimer: ReturnType<typeof setInterval> | null = null;
+  let hostClosed = false;
   let started = false;
   const pendingRes = new Map<string, (v: S) => void>();
   const waiters = new Set<() => void>();
@@ -377,7 +380,27 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
 
   function startHeartbeat() {
     if (heartbeat) clearInterval(heartbeat);
-    heartbeat = setInterval(publishHostMsg, 10000);
+    heartbeat = setInterval(() => {
+      if (!session || session.role !== "host" || !hostSt || hostClosed) return;
+      const me = playerById(hostSt, session.pid);
+      if (me) markPresence(hostSt, me, true);
+      const timedOut = enforceTurnTimeout(hostSt);
+      const clockChanged = refreshTurnClock(hostSt);
+      publishHostMsg();
+      if (timedOut || clockChanged) void publishAll();
+    }, 5000);
+  }
+  function startPresenceTimer() {
+    if (presenceTimer) clearInterval(presenceTimer);
+    presenceTimer = setInterval(() => {
+      if (session?.role === "guest") void guestSync();
+    }, 20000);
+  }
+  function stopPresenceTimers() {
+    if (heartbeat) clearInterval(heartbeat);
+    heartbeat = null;
+    if (presenceTimer) clearInterval(presenceTimer);
+    presenceTimer = null;
   }
 
   async function hostReply(reqId: string, key: CryptoKey, payload: S) {
@@ -477,6 +500,9 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
         const body = await decryptJson(key, env.iv, env.ct);
         if (body.token !== me.token) return;
         if (env.k === "sync") {
+          markPresence(hostSt, me, true);
+          enforceTurnTimeout(hostSt);
+          refreshTurnClock(hostSt);
           await Promise.race([publishAll(), new Promise((res) => setTimeout(res, 2500))]);
           await hostReply(reqId, key, { ok: true, error: null, version });
           return;
@@ -600,6 +626,11 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
       if (session.role === "host" && session.hostState && priv) {
         hostSt = session.hostState;
         version = session.version ?? 0;
+        hostClosed = false;
+        const me = playerById(hostSt, session.pid);
+        if (me) markPresence(hostSt, me, true);
+        enforceTurnTimeout(hostSt);
+        refreshTurnClock(hostSt);
         void pool.start();
         pool.subscribe(topic(session.code, "req"));
         publishHostMsg();
@@ -611,6 +642,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
         myKey = await sharedKey(priv, session.hostPubJwk);
         void pool.start();
         pool.subscribe(topic(session.code, `st/${session.pid}`));
+        startPresenceTimer();
         void guestSync();
         return;
       }
@@ -655,8 +687,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     // Apaga os anúncios retidos da mesa antiga para ninguém cair nela.
     pool.publish(topic(session.code, "host"), "", true);
     pool.publish(topic(session.code, "tv"), "", true);
-    if (heartbeat) clearInterval(heartbeat);
-    heartbeat = null;
+    stopPresenceTimers();
     if (publishTimer) clearTimeout(publishTimer);
     publishTimer = null;
     lastPublishAt = 0;
@@ -696,12 +727,24 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     let savedHouses: S = null;
     let savedRooms: S = null;
     try {
-      const rawLayout = storage.getItem("mansao-layout-v1");
-      if (rawLayout) {
-        const parsed = JSON.parse(rawLayout);
-        // Casas da grade antiga (layout v1) não valem nos cômodos novos.
-        savedHouses = Number(parsed?.version) >= 2 ? (parsed?.houses ?? null) : null;
-        savedRooms = parsed?.rooms ?? null;
+      // Campo salvo separado (casas + cômodos) manda: edição do
+      // Yuri não se perde quando o jogo/layout atualiza.
+      const rawField = storage.getItem("mansao-campo-salvo-v1");
+      if (rawField) {
+        const parsed = JSON.parse(rawField);
+        if (parsed && typeof parsed === "object" && "houses" in parsed && "rooms" in parsed) {
+          savedHouses = Number(parsed?.version) >= 2 ? (parsed?.houses ?? null) : null;
+          savedRooms = parsed?.rooms ?? null;
+        }
+      }
+      if (!rawField) {
+        const rawLayout = storage.getItem("mansao-layout-v1");
+        if (rawLayout) {
+          const parsed = JSON.parse(rawLayout);
+          // Casas da grade antiga (layout v1) não valem nos cômodos novos.
+          savedHouses = Number(parsed?.version) >= 2 ? (parsed?.houses ?? null) : null;
+          savedRooms = parsed?.rooms ?? null;
+        }
       }
     } catch { savedHouses = null; savedRooms = null; }
     const st = freshLobby(name, savedHouses, savedRooms);
@@ -720,6 +763,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
       privJwk: keys.privJwk, pubJwk: keys.pubJwk, hostPubJwk: keys.pubJwk,
       hostState: st, version: 0, guestPubs: {},
     };
+    hostClosed = false;
     save();
     pool.subscribe(topic(code, "req"));
     void publishAll();
@@ -733,7 +777,16 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     const name = args.name.trim().slice(0, 24);
     if (!name) return { ok: false, error: "Escreva seu nome para sentar à mesa.", code, token: null, state: null };
     if (session?.role === "host" && session.code === code) {
-      return { ok: true, error: null, code, token: session.token, state: viewFor(hostSt, playerById(hostSt, session.pid)) };
+      hostClosed = false;
+      const me = playerById(hostSt, session.pid);
+      if (me) markPresence(hostSt, me, true);
+      enforceTurnTimeout(hostSt);
+      refreshTurnClock(hostSt);
+      pool.subscribe(topic(code, "req"));
+      publishHostMsg();
+      void publishAll();
+      startHeartbeat();
+      return { ok: true, error: null, code, token: session.token, state: viewFor(hostSt, me) };
     }
     // Voltando à mesma mesa deste aparelho: retoma a sessão guardada.
     if (session?.role === "guest" && session.code === code
@@ -787,6 +840,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     latestVersion = res.version ?? 0;
     save();
     pool.subscribe(topic(code, `st/${res.pid}`));
+    startPresenceTimer();
     return { ok: true, error: null, code, token: res.token, state: res.state };
   }
 
@@ -798,12 +852,16 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     }
     if (session.role === "host") {
       const me = playerById(hostSt, session.pid);
+      if (!hostClosed && me) markPresence(hostSt, me, true);
+      const timedOut = enforceTurnTimeout(hostSt);
+      const clockChanged = refreshTurnClock(hostSt);
+      if (timedOut || clockChanged) void publishAll();
       return { ok: true, error: null, code, token: session.token, state: viewFor(hostSt, me) };
     }
     if (latestState) {
       // Se alguma atualização se perdeu (servidor caiu no meio),
       // pede o estado de novo de tempos em tempos, sem travar a tela.
-      if (Date.now() - lastGuestSyncAt > 12000) void guestSync();
+      if (Date.now() - lastGuestSyncAt > 18000) void guestSync();
       return { ok: true, error: null, code, token: session.token, state: latestState };
     }
     pool.subscribe(topic(code, `st/${session.pid}`));
@@ -817,6 +875,9 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     await ensureStarted();
     const code = args.code.trim().toUpperCase();
     if (session?.role === "host" && session.code === code && hostSt) {
+      const timedOut = enforceTurnTimeout(hostSt);
+      const clockChanged = refreshTurnClock(hostSt);
+      if (timedOut || clockChanged) void publishAll();
       return { ok: true, error: null, code, token: null, state: spectatorView(hostSt) };
     }
     if (tvCode !== code) { tvCode = code; tvState = null; tvVersion = -1; }
@@ -892,8 +953,37 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     return { ok: !!res.ok, error: res.error ?? null, code, token: session.token, state: latestState };
   }
 
+  async function leaveRoom(expectedCode?: string): Promise<void> {
+    await ensureStarted();
+    if (!session) return;
+    if (expectedCode && session.code !== expectedCode) return;
+    if (session.role === "host" && hostSt) {
+      const me = playerById(hostSt, session.pid);
+      if (me) actState(hostSt, me, { type: "leave" }, { paceBots: true });
+      hostClosed = true;
+      stopPresenceTimers();
+      // Publica a saída e limpa os anúncios retidos: ninguém vê o
+      // anfitrião como se ainda estivesse dentro.
+      await publishAllNow();
+      pool.publish(topic(session.code, "host"), "", true);
+      pool.publish(topic(session.code, "tv"), "", true);
+      return;
+    }
+    if (session.role === "guest" && myKey) {
+      stopPresenceTimers();
+      // Melhor esforço, sem esperar resposta (fechar a página não
+      // pode travar): a presença também cai por falta de sinal.
+      try {
+        const reqId = randomHex(16);
+        const sealed = await encryptJson(myKey, { token: session.token, args: { type: "leave" } });
+        pool.publish(topic(session.code, "req"),
+          JSON.stringify({ k: "act", reqId, pid: session.pid, ...sealed }));
+      } catch { /* presença cai pelo silêncio */ }
+    }
+  }
+
   return {
-    createRoom, joinRoom, getState, watchRoom, act, spectatorChat,
+    createRoom, joinRoom, getState, watchRoom, act, spectatorChat, leaveRoom,
     setStateListener: (fn: (() => void) | null) => { stateListener = fn; },
   };
 }
