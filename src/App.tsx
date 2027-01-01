@@ -17,7 +17,7 @@ const FIELDS = {
 import {
   playSceneClip, stopSceneClips, SCENE_CLIP_LABELS, SCENE_CLIP_RATE,
   speakWelcome, WELCOME_LINES, speakIntervention, speakCharacterPhrase, splitPhrases, stopEventSpeech,
-  subscribeNarration, skipNarration, playDiceSound, speakDiceResult,
+  subscribeNarration, skipNarration, playDiceSound, unlockDiceAudio, speakDiceResult,
   speakProofFound, speakDetectiveAnnounce, speakDetectiveProofQuestion,
   speakDiscussionScene, speakEventRecorded, speakSecretPassage,
   speakFinalCharacter, speakDetectiveFinalStory,
@@ -73,6 +73,10 @@ const adj = (name: string | null | undefined, personality: string | null | undef
   (isFemale(name, personality) ? fem : masc);
 const personalityLabel = (p: S) =>
   p?.personality ? `${p.personalityInfo?.icon ? `${p.personalityInfo.icon} ` : ""}${p.personality}` : "";
+// Empate ganha (Yuri): regra única da tela — só atinge se o
+// Detetive tirar MAIOR que o interrogado. 5x5 escapa.
+const interrogationHit = (targetRoll: number, detectiveRoll: number) =>
+  detectiveRoll > targetRoll;
 const proofOriginLabel = (p: S) => {
   if (!p) return "";
   if (p.fake || p.def === "pista_falsa") return p.forgedByName ? `Pista Falsa plantada por ${p.forgedByName}` : "Pista Falsa";
@@ -564,6 +568,17 @@ function loadLastTable(): { code: string; name: string; token?: string } | null 
 export function App() {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const stage = useStage(boxRef);
+  useEffect(() => {
+    // Primeiro toque/clique/tecla libera o barulho dos dados
+    // (WebAudio suspenso não toca; teste oficial 1s).
+    const unlock = () => unlockDiceAudio();
+    window.addEventListener("pointerdown", unlock, { capture: true });
+    window.addEventListener("keydown", unlock, { capture: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock, { capture: true });
+      window.removeEventListener("keydown", unlock, { capture: true });
+    };
+  }, []);
   const [savedLayout, setSavedLayout] = useState(loadLayout);
   const [draftLayout, setDraftLayout] = useState<S>(null);
   const [layoutToast, setLayoutToast] = useState("");
@@ -1286,28 +1301,36 @@ function useInterventionSpeech(st: S, audioOn: boolean) {
 // discussão chama "o clima esquentou" e Passagem Secreta é
 // anunciada. Tudo na fila única, sem sobrepor.
 function useRecordedVoices(st: S, audioOn: boolean) {
-  // Começa no seq atual: entrar no meio não repete o passado, mas
-  // o primeiro dado/interrogação/discussão/cena depois de abrir
-  // fala normalmente (não fica silenciado).
-  const seenDice = useRef<number>(st?.lastDice?.seq ?? 0);
-  const seenInter = useRef<number>(st?.interrogation?.seq ?? 0);
-  const seenDiscussion = useRef<number>(st?.lastDiscussion?.seq ?? 0);
-  const seenScene = useRef<number>(st?.lastScene?.seq ?? 0);
+  // Refeito do zero (Yuri: parte que falha se refaz, não remenda):
+  // um único registro de eventos já falados, por chave. Cada
+  // rolagem/anúncio/discussão/cena fala uma vez só nesta tela;
+  // entrar no meio não repete o passado.
+  const spokenRef = useRef<Set<string> | null>(null);
+  if (spokenRef.current === null) {
+    spokenRef.current = new Set([
+      st?.lastDice ? `dice:${st.lastDice.seq}` : "",
+      st?.interrogation ? `inter:${st.interrogation.seq}` : "",
+      st?.lastDiscussion ? `disc:${st.lastDiscussion.seq}` : "",
+      st?.lastScene ? `scene:${st.lastScene.seq}` : "",
+    ].filter(Boolean));
+  }
+  const openingSpokenRef = useRef(false);
+  const claim = (key: string) => {
+    const spoken = spokenRef.current as Set<string>;
+    if (spoken.has(key)) return false;
+    spoken.add(key);
+    return true;
+  };
   useEffect(() => {
     const dice = st?.lastDice;
-    if (!dice) return;
-    if (dice.seq === seenDice.current) return;
-    seenDice.current = dice.seq;
-    if (!audioOn) return;
-    playDiceSound();
-    const rolls: S[] = dice.rolls ?? [];
-    rolls.forEach((roll: S, i: number) => {
+    if (!dice || !claim(`dice:${dice.seq}`) || !audioOn) return;
+    playDiceSound(dice.seq);
+    (dice.rolls ?? []).forEach((roll: S, i: number) => {
       const cleanName = String(roll.name ?? "").replace(/\s*\(.*\)\s*$/, "").trim();
       const player = (st.players ?? []).find((x: S) => x.name === cleanName);
-      const playerIndex = player ? (st.players ?? []).findIndex((x: S) => x.id === player.id) + 1 : i + 1;
       speakDiceResult({
         personality: player?.personality ?? null,
-        playerIndex,
+        playerIndex: player ? (st.players ?? []).findIndex((x: S) => x.id === player.id) + 1 : i + 1,
         value: roll.value,
         callFirst: i === 0,
       }, speechHooks);
@@ -1323,30 +1346,28 @@ function useRecordedVoices(st: S, audioOn: boolean) {
   }, [st?.lastDice?.seq, audioOn]);
   useEffect(() => {
     const inter = st?.interrogation;
-    if (!inter) return;
-    if (inter.seq === seenInter.current) return;
-    seenInter.current = inter.seq;
-    if (!audioOn) return;
+    // Só o momento em que a carta é puxada anuncia. O passo de
+    // resposta (seq novo depois do dado) nunca repete frase/carta.
+    if (!inter || inter.step !== "dado") return;
+    if (!claim(`inter:${inter.seq}`) || !audioOn) return;
+    const opening = !!inter.openingPhrase && !openingSpokenRef.current;
+    if (opening) openingSpokenRef.current = true;
     speakDetectiveAnnounce({
-      opening: !!inter.openingPhrase,
+      opening,
       cardDefs: (inter.cards ?? []).map((c: S) => c.def).filter(Boolean),
     }, speechHooks);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [st?.interrogation?.seq, audioOn]);
+  }, [st?.interrogation?.seq, st?.interrogation?.step, audioOn]);
   useEffect(() => {
     const disc = st?.lastDiscussion;
-    if (!disc) return;
-    if (disc.seq === seenDiscussion.current) return;
-    seenDiscussion.current = disc.seq;
-    if (audioOn && st.phase === "discussao") speakDiscussionScene(speechHooks);
+    if (!disc || st.phase !== "discussao") return;
+    if (!claim(`disc:${disc.seq}`) || !audioOn) return;
+    speakDiscussionScene(speechHooks);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [st?.lastDiscussion?.seq, audioOn]);
+  }, [st?.lastDiscussion?.seq, st?.phase, audioOn]);
   useEffect(() => {
     const scene = st?.lastScene;
-    if (!scene) return;
-    if (scene.seq === seenScene.current) return;
-    seenScene.current = scene.seq;
-    if (!audioOn) return;
+    if (!scene || !claim(`scene:${scene.seq}`) || !audioOn) return;
     if ((scene.cards ?? []).some((c: S) => c.def === "passagem_secreta"))
       speakSecretPassage(speechHooks);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1586,7 +1607,47 @@ function Die({ value, rolling, size = 64 }: { value: number; rolling?: boolean; 
     </div>
   );
 }
-function DiceOverlay({ dice, onClose, onExit }: { dice: S; onClose: () => void; onExit?: () => void; player?: S }) {
+// Arte da pista grande ao tocar no selo (teste oficial 1s:
+// "Pegada Suspeita" era só selo de texto e clicar não abria nada).
+function ProofArtDialog({ proof, onClose }: { proof: S; onClose: () => void }) {
+  if (!proof) return null;
+  return (
+    <div className="proof-art-dialog" role="dialog" aria-modal="true"
+      aria-label={`Arte da pista ${proof.name}`} onClick={onClose}>
+      <div className="proof-art-dialog-card" onClick={(e) => e.stopPropagation()}>
+        <p className="proof-art-dialog-kicker">🔎 PISTA</p>
+        {proof.def && proofArt[proof.def] && (
+          <img src={proofArt[proof.def]} alt={`Arte da pista ${proof.name}`} />
+        )}
+        <h3>{proof.name}</h3>
+        {proof.req && <p>Para desbloquear: {proof.req}.</p>}
+        <p>{proofOriginLabel(proof)}</p>
+        <button type="button" className="proof-art-dialog-ok"
+          aria-label={`Fechar a arte da pista ${proof.name}`} onClick={onClose}>
+          OK
+        </button>
+      </div>
+    </div>
+  );
+}
+function ProofChip({ proof, delivered, className = "" }: S) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}
+        aria-label={`Ver a arte da pista ${proof.name}${delivered ? ", com o Detetive" : ""}`}
+        title={`${proofOriginLabel(proof)} — toque para ver a arte`}
+        className={`proof-chip proof-chip-button ${delivered ? "proof-chip-delivered" : "proof-chip-lit"} ${className}`}>
+        {proof.def && proofArt[proof.def] && <img src={proofArt[proof.def]} alt="" aria-hidden className="proof-chip-art" />}
+        {delivered ? "🎩 " : "✨ "}{proof.name}
+        {!delivered && <small> · {proofOriginLabel(proof)}</small>}
+        {delivered && className.includes("proofs-only") && <small> com o Detetive</small>}
+      </button>
+      {open && <ProofArtDialog proof={proof} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+function DiceOverlay({ dice, onClose, onExit, audioOn = true }: { dice: S; onClose: () => void; onExit?: () => void; player?: S; audioOn?: boolean }) {
   // Cena dos dados em 2 partes (Yuri): a tela escurece, animação
   // dos dados sendo jogados, os dois lado a lado com nome e
   // número; depois o perdedor some com animação e fica só quem
@@ -1596,6 +1657,10 @@ function DiceOverlay({ dice, onClose, onExit }: { dice: S; onClose: () => void; 
   const [faces, setFaces] = useState<number[]>(() => dice.rolls.map(() => 1 + Math.floor(Math.random() * 6)));
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  useEffect(() => {
+    if (audioOn) playDiceSound(dice.seq);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dice.seq, audioOn]);
   useEffect(() => {
     setStage("jogando");
     const spin = setInterval(() =>
@@ -1620,6 +1685,11 @@ function DiceOverlay({ dice, onClose, onExit }: { dice: S; onClose: () => void; 
   const isWinner = (r: S) => dice.rolls.length === 1
     || (dice.winnerName ? String(r.name).startsWith(dice.winnerName) : r.value === maxValue);
   const proof = dice.proof;
+  // Empate ganha na tela também: o veredito sai dos números
+  // (5x5 nunca é "atingida"), mesmo com estado antigo.
+  const diceHit = dice.kind === "interrogacao" && dice.rolls?.length >= 2
+    ? interrogationHit(dice.rolls[0].value, dice.rolls[1].value)
+    : !!dice.hit;
   return (
     <div className={`dice-scene dice-scene-${dice.kind} fixed inset-0 z-40 flex flex-col px-5 pt-3`} role="dialog" aria-label={stage === "jogando" ? `Dados girando: ${dice.label}` : `Dados: ${dice.label}. ${dice.text}`}>
       <p className="shrink-0 text-center font-display text-base font-black tracking-[.3em] text-[var(--accent)]">
@@ -1654,16 +1724,16 @@ function DiceOverlay({ dice, onClose, onExit }: { dice: S; onClose: () => void; 
             <span data-lb="dado:texto" className="dice-result text-center italic leading-snug text-[#efe3c8]">{dice.text}</span>
           )}
           {stage === "vencedor" && dice.kind === "interrogacao" && (
-            <div className={`interrogation-dice-verdict ${dice.hit ? "verdict-hit" : "verdict-safe"}`} role="status"
-              aria-label={dice.hit ? `${dice.targetName} foi ${adj(dice.targetName, dice.targetPersonality, "atingido", "atingida")}, conversa negativa` : `${dice.targetName} não foi ${adj(dice.targetName, dice.targetPersonality, "atingido", "atingida")}, conversa positiva`}>
-              <strong>{dice.hit ? `💥 ${adj(dice.targetName, dice.targetPersonality, "ATINGIDO", "ATINGIDA")} — CONVERSA NEGATIVA` : `🛡️ NÃO ${adj(dice.targetName, dice.targetPersonality, "ATINGIDO", "ATINGIDA")} — CONVERSA POSITIVA`}</strong>
-              <span>{dice.hit
+            <div className={`interrogation-dice-verdict ${diceHit ? "verdict-hit" : "verdict-safe"}`} role="status"
+              aria-label={diceHit ? `${dice.targetName} foi ${adj(dice.targetName, dice.targetPersonality, "atingido", "atingida")}, conversa negativa` : `${dice.targetName} não foi ${adj(dice.targetName, dice.targetPersonality, "atingido", "atingida")}, conversa positiva`}>
+              <strong>{diceHit ? `💥 ${adj(dice.targetName, dice.targetPersonality, "ATINGIDO", "ATINGIDA")} — CONVERSA NEGATIVA` : `🛡️ NÃO ${adj(dice.targetName, dice.targetPersonality, "ATINGIDO", "ATINGIDA")} — CONVERSA POSITIVA`}</strong>
+              <span>{diceHit
                 ? `A carta ${dice.cardNames?.join(" + ") || "verde"} vai valer para ${dice.targetName}.`
                 : `${dice.targetName} escapou da carta ${dice.cardNames?.join(" + ") || "verde"}${dice.rolls?.length >= 2 && dice.rolls[0].value === dice.rolls[1].value ? " — empate ganha" : ""}.`}
                 {" "}Agora o Detetive conta a história por trás da carta…</span>
             </div>
           )}
-          {stage === "vencedor" && proof && (
+          {stage !== "jogando" && proof && (
             proof.unlocked ? (
               <div className="proof-unlocked card-flip-in w-full text-center shadow-xl" role="status">
                 <p className="font-display text-[12px] font-black tracking-[.25em] text-[#7be495]">🔎 PISTA DESBLOQUEADA</p>
@@ -2671,21 +2741,21 @@ function TurnClock({ st, doAct }: S) {
 
 // Cena de discussão (Yuri): "O clima esquentou", fotinhas de
 // quem responde agora e de quem vem depois, frente a frente.
-function DiscussionScene({ st }: S) {
+function DiscussionScene({ st, blocked = false }: S) {
   const disc = st.lastDiscussion;
-  const [openSeq, setOpenSeq] = useState(0);
-  const seenRef = useRef<number>(disc?.seq ?? 0);
+  // Cena determinística pelo estado (teste oficial 1s: a discussão
+  // apareceu sem a cena/fotinhas — ela nascia "já vista" ou o
+  // relógio dela corria atrás de dado/Evento e ela sumia antes de
+  // ser vista). Agora: enquanto houver overlay na frente ela
+  // ESPERA; quando a tela libera, abre e fica até Continuar ou 9s.
+  const [dismissedSeq, setDismissedSeq] = useState(0);
+  const visible = !!disc && st.phase === "discussao" && !blocked && dismissedSeq !== disc.seq;
   useEffect(() => {
-    if (!disc) return;
-    if (disc.seq === seenRef.current) return;
-    seenRef.current = disc.seq;
-    if (st.phase !== "discussao") return;
-    setOpenSeq(disc.seq);
-    const t = setTimeout(() => setOpenSeq(0), 5200);
+    if (!visible || !disc) return;
+    const t = setTimeout(() => setDismissedSeq(disc.seq), 9000);
     return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [disc?.seq]);
-  if (!disc || openSeq !== disc.seq || st.phase !== "discussao") return null;
+  }, [visible, disc?.seq]);
+  if (!visible) return null;
   const actor = st.players.find((p: S) => p.id === (st.discussionQueue?.[0] ?? disc.actorId));
   const next = st.players.find((p: S) => p.id === (st.discussionQueue?.[1] ?? disc.nextId));
   if (!actor) return null;
@@ -2717,7 +2787,7 @@ function DiscussionScene({ st }: S) {
       <p>Use 1 carta de Resposta ou passe. Depois vem a investigação com o Detetive.</p>
       <button type="button" className="discussion-continue"
         aria-label="Continuar para a discussão"
-        onClick={() => setOpenSeq(0)}>
+        onClick={() => setDismissedSeq(disc.seq)}>
         Continuar
       </button>
     </div>
@@ -2735,12 +2805,12 @@ function DiscussionPanel({ st }: S) {
       <strong>🔥 O clima esquentou</strong>
       <span className="discussion-panel-faces">
         <span style={{ borderColor: actor.color }}>
-          <CharacterFace player={actor} size={46} mood="nervoso" />
+          <CharacterFace player={actor} size={58} mood="nervoso" />
           <b>{actor.name}</b><small>agora</small>
         </span>
         {next && (
           <span style={{ borderColor: next.color }}>
-            <CharacterFace player={next} size={46} mood="neutro" />
+            <CharacterFace player={next} size={58} mood="neutro" />
             <b>{next.name}</b><small>depois</small>
           </span>
         )}
@@ -3276,7 +3346,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
       <YourTurnSplash
         active={myTurn && !overlayOpen && !drawer && !interveneFrozen && !["lobby", "fim"].includes(st.phase)}
         turnKey={`${st.phase}|${st.round}|${st.actorId ?? ""}|${st.turnStep ?? ""}|${st.discussionQueue?.[0] ?? ""}|${st.interrogation?.seq ?? ""}|${st.interrogation?.step ?? ""}`} />
-      {!interveneFrozen && <DiscussionScene st={st} />}
+      <DiscussionScene st={st} blocked={interveneFrozen || eventOpen || diceOpen || sceneOpen || !!drawer} />
       <FinalScenes st={st} audioOn={sceneAudio.on} />
       {(iHoldIntervene || intervenePending) && (
         <IntervenePicker key={interveneHold?.seq ?? "pending"} st={st}
@@ -3354,7 +3424,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
           canAck={st.phase === "evento" && st.eventDrawn && myTurn} onExit={requestExit}
           onAck={() => { setSeenEventSeq(st.lastEvent.seq); if (st.lastDice) setSeenDiceSeq(st.lastDice.seq); doAct("ackEvent"); }} />
       )}
-      {diceOpen && <DiceOverlay dice={st.lastDice} player={st.players.find((x: S) => x.id === me.id)} onClose={() => setSeenDiceSeq(st.lastDice.seq)} onExit={requestExit} />}
+      {diceOpen && <DiceOverlay dice={st.lastDice} audioOn={sceneAudio.on} player={st.players.find((x: S) => x.id === me.id)} onClose={() => setSeenDiceSeq(st.lastDice.seq)} onExit={requestExit} />}
       {sceneOpen && <SceneOverlay scene={st.lastScene} onClose={() => setSeenSceneSeq(st.lastScene.seq)} />}
       {votingPhase && voteSceneOpen && !sceneOpen && !eventOpen && !diceOpen && (
         <VotingScene st={st} me={me} doAct={doAct} busy={busy}
@@ -3792,6 +3862,7 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
   const [answer, setAnswer] = useState("");
   const [incriminateIds, setIncriminateIds] = useState<string[]>([]);
   const [hideProofId, setHideProofId] = useState("");
+  const [openProof, setOpenProof] = useState<S>(null);
   const proofQuestionSeq = useRef(0);
   useEffect(() => {
     setAnswer("");
@@ -3827,7 +3898,11 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
   // (conversa negativa ou positiva) → história por trás da carta
   // + resposta → segue o resultado → some e próximo.
   const step = inter?.step ?? null;
-  const diceResult = inter?.dice ?? null;
+  const rawDiceResult = inter?.dice ?? null;
+  // Empate ganha: veredito pelos números, nunca bandeira antiga.
+  const diceResult = rawDiceResult
+    ? { ...rawDiceResult, hit: interrogationHit(rawDiceResult.targetRoll, rawDiceResult.detectiveRoll) }
+    : null;
   // Fileira de personagens um do lado do outro, com rolagem
   // lateral e setas quando não cabem todos (Yuri).
   const queueRef = useRef<HTMLDivElement>(null);
@@ -3898,7 +3973,7 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
             <p className="interrogation-last" role="status">
               Última pessoa interrogada: <strong>{st.lastInterrogation.answerName}</strong>
               {st.lastInterrogation.dice && (
-                <> · 🎲 {st.lastInterrogation.dice.targetRoll} contra {st.lastInterrogation.dice.detectiveRoll} do Detetive — {st.lastInterrogation.dice.hit ? `💥 conversa negativa, foi ${adj(st.lastInterrogation.answerName, null, "atingido", "atingida")}` : "🛡️ conversa positiva, escapou"}</>
+                <> · 🎲 {st.lastInterrogation.dice.targetRoll} contra {st.lastInterrogation.dice.detectiveRoll} do Detetive — {interrogationHit(st.lastInterrogation.dice.targetRoll, st.lastInterrogation.dice.detectiveRoll) ? `💥 conversa negativa, foi ${adj(st.lastInterrogation.answerName, null, "atingido", "atingida")}` : "🛡️ conversa positiva, escapou"}</>
               )}
               {st.lastInterrogation.answer && <> · Resposta: “{st.lastInterrogation.answer}”</>}
             </p>
@@ -4035,7 +4110,11 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
                   return (
                     <div key={proof.id} className={`interrogation-proof-card ${proof.fake ? "is-fake" : ""}`}>
                       {proof.def && proofArt[proof.def] && (
-                        <img src={proofArt[proof.def]} alt={`Arte da pista ${proof.name}`} />
+                        <button type="button" className="interrogation-proof-art-btn"
+                          aria-label={`Ver a arte da pista ${proof.name} grande`}
+                          onClick={() => setOpenProof(proof)}>
+                          <img src={proofArt[proof.def]} alt={`Arte da pista ${proof.name}`} />
+                        </button>
                       )}
                       <span>
                         <strong>{proof.name}</strong>
@@ -4111,6 +4190,7 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
           </p>
         )}
       </div>
+      {openProof && <ProofArtDialog proof={openProof} onClose={() => setOpenProof(null)} />}
     </section>
   );
 }
@@ -4258,13 +4338,10 @@ function ProofsOnlyPanel({ st }: S) {
       <div className="proofs-only-items" role="status"
         aria-label={`Provas: ${me.proofs.length} com você, ${st.proofsDelivered.length} com o Detetive, ${missing} faltando`}>
         {me.proofs.map((p: S) => (
-          <span key={p.id ?? p.name} className="proof-chip proof-chip-lit proofs-only-chip" title={proofOriginLabel(p)}>
-            {p.def && proofArt[p.def] && <img src={proofArt[p.def]} alt="" aria-hidden className="proof-chip-art" />}
-            ✨ {p.name} <small>{proofOriginLabel(p)}</small>
-          </span>
+          <ProofChip key={p.id ?? p.name} proof={p} className="proofs-only-chip" />
         ))}
         {st.proofsDelivered.map((p: S) => (
-          <span key={p.id ?? p.name} className="proof-chip proof-chip-delivered proofs-only-chip" title="Com o Detetive">🎩 {p.name} <small>com o Detetive</small></span>
+          <ProofChip key={p.id ?? p.name} proof={p} delivered className="proofs-only-chip" />
         ))}
         {Array.from({ length: missing }).map((_, i) => (
           <span key={`falta-${i}`} className="proof-chip proof-chip-dark proofs-only-chip" aria-hidden>🔎 ? <small>escondida</small></span>
@@ -4400,18 +4477,15 @@ function BottomStrip({ st, layout: _layout, selIdx, onSelect, showCharacter, ide
         {/* Provas (Yuri): as que peguei ficam acesas, as que
             faltam ficam escuras. Com quem cada prova está é
             segredo — só aparece no confronto, no mesmo cômodo. */}
-        <p className="proofs-strip" role="status"
+        <div className="proofs-strip" role="status"
           aria-label={`Provas: ${me.proofs.length} com você, ${st.proofsDelivered.length} com o Detetive, ${Math.max(0, (st.proofsTotal ?? 0) - me.proofs.length - st.proofsDelivered.length)} faltando`}>
           <span className="proofs-strip-label">🔎 Provas</span>
           <span className="proofs-strip-items">
             {me.proofs.map((p: S) => (
-              <span key={p.id ?? p.name} className="proof-chip proof-chip-lit" title={proofOriginLabel(p)}>
-                {p.def && proofArt[p.def] && <img src={proofArt[p.def]} alt="" aria-hidden className="proof-chip-art" />}
-                {p.name}<small> · {proofOriginLabel(p)}</small>
-              </span>
+              <ProofChip key={p.id ?? p.name} proof={p} />
             ))}
             {st.proofsDelivered.map((p: S) => (
-              <span key={p.id ?? p.name} className="proof-chip proof-chip-delivered" title="Com o Detetive">🎩 {p.name}</span>
+              <ProofChip key={p.id ?? p.name} proof={p} delivered />
             ))}
             {Array.from({ length: Math.max(0, (st.proofsTotal ?? 0) - me.proofs.length - st.proofsDelivered.length) }).map((_, i) => (
               <span key={`falta-${i}`} className="proof-chip proof-chip-dark" aria-hidden>🔎 ?</span>
@@ -4420,7 +4494,7 @@ function BottomStrip({ st, layout: _layout, selIdx, onSelect, showCharacter, ide
               <span className="proofs-strip-empty">nenhuma ainda</span>
             )}
           </span>
-        </p>
+        </div>
         <div className="my-cards" role="listbox" aria-label={discarding ? "Minhas cartas — escolha a que vai descartar" : "Minhas cartas"}>
           {me.hand.map((card: S, i: number) => (
             <button key={card.uid} type="button" role="option" aria-selected={i === selIdx}
@@ -5251,13 +5325,13 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
         <CharacterCorner st={st} player={actor} tv />
       )}
       <NarrationSkip />
-      <DiscussionScene st={st} />
+      <DiscussionScene st={st} blocked={eventOpen || diceOpen || sceneOpen} />
       <FinalScenes st={st} audioOn={sceneAudio.on} />
       {eventOpen && (
         <EventOverlay st={st} audioOn={sceneAudio.on} onClose={() => { setSeenEventSeq(st.lastEvent.seq); if (st.lastDice) setSeenDiceSeq(st.lastDice.seq); }}
           canAck={false} onAck={() => {}} onExit={leave} />
       )}
-      {diceOpen && <DiceOverlay dice={st.lastDice} player={actor} onClose={() => setSeenDiceSeq(st.lastDice.seq)} onExit={leave} />}
+      {diceOpen && <DiceOverlay dice={st.lastDice} audioOn={sceneAudio.on} player={actor} onClose={() => setSeenDiceSeq(st.lastDice.seq)} onExit={leave} />}
       {sceneOpen && <SceneOverlay scene={st.lastScene} onClose={() => setSeenSceneSeq(st.lastScene.seq)} />}
     </div>
   );

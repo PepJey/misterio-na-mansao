@@ -271,30 +271,68 @@ export function speakSecretPassage(hooks?: NarrationHooks): boolean {
 // Barulho de dado na mesa, sempre que o dado rola (Yuri): cliques
 // curtos de madeira gerados na hora, sem arquivo pesado.
 let diceAudioCtx: AudioContext | null = null;
-export function playDiceSound() {
+let lastDiceSoundSeq = -1;
+function diceContext(): AudioContext | null {
   try {
     const Ctx = window.AudioContext || (window as S).webkitAudioContext;
-    if (!Ctx) return;
+    if (!Ctx) return null;
     diceAudioCtx = diceAudioCtx ?? new Ctx();
-    const ctx = diceAudioCtx;
-    if (ctx.state === "suspended") void ctx.resume();
-    const clicks = 7;
-    for (let i = 0; i < clicks; i++) {
-      const t = ctx.currentTime + i * 0.13 + Math.random() * 0.04;
-      const dur = 0.045;
-      const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * dur), ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let j = 0; j < data.length; j++) data[j] = (Math.random() * 2 - 1) * Math.pow(1 - j / data.length, 2.2);
-      const src = ctx.createBufferSource(); src.buffer = buffer;
-      const filter = ctx.createBiquadFilter(); filter.type = "bandpass";
-      filter.frequency.value = 1800 + Math.random() * 1400; filter.Q.value = 1.1;
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.5 - i * 0.045, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
-      src.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
-      src.start(t);
-    }
-  } catch { /* sem som de dado neste aparelho: segue o jogo */ }
+    return diceAudioCtx;
+  } catch { return null; }
+}
+// O navegador só libera WebAudio num gesto de verdade: o primeiro
+// toque/clique/tecla cria e retoma o contexto. Sem isso, o barulho
+// dos dados era agendado num contexto suspenso e não saía som
+// nenhum nas rolagens dos robôs (teste oficial 1s).
+export function unlockDiceAudio() {
+  const ctx = diceContext();
+  if (ctx && ctx.state === "suspended") void ctx.resume().catch(() => {});
+}
+export function playDiceSound(seq?: number) {
+  // A mesma rolagem pode ser avisada pelo estado e pela cena dos
+  // dados: toca uma vez só por seq.
+  if (typeof seq === "number") {
+    if (seq === lastDiceSoundSeq) return;
+    lastDiceSoundSeq = seq;
+  }
+  const ctx = diceContext();
+  if (!ctx) return;
+  const schedule = () => {
+    try {
+      const startAt = ctx.currentTime + 0.02;
+      const clicks = 9;
+      for (let i = 0; i < clicks; i++) {
+        const t = startAt + i * 0.12 + Math.random() * 0.035;
+        const dur = 0.07;
+        const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * dur), ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let j = 0; j < data.length; j++)
+          data[j] = (Math.random() * 2 - 1) * Math.pow(1 - j / data.length, 1.7);
+        const src = ctx.createBufferSource(); src.buffer = buffer;
+        const filter = ctx.createBiquadFilter(); filter.type = "bandpass";
+        filter.frequency.value = 1100 + Math.random() * 1500; filter.Q.value = 0.9;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(Math.max(0.35, 0.95 - i * 0.07), t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+        src.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
+        src.start(t);
+        // Batida grave da madeira junto do clique: é o que faz o
+        // dado ser ouvido mesmo com a narração por cima.
+        const osc = ctx.createOscillator(); osc.type = "triangle";
+        osc.frequency.setValueAtTime(190 + Math.random() * 90, t);
+        osc.frequency.exponentialRampToValueAtTime(85, t + 0.09);
+        const oscGain = ctx.createGain();
+        oscGain.gain.setValueAtTime(Math.max(0.16, 0.42 - i * 0.03), t);
+        oscGain.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+        osc.connect(oscGain); oscGain.connect(ctx.destination);
+        osc.start(t); osc.stop(t + 0.11);
+      }
+    } catch { /* sem som de dado neste aparelho: segue o jogo */ }
+  };
+  // Agenda só DEPOIS de o contexto retomar: agendar suspenso era
+  // o motivo de não ouvir nada.
+  if (ctx.state === "suspended") void ctx.resume().then(schedule).catch(() => {});
+  else schedule();
 }
 
 // ------------------------------------------------------------------

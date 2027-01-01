@@ -698,6 +698,10 @@ export function log(st: S, text: string, kind = "info") {
 function notice(p: S, text: string) {
   p.notices = [...(p.notices ?? []), text].slice(-5);
 }
+// Empate ganha (Yuri): regra única — só atinge se o Detetive
+// tirar MAIOR que o interrogado. 5x5 escapa, sem exceção.
+const interrogationHit = (targetRoll: number, detectiveRoll: number) =>
+  detectiveRoll > targetRoll;
 function setDice(st: S, label: string, rolls: { name: string; value: number }[], text: string, extra: S = {}) {
   st.seq = (st.seq ?? 0) + 1;
   st.lastDice = { seq: st.seq, label, rolls, text, ...extra };
@@ -1309,7 +1313,7 @@ export function freshLobby(hostName: string, houses?: S, rooms?: S): S {
     currentId: null, turnStep: null, moveRoll: null, lastEvent: null, lastDice: null, lastScene: null, rebate: null, spectatorChat: [],
     encounterWith: null, encounterChoices: null, encounterInfo: null, encounterPairs: [], pendingEntry: false, intervention: null, interveneHold: null, lastIntervention: null, botInterveneCheckedSeq: 0,
     discussionQueue: [], discardQueue: [], interrogation: null,
-    interrogationQueue: [], interrogatedIds: [], detectiveBonusCard: false, lastQuestionIdx: -1,
+    interrogationQueue: [], interrogatedIds: [], detectiveBonusCard: false, lastQuestionIdx: -1, interrogationOpeningSaid: false,
     votes: {}, voteEvent: null, extraRoundUsed: false, extraRound: false,
     endRoundEffects: [], darkRoomNext: false, winner: null, arrestedId: null,
     finalStory: null, wantsVote: {}, falseTestimonyNext: false,
@@ -1408,7 +1412,7 @@ export function startMatch(st: S) {
   st.detectiveDiscard = [];
   for (const p of st.players) for (let i = 0; i < 3; i++) drawAction(st, p);
   const det = detective(st);
-  st.interrogationQueue = []; st.interrogatedIds = []; st.detectiveBonusCard = false; st.lastInterrogation = null;
+  st.interrogationQueue = []; st.interrogatedIds = []; st.detectiveBonusCard = false; st.lastInterrogation = null; st.interrogationOpeningSaid = false;
   // starter: highest initial die among suspects (tie: reroll among tied)
   let pool = suspects(st);
   let guard = 0;
@@ -1696,7 +1700,9 @@ function beginDiscussion(st: S) {
 function beginInterrogation(st: S) {
   st.phase = "interrogacao";
   st.interrogation = null;
-  st.interrogationOpeningSaid = false;
+  // "Senta. Olha nos meus olhos." é uma vez só, na abertura da
+  // primeira investigação da partida — não volta nas rodadas
+  // seguintes (teste oficial 1s: repetiu e voltou na rodada 2).
   ensureInterrogationState(st);
   st.interrogationQueue = interrogationQueueFor(st);
   st.interrogatedIds = [];
@@ -3306,7 +3312,10 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       // vale agora. Positiva = não atingido, escapou. Depois
       // some e vai para o próximo.
       const inter = st.interrogation;
-      const dice = inter.dice ?? { targetRoll: 0, detectiveRoll: 0, hit: true };
+      const rawDice = inter.dice ?? { targetRoll: 0, detectiveRoll: 0, hit: true };
+      // Empate ganha SEMPRE (Yuri): o resultado sai dos números,
+      // nunca de uma bandeira antiga — 5x5 não atinge ninguém.
+      const dice = { ...rawDice, hit: interrogationHit(rawDice.targetRoll, rawDice.detectiveRoll) };
       const cardNames = (inter.pendingCards ?? []).map((c: S) => DETECTIVE_CARDS[c.def]?.name).filter(Boolean);
       if (dice.hit) {
         for (const card of inter.pendingCards ?? []) {
@@ -3325,7 +3334,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
           log(st, `${p.name} escapou também do Falso Testemunho: conversa positiva.`, "good");
         log(st, `🛡️ Seguindo o resultado dos dados, ${p.name} não foi ${adjFor(p, "atingido", "atingida")}${cardNames.length ? ` e escapou da carta ${cardNames.join(" + ")}` : ""}.`, "good");
       }
-      st.lastInterrogation = { ...inter, answer: answer || null, answerName: p.name, answerChoice: a.choice ?? "nada" };
+      st.lastInterrogation = { ...inter, dice, openingPhrase: false, answer: answer || null, answerName: p.name, answerChoice: a.choice ?? "nada" };
       st.interrogation = null;
       const nextNames = (st.interrogationQueue ?? [])
         .map((id: string) => playerById(st, id)?.name).filter(Boolean);
@@ -3348,7 +3357,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       const targetRoll = d6();
       const detectiveRoll = d6();
       // Empate ganha (Yuri): só atinge se o Detetive tirar maior.
-      const hit = detectiveRoll > targetRoll;
+      const hit = interrogationHit(targetRoll, detectiveRoll);
       const dice = { targetRoll, detectiveRoll, hit };
       const cardNames = (inter.pendingCards ?? []).map((c: S) => DETECTIVE_CARDS[c.def]?.name).filter(Boolean);
       log(st, hit
@@ -3372,7 +3381,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       log(st, `📖 O Detetive conta a história por trás da carta para ${p.name}: ${storyBehind} E pergunta: “${inter.question}”`, "event");
       st.seq = (st.seq ?? 0) + 1;
       st.interrogation = {
-        ...inter, step: "resposta", seq: st.seq, dice,
+        ...inter, step: "resposta", seq: st.seq, dice, openingPhrase: false,
         phrases: [
           hit
             ? `Dados: você tirou ${targetRoll}, eu tirei ${detectiveRoll}. A conversa vai ser NEGATIVA para você, ${p.name}.`

@@ -5723,7 +5723,7 @@ div:has(> main .secret-notice) .intervene-float { top: 252px; }
   position: absolute; inset: 0; z-index: 65; display: flex;
   flex-direction: column; align-items: center; justify-content: center;
   gap: 14px; padding: 28px; text-align: center; color: #efe3c8;
-  background: radial-gradient(circle at 50% 38%, rgba(158,43,37,.5), rgba(5,3,2,.94) 68%);
+  background: radial-gradient(circle at 50% 38%, rgba(120,28,22,.88), rgba(5,3,2,.985) 68%);
 }
 .discussion-scene-kicker { letter-spacing: .3em; font-weight: 900; color: #ffb3ab; }
 .discussion-scene h2 {
@@ -5844,3 +5844,46 @@ div:has(> main .secret-notice) .intervene-float { top: 252px; }
   padding: .8rem 1.2rem; border-radius: 14px; border: 1px solid var(--border);
   background: rgba(0,0,0,.5); color: #efe3c8; font-weight: 800;
 }
+
+/* Correções do teste oficial 1s: arte da pista ao tocar no selo,
+   cena de discussão por cima e fotinhas legíveis. */
+.proof-chip-button {
+  display: inline-flex; align-items: center; gap: .35rem;
+  cursor: pointer; border: 2px solid rgba(138,109,31,.65);
+  font: inherit; min-height: 40px;
+}
+.proof-chip-button:focus-visible { outline: 3px solid #ffd94d; outline-offset: 2px; }
+.proof-chip-art { width: 46px; height: 34px; }
+.proof-art-dialog {
+  position: absolute; inset: 0; z-index: 95; display: flex;
+  align-items: center; justify-content: center; padding: 28px;
+  background: rgba(5,3,2,.88);
+}
+.proof-art-dialog-card {
+  width: min(620px, 92%); text-align: center; color: #efe3c8;
+  background: linear-gradient(to bottom, #1d3a28, #0e2417);
+  border: 3px solid var(--accent); border-radius: 22px;
+  padding: 22px 28px; box-shadow: 0 24px 70px rgba(0,0,0,.7);
+}
+.proof-art-dialog-kicker {
+  font-family: var(--font-display); font-weight: 900;
+  letter-spacing: .3em; color: #7be495;
+}
+.proof-art-dialog-card img {
+  display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover;
+  margin: 12px auto; border-radius: 16px; border: 2px solid #c9a227;
+}
+.proof-art-dialog-card h3 {
+  font-family: var(--font-display); font-size: 38px; font-weight: 900; line-height: 1.05;
+}
+.proof-art-dialog-card p { margin-top: 6px; font-size: 19px; line-height: 1.35; }
+.proof-art-dialog-ok {
+  margin-top: 16px; padding: .8rem 3rem; border-radius: 14px;
+  background: var(--accent); color: var(--on-accent);
+  font-family: var(--font-display); font-size: 22px; font-weight: 900;
+}
+.interrogation-proof-art-btn { flex: 0 0 auto; cursor: pointer; border-radius: 9px; }
+.interrogation-proof-art-btn:focus-visible { outline: 3px solid #ffd94d; outline-offset: 2px; }
+.discussion-scene { z-index: 85; }
+.discussion-panel { font-size: 16px; }
+.discussion-panel-faces > span { padding: .3rem .6rem .3rem .3rem; }
