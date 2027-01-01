@@ -402,7 +402,7 @@ export function speakWelcome(hooks?: NarrationHooks): boolean {
 // história (motor do jogo) — falada com a VOZ da personalidade
 // dele, tipo casamento: "Eu protesto!" no meio do jogo.
 export const INTERVENTION_PHRASES = [
-  "Eu protesto! Olhem bem para ele: essa história não fecha.",
+  "Eu protesto! Olhem bem para essa pessoa: essa história não fecha.",
   "Eu protesto! Não vou deixar o meu nome cair nesta mesa.",
   "Eu protesto! Chega de conversa: agora a cena muda.",
   "Eu protesto! Antes que a cena feche, eu mudo o rumo dela.",

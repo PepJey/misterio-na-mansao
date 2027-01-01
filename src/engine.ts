@@ -855,6 +855,10 @@ export function personalityLineFor(personality: string | null | undefined, momen
   return list[Math.abs(Math.floor(seed)) % list.length] as string;
 }
 function personalityLine(st: S, p: S, moment: string): string {
+  // Silenciado não reage falando (pancada 1o: Bruno/Helena em
+  // Silêncio Forçado reagiam nas cenas seguintes): a única fala
+  // de quem está silenciado é a frase do silêncio.
+  if (p && (st.round ?? 0) <= (p.silencedUntil ?? -1)) return "Prefiro ficar em silêncio.";
   const seed = (st.storySceneCount ?? 0) + (st.round ?? 0) * 3
     + [...String(p?.name ?? "")].reduce((n: number, c: string) => n + c.charCodeAt(0), 0);
   return personalityLineFor(p?.personality, moment, seed);
@@ -863,7 +867,7 @@ function personalityLine(st: S, p: S, moment: string): string {
 // a carta usada e a história — não uma frase por carta do jogo.
 // A voz continua sendo a da personalidade de quem interveio.
 export const INTERVENTION_PHRASES = [
-  "Eu protesto! Olhem bem para ele: essa história não fecha.",
+  "Eu protesto! Olhem bem para essa pessoa: essa história não fecha.",
   "Eu protesto! Não vou deixar o meu nome cair nesta mesa.",
   "Eu protesto! Chega de conversa: agora a cena muda.",
   "Eu protesto! Antes que a cena feche, eu mudo o rumo dela.",
@@ -954,8 +958,8 @@ const CARD_STORY_BEATS: Record<string, string> = {
   fuga: "Um copo caiu e se espatifou no chão: todos se distraíram por alguns minutos, e {actor} aproveitou a distração dos amigos e correu.",
   pistas_falsas: "Pegadas novas surgiram pela mansão… e nem todas eram verdadeiras.",
   troca_lugares: "{actor} puxou {target} para uma troca de lugares que bagunçou o mapa da noite.",
-  silencio: "{actor} ergueu a mão e {target} foi condenado ao silêncio diante de todos.",
-  roubo_pista: "{actor} avançou sobre {target} tentando arrancar uma prova das mãos dele.",
+  silencio: "{actor} ergueu a mão e impôs silêncio a {target} diante de todos.",
+  roubo_pista: "{actor} avançou sobre {target} tentando arrancar uma prova das mãos da pessoa.",
   revelacao_parcial: "{actor} obrigou {target} a mostrar o que carregava, sob os olhos da mesa inteira.",
   interrogatorio_extra: "{actor} empurrou {target} para mais uma rodada diante do Detetive.",
   mudanca_ordem: "{actor} virou a mesa de cabeça para baixo: a ordem do jogo inverteu.",
@@ -1004,7 +1008,7 @@ const CARD_STORY_BEATS: Record<string, string> = {
   dedo_duro: "O Detetive apontou o dedo para {target}: carrega prova, sim ou não?",
   mentira_exposta: "Uma mentira foi exposta sob a luminária, e {target} perdeu a próxima vez.",
   falsas_pistas: "O Detetive embaralhou a mão de {target} com o baralho, sem pedir licença.",
-  jogo_psicologico: "O Detetive entrou na cabeça de {target} e arrancou uma carta da mão dele.",
+  jogo_psicologico: "O Detetive entrou na cabeça de {target} e arrancou uma carta da mão da pessoa.",
   pressao_policial: "Pressão policial: todas as mãos se abriram diante do Detetive.",
   duvida_razoavel: "O Detetive espiou a mão de {target} em segredo — só ele sabe o que viu.",
   infiltrado: "Um infiltrado passou pela mão de {target} e voltou sem deixar rastro.",
@@ -1136,8 +1140,25 @@ function drawAction(st: S, p: S): boolean {
     st.actionDiscard = [];
     if (st.actionDeck.length) log(st, "O baralho de Ação acabou e o descarte foi reembaralhado.");
   }
-  const card = st.actionDeck.pop();
+  let card = st.actionDeck.pop();
   if (!card) return false;
+  // Carta só do Assassino/Cúmplice na mão do Detetive é inútil e
+  // tira a carta do jogo (pancada 1o): ele troca pela próxima
+  // carta comum do baralho. Suspeito segurando escondida segue
+  // sendo estratégia, como nas regras.
+  const cardRole = ACTION_CARDS[card.def]?.role;
+  if (p.id === st.originalDetectiveId && p.cred === null
+    && (cardRole === "assassino" || cardRole === "cumplice")) {
+    const swapIdx = st.actionDeck.findIndex((c: S) => {
+      const r = ACTION_CARDS[c.def]?.role;
+      return r !== "assassino" && r !== "cumplice";
+    });
+    if (swapIdx >= 0) {
+      const swap = st.actionDeck[swapIdx];
+      st.actionDeck[swapIdx] = card;
+      card = swap;
+    }
+  }
   if (card.def === "cumplice") {
     if (p.id === st.originalDetectiveId && p.cred === null) {
       // Detective can't become accomplice: shuffle it back and draw again.
@@ -1220,7 +1241,7 @@ function ensureInterrogationState(st: S) {
         .map((id: string) => st.players.find((x: S) => x.id === id))
         .filter((x: S) => x?.jailed).map((x: S) => x.name);
       if (jailedNames.length)
-        log(st, `⛓️ ${jailedNames.join(", ")} está preso, mas senta para a investigação com o Detetive nesta rodada — preso também é interrogado.`, "event");
+        log(st, `⛓️ ${jailedNames.join(", ")} está em prisão, mas senta para a investigação com o Detetive nesta rodada — quem está em prisão também é interrogado.`, "event");
     }
   }
 }
@@ -2671,7 +2692,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       st.seq = (st.seq ?? 0) + 1;
       st.interveneHold = { seq: st.seq, byId: p.id, byName: p.name,
         phase: st.phase, turnStep: st.turnStep ?? null, actorId: actor?.id ?? null };
-      log(st, `⏸️ ${p.name} apertou INTERVIR — jogo PARADO. ${p.name} escolhe entre as 3 cartas, sem pressa: a carta dele entra como a próxima etapa e as seguintes só empurram uma pra frente, nenhuma se perde.`, "event");
+      log(st, `⏸️ ${p.name} apertou INTERVIR — jogo PARADO. ${p.name} escolhe entre as 3 cartas, sem pressa: a carta colocada entra como a próxima etapa e as seguintes só empurram uma pra frente, nenhuma se perde.`, "event");
       return null;
     }
     case "cancelIntervene": {
@@ -2774,7 +2795,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         && !alvoP.jailed && alvoP.id !== suspendedId(st)
         && st.round > (alvoP.silencedUntil ?? -1);
       const roomBefore = p.room;
-      const interventionPhrase = intervening ? interventionPhraseFor(card.def, st.seq ?? 0) : null;
+      const interventionPhrase = intervening ? ((st.round ?? 0) <= (p.silencedUntil ?? -1) ? "Prefiro ficar em silêncio." : interventionPhraseFor(card.def, st.seq ?? 0)) : null;
       if (intervening) {
         st.lastIntervention = { sceneKey: interventionSceneKey(st), byId: p.id, byName: p.name, def: card.def, phrase: interventionPhrase };
         log(st, `✋ ${p.name} interveio nesta cena com ${meta.name}: “${interventionPhrase}” Só um intervém por cena — a próxima intervenção espera a próxima cena.`, "event");
@@ -2844,7 +2865,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
         if (replyTarget && (st.round <= (replyTarget.silencedUntil ?? -1) || replyTarget.jailed)) {
           const firstCard = st.rebate.card;
           st.rebate = null;
-          log(st, `🤐 ${replyTarget.name} ${replyTarget.jailed ? `foi ${adjFor(replyTarget, "preso", "presa")}` : `foi ${adjFor(replyTarget, "silenciado", "silenciada")}`} antes de responder à carta ${firstCard?.name ?? ""}: a resposta foi cancelada na hora, não pode falar nem rebater. ${replyTarget.name}: “Prefiro ficar em silêncio.” O efeito vale nele e a história segue.`, "bad");
+          log(st, `🤐 ${replyTarget.name} ${replyTarget.jailed ? `foi ${adjFor(replyTarget, "preso", "presa")}` : `foi ${adjFor(replyTarget, "silenciado", "silenciada")}`} antes de responder à carta ${firstCard?.name ?? ""}: a resposta foi cancelada na hora, não pode falar nem rebater. ${replyTarget.name}: “Prefiro ficar em silêncio.” O efeito vale para essa pessoa e a história segue.`, "bad");
           addStoryScene(st, {
             title: `${replyTarget.name} não pôde responder`,
             text: `A intervenção entrou antes da resposta e ${replyTarget.name}, ${replyTarget.personality ?? "o convidado"}, ficou ${replyTarget.jailed ? "preso" : "em Silêncio Forçado"} diante da mesa. A carta ${firstCard?.name ?? ""} de ${firstCard?.byName ?? ""} ficou valendo sem rebate.`,
@@ -2853,7 +2874,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
             actor: storyPerson(p, personalityLine(st, p, "carta")),
             target: storyPerson(replyTarget, "Prefiro ficar em silêncio."),
             silencePhrase: true,
-            prompt: `A mesa viu ${replyTarget.name} calado à força: quem aproveita o silêncio dele?`,
+            prompt: `A mesa viu ${replyTarget.name} em silêncio forçado: quem aproveita esse silêncio?`,
           });
         }
       }
@@ -2931,7 +2952,7 @@ export function doAct(st: S, p: S, type: string, a: S): string | null {
       st.interrogatedIds.push(target.id);
       target.interrogateNext = false;
       const falseDet = st.detectiveId !== st.originalDetectiveId;
-      log(st, `🪑 ${target.name} (${target.personality})${target.jailed ? " ⛓️ preso, mas senta para a investigação" : ""} sentou para o interrogatório em ${roomName(st, target.room)}. ${st.interrogatedIds.length} de ${st.interrogatedIds.length + st.interrogationQueue.length} interrogado(s) nesta rodada.`, "event");
+      log(st, `🪑 ${target.name} (${target.personality})${target.jailed ? ` ⛓️ ${adjFor(target, "preso", "presa")}, mas senta para a investigação` : ""} sentou para o interrogatório em ${roomName(st, target.room)}. É a pessoa ${st.interrogatedIds.length} de ${st.interrogatedIds.length + st.interrogationQueue.length} da fila desta rodada.`, "event");
       // One fresh card from the top of the shuffled Detective deck
       // for THIS player — flipped in front of the table and applied
       // to him. The Detective never chooses which card comes.

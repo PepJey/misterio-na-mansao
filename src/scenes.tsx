@@ -418,6 +418,16 @@ const MOOD_BADGE: Record<string, string> = {
   alegre: "😄", confiante: "😎", neutro: "🙂", pensativo: "🤔",
   nervoso: "😬", assustado: "😱", triste: "😢", preso: "⛓️", vitoria: "🏆",
 };
+const MOOD_FEM: Record<string, string> = {
+  nervoso: "nervosa", assustado: "assustada", preso: "presa",
+  pensativo: "pensativa", neutro: "neutra",
+};
+const moodLabel = (player: S, mood: string) => {
+  const female = ["Helena", "Camila", "Marina", "Lívia"].includes(String(player?.name ?? ""))
+    || String(player?.personality ?? "").startsWith("A ");
+  return female ? (MOOD_FEM[mood] ?? mood) : mood;
+};
+
 export function CharacterFace({ player, mood, size = 76 }: S) {
   const img = characterImg(player?.personality);
   if (img) {
@@ -429,7 +439,7 @@ export function CharacterFace({ player, mood, size = 76 }: S) {
     return (
       <span className={`character-portrait character-face character-face-${mood}`}
         style={{ width: size, height: size, borderColor: player?.color ?? "#c9a227" }}
-        role="img" aria-label={`${player?.name ?? ""}, ${player?.personality ?? ""}, ${mood}`}>
+        role="img" aria-label={`${player?.name ?? ""}, ${player?.personality ?? ""}, ${moodLabel(player, mood)}`}>
         <img src={img} alt="" className="character-portrait-img" />
         <span className="character-mood-badge" aria-hidden>{MOOD_BADGE[mood] ?? "🙂"}</span>
         {mood === "preso" && <span className="character-bars" aria-hidden />}
@@ -545,7 +555,7 @@ export function CharacterCorner({ st, player, tv, inline }: S) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const react = (mood: Mood, key: string) => {
-    setReaction({ mood, line: lineFor(player?.personality, key), at: Date.now() });
+    setReaction({ mood, line: player?.silenced ? "Prefiro ficar em silêncio." : lineFor(player?.personality, key), at: Date.now() });
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => setReaction(null), 7000);
   };
@@ -610,7 +620,7 @@ export function CharacterCorner({ st, player, tv, inline }: S) {
   if (!player) return null;
   const base = baseMood(st, player);
   const mood: Mood = reaction?.mood ?? base.mood;
-  const line = reaction?.line ?? lineFor(player.personality, base.key);
+  const line = player.silenced ? "Prefiro ficar em silêncio." : (reaction?.line ?? lineFor(player.personality, base.key));
   if (minimized) {
     return (
       <button type="button" onClick={() => setMinimized(false)}
@@ -710,8 +720,17 @@ export function ChatTabs({ st, mode, busy, onSendPlayer, onSendSpectator }: S) {
   };
   const interpret = (scene: S, starter = "") => {
     setReplyTo(scene);
-    if (starter) setPlayerText((cur) => cur.trim() ? cur : starter);
-    setTimeout(() => inputRef.current?.focus(), 60);
+    // Acusar/Defender/Provocar sempre preenchem a caixa na hora
+    // (pancada 1o: Provocar com texto já escrito não fazia nada
+    // visível). A fala do personagem entra na frente do rascunho.
+    if (starter) setPlayerText((cur) => {
+      const draft = cur.trim();
+      return draft && !draft.startsWith(starter.trim()) ? `${starter}${draft}` : starter;
+    });
+    setTimeout(() => {
+      inputRef.current?.focus();
+      inputRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }, 60);
   };
   const starterFor = (kind: string, scene?: S) => {
     if (kind === "acusar") return "Eu acuso: ";

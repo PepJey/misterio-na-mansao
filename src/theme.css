@@ -5471,3 +5471,135 @@ html, body, .stage, .stage * {
 .pc-layout .board-footer.board-footer-selected .board-focus-chip {
   display: none;
 }
+
+/* ================================================================
+   Reteste oficial 31/12 (depois do 1o) — falhas que sobraram:
+   (1) aviso "tirou N" persistindo na confirmação do destino
+       (App: instrução sem repetir o número; barra do mapa já
+       mostra tirou/destino, confirmação só Andar/Voltar);
+   (2) peão próprio escondido pela etiqueta VOCÊ no mapa inteiro;
+   (3) avisos secretos truncados (reticências na coluna direita);
+   (4) interrogatório: faixa de baixo (mão/provas) sobrepondo e
+       segredos cortados na coluna direita;
+   (5) confronto: OK e dados abaixo da dobra (atores + dados +
+       resultado passavam da altura do palco e exigiam rolagem).
+   ================================================================ */
+
+/* (2) VOCÊ flutua ACIMA da figura (translate -100%), com respiro,
+   sem cobrir a cabeça do peão em nenhum zoom; selo de letra na
+   base (App) identifica o meu mesmo no mapa inteiro. */
+.board-you-label {
+  top: -.3em; transform: translate(-50%, -100%);
+  padding: 0 .45em; letter-spacing: .02em; z-index: 6;
+}
+
+/* (3) Segredo inteiro, sempre: quebra linha, sem reticências,
+   sem altura cortando — a coluna direita rola se precisar. */
+.pc-layout .area-right .secret-notice,
+.secret-notice {
+  flex: none; max-height: none; overflow: visible;
+}
+.pc-layout .area-right .secret-notice p,
+.secret-notice p {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: break-word; line-height: 1.28;
+}
+.secret-notice p + p { margin-top: 4px; }
+
+/* (4) Interrogatório sem sobreposição: a faixa de baixo fica na
+   área dela (overflow escondido, z abaixo da coluna direita) e
+   a coluna direita é uma pilha com segredos presos inteiros no
+   topo; quem encolhe/roda por dentro é só a lista de
+   credibilidade, nunca os avisos secretos. */
+.game-grid-interrogating .area-bottom {
+  overflow: hidden; position: relative; z-index: 1;
+}
+.game-grid-interrogating .area-right {
+  position: relative; z-index: 2;
+  overflow-y: auto; overflow-x: hidden; scrollbar-width: thin;
+}
+.game-grid-interrogating .area-right > * { flex: none; }
+.game-grid-interrogating .area-right > section[aria-label^="Painel de credibilidade"] {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin;
+}
+.game-grid-interrogating .proofs-only-panel {
+  height: 100%; max-height: 100%; box-sizing: border-box;
+}
+
+/* (5) Confronto cabendo no palco sem rolagem: atores menores,
+   dados menores, resultado compacto e OK preso visível embaixo
+   (fora da área que rola, como já era) — título + atores +
+   dados + resultado + OK dentro dos 720px. */
+.stage .dice-scene-confronto { padding: 10px 28px 8px; }
+.stage .dice-scene-confronto > p { font-size: 25px; }
+.stage .dice-scene-confronto .dice-scene-inner { gap: 8px; padding-block: 6px; }
+.stage .dice-scene-confronto .confronto-actors-small .confronto-holo { width: 98px; }
+.stage .dice-scene-confronto .confronto-actors-small .confronto-actor figcaption strong { font-size: 21px; }
+.stage .dice-scene-confronto .confronto-actors-small .confronto-actor figcaption small { font-size: 15.5px; }
+.stage .dice-scene-confronto .dice-scene-row { gap: 30px; }
+.stage .dice-scene-confronto .dice-roll-slot { gap: 6px; }
+.stage .dice-scene-confronto .dice-roll-slot > div:first-child {
+  width: 148px !important; height: 148px !important;
+}
+.stage .dice-scene-confronto .dice-roll-slot.dice-winner-in > div:first-child {
+  width: 184px !important; height: 184px !important;
+}
+.stage .dice-scene-confronto .dice-roll-name { font-size: 23px; }
+.stage .dice-scene-confronto .dice-roll-name-big { font-size: 32px; }
+.stage .dice-scene-confronto .dice-result {
+  font-size: 23px; line-height: 1.28; padding: 10px 22px; max-width: 900px;
+}
+.stage .dice-scene-confronto .card-scene-actions { min-height: 58px; padding-bottom: 6px; }
+.stage .dice-scene-confronto .card-scene-ok { min-height: 54px; padding: 10px 54px; font-size: 27px; }
+
+/* (5b) Cena de carta do confronto: o bloco dos atores é item da
+   grade (antes o grid-area caía no filho e a linha crescia),
+   história compacta e OK sempre na última linha visível. */
+.stage .card-scene-center:has(.confronto-actors) > div[data-lb="cena:atores"] {
+  grid-area: actors; min-height: 0; align-self: center;
+}
+.stage .card-scene-center:has(.confronto-actors) .scene-cards { min-height: 0; }
+.stage .card-scene-center:has(.confronto-actors) .card-scene-story { max-height: 104px; }
+.stage .card-scene-center:has(.confronto-actors) .card-scene-actions {
+  grid-area: actions; min-height: 58px;
+}
+
+/* ================================================================
+   Pancada oficial 1o (01/01) — retrato girado com painéis
+   cortados, História em faixa, cartas em faixa sem título e
+   texto de carta truncado (Forjar Prova sem fechar parêntese).
+   O palco 1280x720 gira inteiro e cabe; o corte era DENTRO dos
+   painéis: filhos de coluna flex encolhendo até virar faixa e
+   texto com overflow escondido sem rolagem própria.
+   ================================================================ */
+/* História/chat: cada cena mantém a altura dela e a lista rola. */
+.chat-tabs { min-height: 0; }
+.chat-tabs-head, .story-progress { flex: none; }
+.chat-tabs-list { min-height: 0; }
+.chat-tabs-list > * { flex: none; }
+.drawer-panel { overflow: hidden; }
+.drawer-panel > * { min-height: 0; }
+/* Menu lateral mais estreito: não cobre o campo inteiro. */
+.pc-layout .drawer-panel:has(.drawer-menu) { width: min(380px, 42%); }
+.drawer-menu > * { min-height: 52px; }
+/* Cartas grandes do congelado: título sempre visível no topo,
+   texto rola dentro da carta, etiqueta fixa embaixo. */
+.intervene-big-card-main { overflow: hidden; }
+.intervene-big-kind, .intervene-big-name, .intervene-big-tag,
+.intervene-big-blocked { flex: none; }
+.intervene-big-name { overflow-wrap: break-word; text-wrap: balance; }
+.intervene-big-text {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  overflow-wrap: break-word; scrollbar-width: thin; padding-right: 2px;
+}
+/* Carta inteira da direita: texto inteiro, rolando dentro dela. */
+.card-full-text, .my-card-text { overflow-wrap: break-word; }
+.pc-layout .card-full-card { overflow-y: auto; scrollbar-width: thin; }
+.card-full-name { flex: none; }
+/* Congelado: três cartas do mesmo tamanho sempre — a escolhida
+   não espreme as outras em faixas sem título (visto no probe). */
+.intervene-picker-cards {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.intervene-big-card, .intervene-big-card-main { min-width: 0; }
+.intervene-place-btn { overflow-wrap: break-word; text-wrap: balance; }

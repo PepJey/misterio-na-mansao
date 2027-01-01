@@ -746,9 +746,10 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
       // Sem resposta: tenta entrar de novo pelo caminho normal abaixo.
     }
     // Acha o anfitrião da sala perguntando ao vivo no canal dela;
-    // ele responde com a chave pública. Repetido por até 20s para
-    // cobrir servidores que conectam devagar dos dois lados.
-    const found = await findHost(code, 30000);
+    // ele responde com a chave pública. Prazo curto com aviso na
+    // tela (pancada 1o: código errado só avisava ~1 min depois,
+    // sobre outra tela): 12s procurando + 8s de resposta.
+    const found = await findHost(code, 12000);
     if (!found?.pub) {
       return { ok: false, error: NOT_FOUND, code, token: null, state: null };
     }
@@ -760,7 +761,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     pool.subscribe(topic(code, `res/${reqId}`));
     const answer = new Promise<S | null>((resolve) => {
       pendingRes.set(reqId, resolve);
-      setTimeout(() => { if (pendingRes.delete(reqId)) resolve(null); }, 15000);
+      setTimeout(() => { if (pendingRes.delete(reqId)) resolve(null); }, 8000);
     });
     pool.publish(topic(code, "req"), wire);
     const resend = setInterval(() => {
