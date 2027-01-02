@@ -119,12 +119,20 @@ export function SceneOverlay({ scene, onClose, audioOn = true, priority = false 
         setStage("carta");
         if (!cards.length) {
           // Título (rodada/votação/prisão/interrogação): fica o
-          // tempo de ler; a votação fala dentro da própria cena.
-          // Rodada/interrogação/prisão não ganham narração nova
-          // nesta rodada — só a sequência foi corrigida.
+          // tempo de ler; votação e abertura da investigação
+          // falam DENTRO da própria cena. Reteste 1y: os botões
+          // "Interrogar" já estavam liberados sem a fala de
+          // abertura do Detetive — agora a cena da investigação
+          // toca a narração de abertura (áudio de interrogação
+          // que já existia e nunca tocava) até terminar, e só
+          // então a cena fecha e os botões liberam. Rodada e
+          // prisão seguem só leitura, sem narração nova.
           if (audioOn && !ctl.muted && scene.kind === "votacao") {
             await playSceneClipInline("votacaoFinal", ctl);
             await ctl.sleep(1600);
+          } else if (audioOn && !ctl.muted && scene.kind === "interrogacao") {
+            await playSceneClipInline("interrogacaoEmocao", ctl);
+            await ctl.sleep(1200);
           } else {
             await ctl.sleep(titleMs);
           }

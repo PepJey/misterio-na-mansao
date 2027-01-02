@@ -193,42 +193,73 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     return key;
   }
 
-  // Fila única no anfitrião: enquanto cena/narração apresenta,
-  // robô não joga, ação que avança espera e o relógio de 2
-  // minutos não pune quem está só assistindo à cena.
+  // Fila única no anfitrião: enquanto cena/narração apresenta
+  // (ou o Intervir está congelado), robô não joga, ação que
+  // avança espera e o relógio de 2 minutos fica PARADO — ele só
+  // corre no tempo de decisão do jogador, com botões liberados.
+  // Reteste 1y: o relógio caiu de 1:39 para 0:17 durante as
+  // narrações da investigação. Causas: o prazo só era empurrado
+  // nas chamadas feitas COM a fila ocupada (a cauda até o fim da
+  // fala se perdia), o heartbeat empurrava sem publicar (a tela
+  // via o prazo velho correndo) e voltar a escolher quem senta
+  // repetia a chave da abertura. Correção: contabilidade
+  // contínua a cada 250ms — todo o tempo em que a fila esteve
+  // ocupada/congelada empurra o prazo, inclusive a cauda — e
+  // publicar na virada (começou/parou de apresentar) para a mesa
+  // inteira ver o relógio parado e depois o prazo já empurrado.
   let lastPresentationSyncAt = 0;
+  let presentationHolding = false;
+  let lastPublishedHold = false;
   function applyPresentationClock(): boolean {
     if (!session || session.role !== "host" || !hostSt) return false;
     const now = Date.now();
     const state = getPresentationState();
-    const hold = state.busy;
+    const hold = state.busy || !!hostSt.interveneHold;
     let changed = false;
+    if (presentationHolding && lastPresentationSyncAt) {
+      const elapsed = now - lastPresentationSyncAt;
+      if (elapsed > 0) {
+        if (hostSt.turnDeadlineAt) {
+          hostSt.turnDeadlineAt += elapsed;
+          changed = true;
+        }
+        if ((hostSt.botIntervenePendingUntil ?? 0) > lastPresentationSyncAt)
+          hostSt.botIntervenePendingUntil += elapsed;
+      }
+    }
     if (!!hostSt.presentationHold !== hold) {
       hostSt.presentationHold = hold;
       changed = true;
     }
-    hostSt.presentationLabel = hold ? state.currentLabel : null;
-    if (lastPresentationSyncAt && hold) {
-      const choosingOwnTurn = state.paused && !state.priorityBusy
-        && hostSt.interveneHold
-        && hostSt.interveneHold.byId === hostSt.turnActorId;
-      if (!choosingOwnTurn) {
-        const elapsed = now - lastPresentationSyncAt;
-        if (hostSt.turnDeadlineAt) hostSt.turnDeadlineAt += elapsed;
-        if ((hostSt.botIntervenePendingUntil ?? 0) > now)
-          hostSt.botIntervenePendingUntil += elapsed;
-        changed = true;
-      }
-    }
+    hostSt.presentationLabel = hold
+      ? (state.currentLabel ?? (hostSt.interveneHold ? "intervenção congelada" : null))
+      : null;
+    presentationHolding = hold;
     lastPresentationSyncAt = now;
     return changed;
   }
   subscribePresentation(() => {
     if (!session || session.role !== "host" || !hostSt) return;
-    const changed = applyPresentationClock();
-    if (changed) void publishAll();
+    applyPresentationClock();
+    const hold = !!hostSt.presentationHold;
+    if (hold !== lastPublishedHold) {
+      lastPublishedHold = hold;
+      void publishAll();
+    }
     if (!getPresentationState().busy) scheduleBots();
   });
+  // Vigia do relógio: sincroniza a contabilidade 4x por segundo
+  // mesmo sem evento da fila (fala longa não gera evento no meio)
+  // e publica só na virada — sem tempestade de publicação.
+  setInterval(() => {
+    if (!session || session.role !== "host" || !hostSt) return;
+    applyPresentationClock();
+    const hold = !!hostSt.presentationHold;
+    if (hold !== lastPublishedHold) {
+      lastPublishedHold = hold;
+      void publishAll();
+    }
+  }, 250);
   async function hostAct(me: S, args: S): Promise<string | null> {
     applyPresentationClock();
     const type = String(args?.type ?? "");

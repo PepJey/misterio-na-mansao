@@ -1591,12 +1591,21 @@ function turnActorKey(st: S, actor: S | null): string | null {
   return [st.phase, st.round, st.turnIndex, st.turnStep ?? "", actor.id,
     st.discussionQueue?.[0] ?? "", st.discardQueue?.[0] ?? "",
     st.interrogation?.targetId ?? "", st.interrogation?.step ?? "",
+    // Voltar a escolher quem senta depois de um interrogado é uma
+    // decisão NOVA (reteste 1y: a chave repetia a da abertura e o
+    // relógio caiu de 1:39 para 0:17 durante a investigação).
+    (st.interrogatedIds ?? []).length, (st.interrogationQueue ?? []).length,
     st.eventDrawn ? 1 : 0, st.voteEvent?.step ?? "", st.voteEvent?.deciderId ?? "",
     Object.keys(st.votes ?? {}).length, st.rebate?.toId ?? "",
     st.interveneHold?.byId ?? "", (st.intervention?.waitingIds ?? []).join(","),
   ].join("|");
 }
 export function refreshTurnClock(st: S, now = Date.now()): boolean {
+  // Intervir congelado (fila única): o relógio da vez congela
+  // junto — nem troca a chave nem recomeça o prazo; quando a
+  // cena retoma, o tempo que faltava é o mesmo (o anfitrião
+  // empurra o prazo pelo tempo da apresentação, onlineApi).
+  if (st.interveneHold && st.turnDeadlineAt && st.turnActorKey) return false;
   const actor = turnActor(st);
   const key = turnActorKey(st, actor);
   if (!key) {
@@ -1615,6 +1624,10 @@ export function refreshTurnClock(st: S, now = Date.now()): boolean {
 }
 export function enforceTurnTimeout(st: S, now = Date.now()): boolean {
   if (!st || st._timeoutApplying) return false;
+  // Fila única: cena/narração apresentando ou Intervir congelado
+  // nunca fazem o jogador perder a vez — o relógio só corre no
+  // tempo de decisão, com os botões liberados.
+  if (st.presentationHold || st.interveneHold) return false;
   const actor = turnActor(st);
   const key = turnActorKey(st, actor);
   if (!key || !actor) { refreshTurnClock(st, now); return false; }
@@ -2472,7 +2485,11 @@ function startEncounter(st: S, p: S, other: S, occupants: S[]) {
   st.turnStep = "encontro";
   st.encounterWith = other.id;
   st.encounterChoices = null;
-  st.encounterInfo = { entrantId: p.id, withId: other.id, room: p.room, roomName: room, text };
+  // Seq do encontro: a tela enfileira a narração de abertura uma
+  // vez por encontro e o botão de rolar só libera depois dela
+  // (reteste 1y: botão liberado sem narração prévia).
+  st.seq = (st.seq ?? 0) + 1;
+  st.encounterInfo = { seq: st.seq, entrantId: p.id, withId: other.id, room: p.room, roomName: room, text };
   log(st, `⚔️ Encontro em ${room}: ${text}`);
   // Sem pausa antes dos dados: quem quiser intervir aperta o botão
   // na tela enquanto o encontro é explicado (o ritmo dá tempo).
@@ -2511,8 +2528,9 @@ function maybeEncounter(st: S, p: S, entered: boolean) {
     st.turnStep = "escolherEncontro";
     st.encounterWith = null;
     st.encounterChoices = eligible.map((o: S) => o.id);
+    st.seq = (st.seq ?? 0) + 1;
     st.encounterInfo = {
-      entrantId: p.id, withId: null, room: p.room, roomName: room,
+      seq: st.seq, entrantId: p.id, withId: null, room: p.room, roomName: room,
       text: `${p.name} entrou em ${room} e pegou ${eligible.map((o: S) => o.name).join(", ")} lá dentro. `
         + `Escolha um para confrontar — só um encontro nesta entrada. `
         + `Se um dos dois estiver carregando a prova do crime, pode ser pego: rolem os dados e veremos o que acontece.`,

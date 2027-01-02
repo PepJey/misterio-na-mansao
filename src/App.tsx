@@ -1363,6 +1363,48 @@ function useRecordedVoices(st: S, audioOn: boolean) {
   }, [st?.interrogation?.seq, st?.interrogation?.step, audioOn]);
 }
 
+// Abertura do encontro (reteste 1y): o painel do encontro aparece
+// e a narração de abertura entra na fila única e toca até
+// terminar — só então "Rolar os dados do encontro" (ou escolher
+// quem confrontar) libera, para humano e robô. Antes o botão já
+// estava liberado sem narração prévia nenhuma. A trava vale de
+// forma síncrona (pending já no primeiro desenho do encontro,
+// antes mesmo de a etapa entrar na fila), para o botão nunca
+// aparecer liberado nem por um instante. A narração é o áudio
+// de confronto que já existia — ele saiu de depois dos dados e
+// veio para a abertura, sem cortar narração nenhuma.
+function useEncounterPresentation(st: S): boolean {
+  const info = st?.phase === "turnos" ? st.encounterInfo : null;
+  const seq = info
+    ? (info.seq ?? `${st.round}|${info.entrantId}|${info.withId ?? ""}|${info.room}`)
+    : null;
+  const [doneKey, setDoneKey] = useState("");
+  const pending = seq !== null && doneKey !== String(seq);
+  const roomName = info?.roomName ?? "";
+  useEffect(() => {
+    if (seq === null) return;
+    let alive = true;
+    void enqueuePresentation({
+      key: `encontro-abertura:${seq}`,
+      label: `encontro em ${roomName}: narração de abertura`,
+      kind: "cena",
+      expectedMs: 11000,
+      run: async (ctl) => {
+        const t0 = Date.now();
+        if (!ctl.muted) await playSceneClipInline("confrontoEmocao", ctl, speechHooks);
+        // Painel do encontro fica o tempo de ler o que está
+        // valendo, mesmo se o áudio falhar ou estiver silenciado.
+        const rest = 5200 - (Date.now() - t0);
+        if (rest > 0) await ctl.sleep(rest);
+        return true;
+      },
+    }).then(() => { if (alive) setDoneKey(String(seq)); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seq]);
+  return pending;
+}
+
 function useSceneAudio(st: S) {
   void st;
   const [on, setOn] = useState(() => {
@@ -1680,9 +1722,10 @@ function DiceOverlay({ dice, onClose, onExit, audioOn = true, players = [], prio
               known: !!dice.proof.name,
             }, ctl, speechHooks);
           }
-          if (!ctl.skipped && dice.kind === "confronto") {
-            await playSceneClipInline("confrontoEmocao", ctl, speechHooks);
-          }
+          // O áudio de confronto virou a narração de ABERTURA do
+          // encontro (antes do botão de rolar, reteste 1y) — aqui
+          // ele não repete: mesma narração, só mudou de lugar na
+          // fila, um atrás do outro sem atropelar.
         }
         if (ctl.skipped) return false;
         await ctl.sleep(dice.kind === "pista" ? 2600 : 1100);
@@ -2734,14 +2777,26 @@ function YourTurnSplash({ active, turnKey }: S) {
 }
 
 // Relógio da vez (Yuri): 2 minutos, aviso faltando 30 segundos.
+// Fila única (reteste 1y: caiu de 1:39 para 0:17 durante as
+// narrações da investigação): enquanto cena/fala/animação
+// apresenta ou o Intervir está congelado, o relógio fica PARADO
+// no número em que estava — ele só corre no tempo de decisão do
+// jogador, com os botões liberados, e o aviso de 30s também só
+// aparece nesse tempo. O anfitrião empurra o prazo pelo tempo
+// da apresentação (onlineApi); aqui o número congela na tela.
 function TurnClock({ st, doAct }: S) {
   const presentationBusy = useNarrationBusy();
+  const paused = presentationBusy || !!st.presentationHold || !!st.interveneHold;
   const [, setTick] = useState(0);
   const firedRef = useRef(0);
+  const frozenRef = useRef<{ key: string; remainingMs: number } | null>(null);
   useEffect(() => {
     if (!st.turnDeadlineAt) return;
     const check = () => {
       setTick((x) => x + 1);
+      // Apresentando/congelado: nunca pede o tick — ninguém perde
+      // a vez por causa da narração.
+      if (paused) return;
       // Zerou o relógio na tela: pede o tick na hora (não depende
       // só do heartbeat do anfitrião, que o aparelho pode segurar
       // com a aba escondida).
@@ -2759,23 +2814,34 @@ function TurnClock({ st, doAct }: S) {
       window.removeEventListener("focus", check);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [st.turnDeadlineAt]);
+  }, [st.turnDeadlineAt, paused]);
   if (!st.turnDeadlineAt || !st.turnActorId) return null;
   const actor = st.players.find((p: S) => p.id === st.turnActorId);
   if (!actor || actor.bot) return null;
-  if (presentationBusy || st.presentationHold) {
+  const mine = st.me?.id === actor.id;
+  if (paused) {
+    const key = `${actor.id}|${st.phase}|${st.round}`;
+    if (!frozenRef.current || frozenRef.current.key !== key) {
+      frozenRef.current = {
+        key,
+        remainingMs: Math.max(0, Math.min(120000, st.turnDeadlineAt - Date.now())),
+      };
+    }
+    const frozenSeconds = Math.ceil(frozenRef.current.remainingMs / 1000);
+    const fmm = Math.floor(frozenSeconds / 60);
+    const fss = String(frozenSeconds % 60).padStart(2, "0");
     return (
       <p className="turn-clock" role="status"
-        aria-label="Relógio da vez parado enquanto a cena e a narração terminam">
-        ⏸️ Relógio parado — esperando a cena/narração terminar (fila única).
+        aria-label={`Relógio da vez parado em ${fmm}:${fss} enquanto a cena e a narração terminam`}>
+        ⏸️ Relógio parado em <strong>{fmm}:{fss}</strong> — esperando a cena/narração terminar (fila única).
       </p>
     );
   }
+  frozenRef.current = null;
   const remainingMs = Math.max(0, st.turnDeadlineAt - Date.now());
   const seconds = Math.ceil(remainingMs / 1000);
   const mm = Math.floor(seconds / 60);
   const ss = String(seconds % 60).padStart(2, "0");
-  const mine = st.me?.id === actor.id;
   const warning = remainingMs <= 30000;
   return (
     <p className={`turn-clock ${warning ? "turn-clock-warning" : ""}`} role="status"
@@ -2955,6 +3021,16 @@ function Game({ st, code, doAct: rawDoAct, busy, notice, leave, onBack, initialI
   };
 
   const me = st.me;
+  // Aberturas narradas do próprio jogador (reteste 1y): encontro
+  // e investigação aparecem, a narração de abertura toca até
+  // terminar e só então o botão da próxima etapa libera. A
+  // pendência é síncrona: vale já no desenho em que a cena
+  // aparece, antes de a etapa entrar na fila.
+  const encounterOpeningPending = useEncounterPresentation(st);
+  const investigationOpeningPending = st.phase === "interrogacao"
+    && !st.interrogation
+    && st.lastScene?.kind === "interrogacao"
+    && seenSceneSeq < (st.lastScene?.seq ?? 0);
   // Fila única nos botões: ação que avança o jogo só sai com a
   // fila livre (nesta tela e na do anfitrião). Intervir/voltar,
   // colocar a carta da intervenção, rebate, chat, sair e ações
@@ -2964,7 +3040,9 @@ function Game({ st, code, doAct: rawDoAct, busy, notice, leave, onBack, initialI
       "credChoice", "setHouses", "tick", "despertar", "ackEvent", "move"].includes(type)
       || (type === "playCard" && st.interveneHold?.byId === me.id)
       || ((type === "playCard" || type === "passRebate") && st.rebate?.toId === me.id);
-    if (!exempt && (isPresentationBusy() || st.presentationHold)) {
+    if (!exempt && (isPresentationBusy() || st.presentationHold
+      || ((type === "rollEncounter" || type === "chooseEncounter") && encounterOpeningPending)
+      || (type === "interrogate" && investigationOpeningPending))) {
       setQueueNotice("⏸️ Esperando a cena/narração terminar — um atrás do outro, sem atropelar.");
       return;
     }
@@ -3014,7 +3092,7 @@ function Game({ st, code, doAct: rawDoAct, busy, notice, leave, onBack, initialI
   }, [me.proofs, st.proofsDelivered, me.id, st.detectiveId]);
   const sceneAudio = useSceneAudio(st);
   const music = useMusic(st);
-  const narrationBusy = useNarrationBusy();
+  const narrationBusy = useNarrationBusy() || !!st.presentationHold;
   const myTurn = st.actorId === me.id;
   const actor = st.players.find((p: S) => p.id === st.actorId);
   const detectiveP = st.players.find((p: S) => p.id === st.detectiveId);
@@ -3270,6 +3348,7 @@ function Game({ st, code, doAct: rawDoAct, busy, notice, leave, onBack, initialI
   // Botão da próxima etapa só libera com a fila livre — sem
   // teto de tempo furando a narração (fila única, Yuri).
   const frontVisible = !!frontTitle && !narrationBusy && !st.presentationHold
+    && !encounterOpeningPending && !investigationOpeningPending
     && !interveneFrozen && !(frontBannerOnly && hiddenBannerKey === frontKey);
   // Ordem das cenas (teste 31/12): o botão de intervir NÃO entra
   // sobre o diálogo de abertura da rodada nem antes de a carta
@@ -3350,7 +3429,8 @@ function Game({ st, code, doAct: rawDoAct, busy, notice, leave, onBack, initialI
               <div data-lb={st.phase === "interrogacao" ? undefined : "partida:board"} className="area-board">
                 {st.phase === "interrogacao" && (
                   <InterrogationScene st={st} doAct={doAct} busy={busy} myTurn={myTurn}
-                    hideRoom={hideRoom} setHideRoom={setHideRoom} overlayPending={!!overlay}
+                    hideRoom={hideRoom} setHideRoom={setHideRoom}
+                    overlayPending={!!overlay || investigationOpeningPending}
                     />
                 )}
                 {/* Interrogação: a cena ocupa a área inteira — o mapa
@@ -3442,14 +3522,14 @@ function Game({ st, code, doAct: rawDoAct, busy, notice, leave, onBack, initialI
                     Na interrogação as bolinhas somem e a fileira
                     volta (é nela que o Detetive escolhe quem senta);
                     se ele rejeitar as bolinhas, o painel antigo volta. */}
-                {!tvMode && (st.phase === "interrogacao" || ballsDecision === "rejected") && <div data-lb={st.phase === "interrogacao" ? undefined : "partida:credibilidade"}><PlayersStrip st={st} layout={layout} doAct={doAct} busy={busy} /></div>}
+                {!tvMode && (st.phase === "interrogacao" || ballsDecision === "rejected") && <div data-lb={st.phase === "interrogacao" ? undefined : "partida:credibilidade"}><PlayersStrip st={st} layout={layout} doAct={doAct} busy={busy} presentationPending={!!overlay || investigationOpeningPending} /></div>}
                 {st.phase === "fim" && <Finale st={st} doAct={doAct} busy={busy} onBack={onBack} onExit={requestExit} onOpenChat={() => setDrawer("mesa")} />}
               </div>
               <div data-lb={st.phase === "interrogacao" ? undefined : "partida:bottom"} className="area-bottom">
                 {st.phase === "interrogacao" ? <ProofsOnlyPanel st={st} /> : (
                 <BottomStrip st={st} layout={layout} selIdx={Math.min(selCardIdx, Math.max(0, me.hand.length - 1))}
                   identityOpen={identityOpen} setIdentityOpen={setIdentityOpen}
-                  doAct={doAct} busy={busy} diceSceneOpen={diceOpen} narrationBusy={narrationBusy}
+                  doAct={doAct} busy={busy} diceSceneOpen={diceOpen} narrationBusy={narrationBusy || encounterOpeningPending}
                   showCharacter={!eventOpen && !diceOpen && !sceneOpen}
                   onSelect={(i: number) => { setSelCardIdx(i); setTargetId(""); setTarget2Id(""); }} />)}
               </div>
@@ -3844,7 +3924,8 @@ function CredibilityBalls({ st, decision, onDecide }: S) {
   );
 }
 
-function PlayersStrip({ st, layout, doAct, busy }: S) {
+function PlayersStrip({ st, layout, doAct, busy, presentationPending = false }: S) {
+  const presentationBusy = useNarrationBusy() || !!st.presentationHold || presentationPending;
   // Sem selo +1/−2 dos outros aqui: o +1/−2 grande é só na tela
   // de quem mudou (Yuri). O número atual continua público.
   const suspects = st.players.filter((p: S) => p.cred !== null)
@@ -3880,8 +3961,8 @@ function PlayersStrip({ st, layout, doAct, busy }: S) {
           return (
             <Tag key={p.id}
               {...(canPick ? {
-                type: "button", disabled: busy,
-                "aria-label": `Interrogar ${p.name} pela fileira de credibilidade, ${p.personality}, credibilidade ${p.cred}`,
+                type: "button", disabled: busy || presentationBusy,
+                "aria-label": `Interrogar ${p.name} pela fileira de credibilidade, ${p.personality}, credibilidade ${p.cred}${presentationBusy ? " — aguardando a narração de abertura do Detetive terminar" : ""}`,
                 onClick: () => doAct("interrogate", { targetId: p.id }),
               } : {})}
               className={`relative flex items-center gap-2 rounded-xl border-2 px-2 py-1 transition-all duration-500 ${isLowest ? "border-[#e0524a] bg-[#3a1512]" : isHighest ? "border-[var(--accent)] bg-[#241a08]" : "border-[var(--border)] bg-[var(--surface)]"} ${st.actorId === p.id ? "ring-2 ring-[#ffd94d]" : ""}`}>
@@ -3910,7 +3991,7 @@ function PlayersStrip({ st, layout, doAct, busy }: S) {
                 aria-label={`credibilidade ${p.cred}`}>
                 {p.cred}
               </span>
-              {canPick && <span className="cred-pick" aria-hidden>🪑 Toque para interrogar</span>}
+              {canPick && <span className="cred-pick" aria-hidden>{presentationBusy ? "⏸️ Aguardando a narração…" : "🪑 Toque para interrogar"}</span>}
               {sittingNow && <span className="cred-done">🪑 {adj(p.name, p.personality, "sentado", "sentada")} agora</span>}
               {alreadyDone && <span className="cred-done">✓ já {adj(p.name, p.personality, "interrogado", "interrogada")}</span>}
             </Tag>
@@ -3968,6 +4049,10 @@ const HARSH_DETECTIVE_CARDS = new Set([
 ]);
 
 function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv, overlayPending = false }: S) {
+  // Fila única também para o jogador humano (reteste 1y): cena
+  // de investigação aparece, narração de abertura toca até
+  // terminar, só então Interrogar/dado/resposta liberam.
+  const presentationBusy = useNarrationBusy() || !!st.presentationHold || overlayPending;
   const me = st.me;
   const det = st.players.find((p: S) => p.id === st.detectiveId);
   const inter = st.interrogation;
@@ -4165,7 +4250,9 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
         {!inter && !tv && me?.id === st.detectiveId && (
           <>
             <p className="interrogation-action-text">
-              🎩 Toque em quem senta agora — você puxa <strong>1 carta nova do topo do baralho embaralhado</strong> para esse jogador, sem escolher qual vem.
+              {presentationBusy
+                ? <>🎙️ <strong>Aguardando a narração de abertura do Detetive terminar</strong> — os botões de interrogar liberam em seguida, um atrás do outro.</>
+                : <>🎩 Toque em quem senta agora — você puxa <strong>1 carta nova do topo do baralho embaralhado</strong> para esse jogador, sem escolher qual vem.</>}
             </p>
             <div className="interrogation-queue-wrap">
               {queue.length > 3 && (
@@ -4176,8 +4263,8 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
               <div ref={queueRef} className="interrogation-queue"
                 aria-label="Personagens para interrogar, um do lado do outro">
                 {queue.map((p: S) => (
-                  <button key={p.id} type="button" disabled={busy}
-                    aria-label={`Interrogar ${p.name}, ${p.personality}, credibilidade ${p.cred}${p.jailed ? `, ${adj(p.name, p.personality, "preso", "presa")}, mas senta para a investigação` : ""}`}
+                  <button key={p.id} type="button" disabled={busy || presentationBusy}
+                    aria-label={`Interrogar ${p.name}, ${p.personality}, credibilidade ${p.cred}${p.jailed ? `, ${adj(p.name, p.personality, "preso", "presa")}, mas senta para a investigação` : ""}${presentationBusy ? " — aguardando a narração de abertura do Detetive terminar" : ""}`}
                     onClick={() => doAct("interrogate", { targetId: p.id })}
                     className="interrogation-queue-btn" style={{ borderColor: p.color }}>
                     <CharacterFace player={p} mood="neutro" size={68} />
@@ -4189,7 +4276,7 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
                         {p.jailed ? ` · ⛓ ${adj(p.name, p.personality, "preso", "presa")} — senta na investigação` : ""}
                         {p.interrogateNext ? ` · pediu para ser ${adj(p.name, p.personality, "interrogado", "interrogada")}` : ""}
                       </small>
-                      <span className="queue-cta" aria-hidden>🪑 Interrogar</span>
+                      <span className="queue-cta" aria-hidden>{presentationBusy ? "⏸️ Aguardando a narração…" : "🪑 Interrogar"}</span>
                     </span>
                   </button>
                 ))}
@@ -4219,7 +4306,7 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
               <strong>Empate ganha:</strong> empatou ou você tirou maior, conversa <strong>positiva</strong> e você escapa da carta.
               Só se ele tirar maior a conversa é <strong>negativa</strong>.
             </p>
-            <button type="button" className="interrogation-roll-btn" disabled={busy}
+            <button type="button" className="interrogation-roll-btn" disabled={busy || presentationBusy}
               aria-label={`Jogar meu dado contra o Detetive para saber se a conversa vai ser negativa ou positiva`}
               onClick={() => doAct("rollInterrogationDice", {})}>
               🎲 JOGAR MEU DADO CONTRA O DETETIVE
@@ -4280,7 +4367,7 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
             )}
             <div className={`interrogation-btns ${me.proofs.length ? "interrogation-btns-3" : ""}`}>
               {me.proofs.length > 0 && (
-                <button type="button" className="interrogation-btn interrogation-btn-deliver" disabled={busy}
+                <button type="button" className="interrogation-btn interrogation-btn-deliver" disabled={busy || presentationBusy}
                   aria-label={`Responder e entregar todas as ${me.proofs.length} pistas ao Detetive${incriminateIds.length ? `, incriminando ${incriminateIds.length} pessoa(s)` : ""}`}
                   onClick={() => answerWith("entregar", {
                     proofIds: me.proofs.map((proof: S) => proof.id),
@@ -4301,14 +4388,14 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
                   <select aria-label="Cômodo para esconder a prova" value={hideRoom} onChange={(e) => setHideRoom(Number(e.target.value))}>
                     {st.rooms.map((r: string, i: number) => roomDefsOrDefault(st.roomDefs)[i]?.removed ? null : <option key={i} value={i}>Esconder em: {r}</option>)}
                   </select>
-                  <button type="button" className="interrogation-btn" disabled={busy}
+                  <button type="button" className="interrogation-btn" disabled={busy || presentationBusy}
                     aria-label="Responder e esconder a pista escolhida no cômodo escolhido"
                     onClick={() => answerWith("esconder", { room: hideRoom, proofId: hideProofId || me.proofs[0]?.id })}>
                     🙈 Esconder pista escolhida
                   </button>
                 </span>
               )}
-              <button type="button" className="interrogation-btn interrogation-btn-respond" disabled={busy}
+              <button type="button" className="interrogation-btn interrogation-btn-respond" disabled={busy || presentationBusy}
                 aria-label={me.proofs.length ? "Responder ao Detetive sem entregar prova" : "Responder ao Detetive agora"}
                 onClick={() => answerWith("nada")}>
                 💬 RESPONDER AO DETETIVE{me.proofs.length ? " (sem entregar)" : " AGORA"}
@@ -4338,6 +4425,7 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
 // robô também: o painel fica na tela enquanto o robô espera a vez
 // de rolar, um passo de cada vez.
 function EncounterPanel({ st, myTurn, tv }: S) {
+  const presentationBusy = useNarrationBusy() || !!st.presentationHold;
   const info = st.encounterInfo;
   if (!info || st.phase !== "turnos") return null;
   const entrant = st.players.find((x: S) => x.id === info.entrantId);
@@ -4351,6 +4439,11 @@ function EncounterPanel({ st, myTurn, tv }: S) {
       </p>
       {tv && other && <ConfrontoActors small actors={[actorOf(entrant), actorOf(other)]} />}
       <p className={`${tv ? "text-xl" : "text-[15px]"} leading-snug`}>{info.text}</p>
+      {presentationBusy && (
+        <p className="text-center text-sm font-bold text-[#f0b8b0]" role="status">
+          🎙️ Narração de abertura do encontro tocando — o botão de rolar libera quando ela terminar.
+        </p>
+      )}
       {!tv && !myTurn && (
         <p className="text-center text-sm italic text-[var(--dim)]">
           {st.turnStep === "escolherEncontro"
@@ -4580,11 +4673,13 @@ function BottomStrip({ st, layout: _layout, selIdx, onSelect, showCharacter, ide
       setRollingFace(null);
     }
   }, [st.lastDice?.seq]);
+  const waitingNarration = narrationBusy || !!st.presentationHold;
   const rollFromBottomDie = () => {
     // Rolar o dado espera a fala terminar (caso decidido com o
     // Yuri): narrador falando, dado segurando — com o pular
-    // discreto se a narração bugar.
-    if (!rollAction || busy || rollingFace !== null || narrationBusy) return;
+    // discreto se a narração bugar. Vale também para a narração
+    // de abertura do encontro (reteste 1y).
+    if (!rollAction || busy || rollingFace !== null || waitingNarration) return;
     spinBottomDie();
     doAct(rollAction.act, rollAction.args);
   };
@@ -4653,13 +4748,13 @@ function BottomStrip({ st, layout: _layout, selIdx, onSelect, showCharacter, ide
       </div>
       {rollAction ? (
         <button type="button" onClick={rollFromBottomDie}
-          disabled={busy || rollingFace !== null || narrationBusy}
-          aria-label={narrationBusy ? `${rollAction.label} — esperando o narrador terminar de falar` : `${rollAction.label} — no dado grande embaixo`}
+          disabled={busy || rollingFace !== null || waitingNarration}
+          aria-label={waitingNarration ? `${rollAction.label} — esperando o narrador terminar de falar` : `${rollAction.label} — no dado grande embaixo`}
           className="bottom-dice bottom-dice-button bottom-dice-rollable">
           <Die value={rollingFace ?? diceRoll?.value ?? 0} rolling={rollingFace !== null} size={110} />
           <p>
-            <strong>{rollingFace !== null ? "Rolando…" : narrationBusy ? "🎙️ Esperando o narrador…" : `🎲 ${rollAction.label}`}</strong>
-            <span>{rollingFace !== null ? "o dado está girando" : narrationBusy ? "o dado libera quando a fala acabar" : rollAction.hint}</span>
+            <strong>{rollingFace !== null ? "Rolando…" : waitingNarration ? "🎙️ Esperando o narrador…" : `🎲 ${rollAction.label}`}</strong>
+            <span>{rollingFace !== null ? "o dado está girando" : waitingNarration ? "o dado libera quando a fala acabar" : rollAction.hint}</span>
           </p>
         </button>
       ) : (
@@ -5303,6 +5398,7 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
   // TV na mesma fila única, mesma ordem dos telefones.
   const interventionPaused = useInterventionPresentation(st, sceneAudio.on, seenSceneSeq, overlaySeq);
   useRecordedVoices(st, sceneAudio.on);
+  useEncounterPresentation(st);
   const overlayStarted = useStageStart(
     overlay ? `overlay:${overlay}:${overlaySeq}` : null, interventionPaused);
   const eventOpen = overlay === "event" && overlayStarted;
@@ -5643,7 +5739,7 @@ function RulesText() {
       <p><strong>Votação final na tela grande:</strong> depois da última rodada, ou antes se unânime, ou se todas as provas originais forem achadas. Todos no mesmo cômodo — senão, uma rodada extra com apenas 1 carta. A votação acontece na <strong>tela grande</strong>: arte com <strong>todos os jogadores enfileirados</strong> no palco e o <strong>Detetive de costas olhando</strong> para eles — no telefone de cada um e na TV. O Detetive puxa um Evento; maior e menor credibilidade rolam dado e quem tirar maior decide se vale (empate, o Detetive decide). <strong>Vota clicando no jogador</strong> da fileira, falando o porquê e escrevendo a justificativa; os votos e os porquês aparecem na tela de todos. Silêncio Forçado não vota. A mesa vota livre, mas o Detetive prende a menor credibilidade — marcada em vermelho na fileira (empate, ele escolhe clicando num dos empatados).</p>
       <p><strong>Ordem do Coronel:</strong> quem puxou assume o caso como falso Detetive, mas mantém a credibilidade normal na conta e pode ser preso no final. O Detetive suspenso fica fora do jogo por duas rodadas.</p>
       <p><strong>🔥 Discussão e SUA VEZ:</strong> quando chega sua vez, <strong>“SUA VEZ!”</strong> aparece bem grande no meio por 1–2 segundos e some sem cobrir o jogo. Na discussão abre a cena <strong>“O clima esquentou”</strong>, com as fotinhas de quem responde agora e de quem vem depois, frente a frente; o narrador chama a discussão e depois abrem as cartas de Resposta/passar.</p>
-      <p><strong>⏳ Tempo da vez e presença:</strong> quem demorar mais de <strong>2 minutos</strong> na vez perde a vez, com aviso faltando 30 segundos. <strong>Sair ou fechar a página fecha a presença</strong> na sala — os outros veem “saiu/offline”, sem apagar personagem, cartas ou credibilidade. As boas-vindas automáticas tocam <strong>só na primeira vez neste aparelho</strong>; o botão 🔊 repete quando quiser.</p>
+      <p><strong>⏳ Tempo da vez e presença:</strong> quem demorar mais de <strong>2 minutos</strong> decidindo na vez perde a vez, com aviso faltando 30 segundos — mas o relógio fica <strong>parado durante cena, narração e Intervir congelado</strong>: ele só corre quando os botões estão liberados para você decidir. Encontro e abertura da investigação têm narração própria na fila única: a cena aparece, a fala toca até terminar e só então o botão de rolar/interrogar libera. <strong>Sair ou fechar a página fecha a presença</strong> na sala — os outros veem “saiu/offline”, sem apagar personagem, cartas ou credibilidade. As boas-vindas automáticas tocam <strong>só na primeira vez neste aparelho</strong>; o botão 🔊 repete quando quiser.</p>
       <p><strong>🚪 Passagem Secreta ×3:</strong> há 3 cartas de Passagem Secreta no baralho de Ação. Jogou, escolhe <strong>qualquer cômodo</strong> e o peão aparece lá, com cena do personagem achando a passagem e entrada na história/biografia.</p>
       <p><strong>🛠️ Editor de casas/cômodos:</strong> no Modo Desenvolvedor Visual, as <strong>flechas mostram a ligação/ordem entre casas vizinhas</strong> e tocar numa casa destaca as ligações dela. Cada mexida nas casas/cômodos <strong>salva na hora, separada do layout, para sempre neste aparelho</strong> — atualizar o jogo não apaga sua edição.</p>
       <p><strong>Efeito da rodada:</strong> a investigação faz parte da mesma rodada, não é rodada nova. Carta de efeito da rodada, como “não perde credibilidade”, continua valendo <strong>até acabar a investigação</strong>, mesmo se jogada pelo último jogador.</p>
