@@ -1484,7 +1484,20 @@ export function startMatch(st: S) {
   });
   log(st, `🎴 Baralho do Detetive embaralhado: ${st.detectiveDeck.length} cartas viradas para baixo. Na interrogação, para cada pessoa, o Detetive puxa uma carta do topo — sem escolher.`);
   setDice(st, "Dados da mesa", suspects(st).map((p: S) => ({ name: p.name, value: p.initialRoll ?? 0 })),
-    `${starter?.name} tirou o maior dado e começa a rodada.`, { kind: "inicio", winnerName: starter?.name });
+    `${starter?.name} tirou o maior dado e começa a rodada.`, {
+      kind: "inicio", winnerName: starter?.name,
+      // Apresentação inicial falada na fila antes dos dados de
+      // ordem (reteste oficial 2c): quem é o Detetive, onde foi
+      // o crime, quantas rodadas/provas e cada personagem da
+      // mesa — a tela mostra e o narrador apresenta um por um.
+      presentation: {
+        detectiveName: det?.name ?? null,
+        crimeRoom: roomName(st, st.crimeRoom),
+        totalRounds: st.totalRounds,
+        proofs: n - 1,
+        suspects: suspects(st).map((p: S) => ({ name: p.name, personality: p.personality ?? null, color: p.color })),
+      },
+    });
   st.phase = "direcao";
   if (starter?.bot) { st.direction = 1; beginRound(st); }
 }

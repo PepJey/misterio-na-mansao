@@ -6185,3 +6185,280 @@ div:has(> main .secret-notice) .intervene-float { top: 252px; }
   white-space: normal; overflow: visible; text-overflow: clip;
   overflow-wrap: break-word;
 }
+
+/* ================================================================
+   Correções do reteste real no oficial 2c (02/01) — versão
+   interna 2d. Regra do Yuri: execução real, não só código —
+   cada corte abaixo foi visto na tela jogando:
+   (1) painel da carta à direita cortava o efeito e o botão
+       RESPOSTA na borda;
+   (2) interrogatório: efeito da carta verde cortado na caixa;
+   (3) localização "Hall da Escad" cortada na barra do mapa;
+   (4) painel direito sem o nome do Rafael (mesa cheia escondia
+       os nomes das bolinhas);
+   (5) "YuriTeste" sobreposto no personagem de baixo;
+   (6) dado do diálogo gigante cobrindo o rótulo "Rafael: 5"
+       e a legenda.
+   Todo texto/botão/nome inteiro dentro da tela: quebra linha,
+   encolhe a fonte ou rola dentro da própria caixa com barra
+   fina — nada cortado, nada sobreposto.
+   ================================================================ */
+
+/* (1) Carta inteira da direita: quem rola é só a carta, com
+   barra fina visível; efeito inteiro alcançável; botões
+   quebram linha e nunca saem pela borda (RESPOSTA inteiro). */
+.pc-layout .card-full-panel { overflow: hidden; box-sizing: border-box; }
+.pc-layout .card-full-body {
+  overflow: hidden; justify-content: flex-start;
+  min-width: 0; box-sizing: border-box;
+}
+.pc-layout .card-full-card {
+  flex: 1 1 auto; min-height: 0; width: 100%;
+  overflow-y: auto; overflow-x: hidden; scrollbar-width: thin;
+  justify-content: flex-start; box-sizing: border-box;
+}
+.card-full-name, .card-full-text, .card-full-tag {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: break-word; max-width: 100%;
+}
+.pc-layout .card-full-actions {
+  flex: none; width: 100%; margin: 0; box-sizing: border-box;
+  display: flex; flex-wrap: wrap; gap: .4rem;
+}
+.pc-layout .card-full-use {
+  flex: 1 1 42%; min-width: 0; max-width: 100%;
+  white-space: normal; overflow-wrap: break-word;
+  text-wrap: balance; box-sizing: border-box;
+  font-size: .88rem; line-height: 1.15; padding: .45rem .35rem;
+}
+.card-full-targets, .card-full-hint, .card-full-blocked,
+.card-full-intervene-hint {
+  flex: none; width: 100%; max-width: 100%; box-sizing: border-box;
+  overflow-wrap: break-word;
+}
+.card-full-targets .target-chip {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: break-word; min-width: 0; max-width: 100%;
+}
+
+/* Mão de baixo: nome e efeito inteiros, sem clamp cortando. */
+.my-card-name, .my-card-text, .my-card-kind {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: break-word; -webkit-line-clamp: unset;
+  display: block; max-width: 100%;
+}
+.my-card { overflow-y: auto; scrollbar-width: thin; min-width: 0; }
+
+/* (2) Interrogatório: carta verde inteira — nome e efeito
+   quebram linha, a caixa rola por dentro com barra fina e o
+   balão de fala encolhe antes de espremer a carta. */
+.interrogation-side { min-height: 0; }
+.interrogation-bubble { flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.interrogation-green {
+  flex: 1 1 auto; min-height: 96px;
+  overflow-y: auto; overflow-x: hidden; scrollbar-width: thin;
+}
+.interrogation-green-card {
+  max-width: 100%; box-sizing: border-box;
+  overflow: visible;
+}
+.interrogation-green-card h3,
+.interrogation-green-card p,
+.interrogation-green-kicker {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: break-word; max-width: 100%;
+}
+.interrogation-green-card h3 { font-size: 23px; }
+.interrogation-green-card p { font-size: 15.5px; line-height: 1.3; }
+.interrogation-last, .talk-portrait-name, .talk-portrait-personality,
+.talk-portrait-meta, .detective-name, .detective-role {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: break-word; max-width: 100%;
+}
+.interrogation-queue-btn strong, .interrogation-queue-btn small {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: break-word;
+}
+
+/* (3) Barra do mapa: altura que cabe o texto inteiro sem
+   espremer o mapa; localização com largura de verdade, fonte
+   menor e quebra de linha — "Hall da Escada" inteiro. */
+.board-footer {
+  height: auto; min-height: 58px; max-height: 76px;
+  overflow: visible; align-items: center; box-sizing: border-box;
+}
+.board-footer .board-focus-chip {
+  flex: 0 1 360px; min-width: 0; max-width: 360px;
+  max-height: none; overflow: visible;
+  display: block; -webkit-line-clamp: unset;
+  white-space: normal; overflow-wrap: break-word;
+  font-size: 14px; line-height: 1.2;
+}
+.board-footer-mid { flex: 1 1 0; min-width: 0; }
+.board-dice-status, .board-footer .board-legend {
+  max-height: none; overflow: visible;
+  display: block; -webkit-line-clamp: unset;
+  white-space: normal; overflow-wrap: break-word;
+  font-size: 13.5px; line-height: 1.2;
+}
+.board-selected-bar { max-height: none; flex-wrap: wrap; }
+.board-selected-bar p {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: break-word; min-width: 0;
+}
+.board-controls { flex: none; }
+.board-focus-btn, .board-follow-btn {
+  white-space: normal; overflow-wrap: break-word; line-height: 1.1;
+}
+
+/* (4) Bolinhas: nome NUNCA some, nem com a mesa cheia — a
+   foto encolhe e o nome quebra linha inteiro embaixo dela. */
+.cred-balls-many .cred-ball-name { display: block; }
+.cred-ball-name {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: anywhere; line-height: 1.08; max-width: 100%;
+}
+.cred-balls-many .cred-ball-face { max-width: 44px; }
+.cred-balls-many .cred-ball-name { font-size: 12px; }
+.cred-ball { min-width: 0; }
+.cred-balls-row { align-items: flex-start; }
+.cred-balls-title { overflow-wrap: break-word; }
+
+/* (5) Personagem de baixo: nome inteiro quebrando linha, selo
+   de credibilidade dentro do retrato (não sobre o nome) e
+   balão de fala sem cobrir o nome. */
+.bottom-character { min-width: 0; max-width: 168px; }
+.bottom-character-name {
+  max-width: 100%; overflow: visible;
+}
+.bottom-character-name strong, .bottom-character-name span {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: anywhere; line-height: 1.12;
+}
+.my-cred-badge {
+  right: -4px; bottom: -4px;
+  min-width: 50px; height: 36px; font-size: 20px;
+  border-width: 2.5px;
+}
+.character-corner-inline .character-bubble {
+  max-width: 200px; overflow-wrap: break-word;
+  white-space: normal; text-overflow: clip;
+}
+.bottom-dice p strong, .bottom-dice p span {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: break-word;
+}
+
+/* (6) Dado do diálogo proporcional: menor, sem cobrir nome,
+   resultado nem legenda; nome inteiro embaixo do dado e
+   legenda inteira embaixo do nome, um atrás do outro. */
+.stage .dice-scene-inner { gap: 10px; justify-content: safe center; }
+.stage .dice-roll-slot { max-width: 320px; overflow: visible; gap: 8px; }
+.stage .dice-roll-slot.dice-loser-out { overflow: hidden; }
+.stage .dice-roll-slot > div:first-child {
+  width: 150px !important; height: 150px !important;
+  flex: none;
+}
+.stage .dice-roll-slot.dice-winner-in > div:first-child {
+  width: 186px !important; height: 186px !important;
+}
+.stage .dice-scene-row:has(> :nth-child(4)) .dice-roll-slot > div:first-child {
+  width: 124px !important; height: 124px !important;
+}
+.stage .dice-scene-row:has(> :nth-child(4)) .dice-roll-slot.dice-winner-in > div:first-child {
+  width: 156px !important; height: 156px !important;
+}
+.stage .dice-scene-row:has(> :nth-child(5)) .dice-roll-slot > div:first-child {
+  width: 108px !important; height: 108px !important;
+}
+.stage .dice-scene-row:has(> :nth-child(5)) .dice-roll-slot.dice-winner-in > div:first-child {
+  width: 140px !important; height: 140px !important;
+}
+.dice-winner-in { animation-name: dice-winner-pop-small; }
+@keyframes dice-winner-pop-small {
+  0% { transform: scale(.92); }
+  55% { transform: scale(1.04) rotate(-1deg); }
+  100% { transform: scale(1) rotate(0); }
+}
+.stage .dice-roll-name {
+  font-size: 26px; line-height: 1.15; max-width: 320px;
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: anywhere; text-align: center;
+}
+.stage .dice-roll-name-big { font-size: 36px; }
+.stage .dice-result {
+  font-size: 26px; line-height: 1.3; max-width: 940px;
+  padding: 10px 26px; box-sizing: border-box;
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: break-word; text-wrap: balance;
+}
+.dice-scene-row { transform: none; flex-wrap: wrap; }
+
+/* Apresentação inicial da partida: mesa inteira na tela,
+   nome e personagem de cada um sem corte nem sobreposição. */
+.match-presentation {
+  width: min(980px, 96%); box-sizing: border-box;
+  text-align: center; color: #efe3c8;
+  padding: 18px 26px 20px; border-radius: 22px;
+  background: rgba(10,6,3,.78);
+  border: 2px solid rgba(201,162,39,.75);
+  box-shadow: 0 24px 70px rgba(0,0,0,.7);
+}
+.match-presentation-lead {
+  font-size: 27px; line-height: 1.32;
+  overflow-wrap: break-word; text-wrap: balance;
+}
+.match-presentation-people {
+  list-style: none; margin: 16px 0 0; padding: 0;
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 10px;
+}
+.match-presentation-people li {
+  flex: 1 1 180px; max-width: 260px; min-width: 0;
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 10px 12px; border: 2px solid var(--accent);
+  border-radius: 16px; background: rgba(0,0,0,.5);
+  box-sizing: border-box;
+}
+.match-presentation-people strong {
+  font-family: var(--font-display); font-size: 23px; line-height: 1.12;
+  overflow-wrap: anywhere;
+}
+.match-presentation-people span {
+  font-size: 17px; font-style: italic; color: #e8dcc0;
+  overflow-wrap: break-word; line-height: 1.2;
+}
+.match-presentation-next {
+  margin-top: 14px; font-size: 19px; font-style: italic; color: #ffd94d;
+  overflow-wrap: break-word;
+}
+
+/* Painel direito em geral: nenhum nome/texto/botão cortado
+   nem sobreposto — quebra linha dentro da coluna. */
+.area-right p, .area-right button, .area-right li,
+.area-right strong, .area-right span {
+  overflow-wrap: break-word;
+}
+.cred-name, .cred-sub, .instruction-box p,
+.happening-now-actor, .happening-now-latest, .happening-now-kicker {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: break-word; -webkit-line-clamp: unset;
+}
+.happening-now-latest { max-height: 150px; overflow-y: auto; scrollbar-width: thin; }
+
+/* 2d (probe): com alvos abertos, os nomes vão em 3 colunas e a
+   carta encolhe — botão de usar sempre dentro do painel. */
+.card-full-targets .target-picker-row {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px;
+}
+.card-full-targets .target-chip {
+  min-height: 32px; font-size: 12.5px; padding: 3px 4px;
+  justify-content: center; text-align: center; line-height: 1.1;
+}
+.pc-layout .card-full-body:has(.card-full-targets) .card-full-card {
+  padding: .4rem .55rem;
+}
+.pc-layout .card-full-body:has(.card-full-targets) .card-full-name { font-size: .98rem; }
+.pc-layout .card-full-body:has(.card-full-targets) .card-full-text {
+  font-size: .8rem; line-height: 1.18; margin-top: .18rem;
+}
+.pc-layout .card-full-body:has(.card-full-targets) .card-full-tag { display: none; }

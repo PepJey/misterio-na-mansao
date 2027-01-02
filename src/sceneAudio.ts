@@ -497,6 +497,16 @@ function playAudioSrc(
     ctl.onPause(() => { try { audio.pause(); } catch { /* ignore */ } });
     ctl.onResume(() => {
       if (done || ctl.skipped || ctl.muted) return;
+      // Reteste oficial 2c: fala recomeçando ("A viúva elegante
+      // tirou dois... A viúva..."). play() num áudio já terminado
+      // REINICIA o trecho do zero — retomar só vale no meio da
+      // fala; se já acabou, a etapa fecha sem repetir nada.
+      const dur = Number.isFinite(audio.duration) ? audio.duration : 0;
+      if (audio.ended || (dur > 0 && audio.currentTime >= dur - 0.05)) {
+        finish(true);
+        return;
+      }
+      if (!audio.paused) return;
       void audio.play().catch(() => finish(false));
     });
     audio.onended = () => finish(true);
@@ -540,10 +550,38 @@ export function playSceneClip(key: SceneClipKey, hooks?: NarrationHooks): Promis
 // dentro da mesma etapa da fila. Nome do jogador nunca é
 // falado: personagem quando dá, senão "Jogador 1", "Jogador 2"…
 export type VoiceSegment = { key: string; text?: string };
+// Prova de execução real (regra do Yuri, 02/01): cada trecho de
+// voz que começa/termina fica registrado com a etapa dona dele,
+// para conferir clicando/ouvindo que nenhum resultado foi falado
+// duas vezes nem recomeçou — sem depender só do código.
+export type VoiceTimelineEvent = {
+  t: number; type: "inicio" | "fim" | "repetido-ignorado";
+  key: string; text: string; taskKey: string;
+};
+const voiceTimeline: VoiceTimelineEvent[] = [];
+function logVoice(type: VoiceTimelineEvent["type"], seg: VoiceSegment, taskKey: string) {
+  voiceTimeline.push({ t: Date.now(), type, key: seg.key, text: seg.text ?? "", taskKey });
+  if (voiceTimeline.length > 400) voiceTimeline.splice(0, voiceTimeline.length - 400);
+  try { (window as S).__mansaoVoiceTimeline = voiceTimeline; } catch { /* ignore */ }
+}
+export function getVoiceTimeline(): VoiceTimelineEvent[] {
+  return voiceTimeline.map((e) => ({ ...e }));
+}
+// Um mesmo trecho nunca toca duas vezes ao mesmo tempo (reteste
+// oficial 2c: "O MÉDICO DA FAMÍLIA O MÉDICO DA FAMÍLIA TIROU 4"):
+// se outra etapa já está falando este trecho, a cópia é ignorada.
+const activeVoiceKeys = new Set<string>();
 export async function playRecordedSequenceInline(
   segments: VoiceSegment[], ctl: PresentationControl, hooks?: NarrationHooks,
 ): Promise<boolean> {
-  const usable = segments.filter((seg) => !!voiceClips[seg.key]);
+  // Dentro da mesma fala, trecho repetido sai: nome/personagem
+  // uma vez só, resultado uma vez só.
+  const seenKeys = new Set<string>();
+  const usable = segments.filter((seg) => {
+    if (!voiceClips[seg.key] || seenKeys.has(seg.key)) return false;
+    seenKeys.add(seg.key);
+    return true;
+  });
   if (!usable.length || typeof Audio === "undefined" || ctl.muted) {
     hooks?.onEnd?.();
     return false;
@@ -552,11 +590,22 @@ export async function playRecordedSequenceInline(
   for (let i = 0; i < usable.length; i++) {
     if (ctl.skipped || ctl.muted) break;
     const seg = usable[i] as VoiceSegment;
+    if (activeVoiceKeys.has(seg.key)) {
+      logVoice("repetido-ignorado", seg, ctl.key);
+      continue;
+    }
     if (seg.text) hooks?.onPhrase?.(i, seg.text, usable.length);
-    const ok = await playAudioSrc(voiceClips[seg.key] as string, ctl, {
-      onStart: () => { if (!started) { started = true; hooks?.onStart?.(); } },
-    });
-    void ok;
+    activeVoiceKeys.add(seg.key);
+    logVoice("inicio", seg, ctl.key);
+    try {
+      const ok = await playAudioSrc(voiceClips[seg.key] as string, ctl, {
+        onStart: () => { if (!started) { started = true; hooks?.onStart?.(); } },
+      });
+      void ok;
+    } finally {
+      activeVoiceKeys.delete(seg.key);
+      logVoice("fim", seg, ctl.key);
+    }
     // Um trecho falhou: segue para o próximo, nunca trava.
   }
   hooks?.onEnd?.();
@@ -634,6 +683,29 @@ export function speakDiceResultInline(
     }
   }
   return playRecordedSequenceInline(diceResultSegments(opts), ctl, hooks);
+}
+// Apresentação inicial da partida falada na fila (reteste
+// oficial 2c: só o dado de ordem foi ouvido, a apresentação não
+// foi capturada): o narrador apresenta cada personagem da mesa
+// uma vez, com a voz gravada, ANTES dos dados de ordem — dentro
+// da mesma etapa, um atrás do outro. Não muda as boas-vindas da
+// tela inicial, que continuam só na primeira vez neste aparelho.
+const spokenPresentationSeqs = new Set<number>();
+export async function speakMatchPresentationInline(
+  opts: { personalities: (string | null | undefined)[]; seq?: number },
+  ctl: PresentationControl, hooks?: NarrationHooks,
+): Promise<boolean> {
+  if (typeof opts.seq === "number") {
+    if (spokenPresentationSeqs.has(opts.seq)) return false;
+    spokenPresentationSeqs.add(opts.seq);
+  }
+  const segments: VoiceSegment[] = [];
+  for (const personality of opts.personalities) {
+    const idx = personality ? PERSONALITY_ORDER.indexOf(personality) : -1;
+    if (idx >= 0) segments.push({ key: `narrador-personagem-${idx}`, text: personality ?? "" });
+  }
+  if (!segments.length) return false;
+  return playRecordedSequenceInline(segments, ctl, hooks);
 }
 function proofFoundSegments(
   opts: { def?: string | null; roomIndex?: number | null; known?: boolean },

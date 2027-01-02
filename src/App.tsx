@@ -14,7 +14,7 @@ import {
   enqueuePresentation, isPresentationBusy, isPresentationPaused, getPresentationState,
   pausePresentation, resumePresentation, skipPresentationTask,
   clearPresentationQueue, setNarrationMuted,
-  speakDiceResultInline, speakProofFoundInline, speakDiscussionInline,
+  speakDiceResultInline, speakMatchPresentationInline, speakProofFoundInline, speakDiscussionInline,
   speakEventRecordedInline,
   speakFinalCharacterInline, speakDetectiveFinalStoryInline,
   playSceneClipInline,
@@ -1687,7 +1687,9 @@ function DiceOverlay({ dice, onClose, onExit, audioOn = true, players = [], prio
   // mesma cena mostra a pista desbloqueada (só para quem achou).
   // Fila única: barulho no giro → números → fala do resultado →
   // pista/confronto → fecha → só então peão/próxima etapa.
-  const [stage, setStage] = useState<"jogando" | "dois" | "vencedor">("jogando");
+  const presentation = dice.kind === "inicio" ? dice.presentation : null;
+  const [stage, setStage] = useState<"apresentacao" | "jogando" | "dois" | "vencedor">(
+    presentation ? "apresentacao" : "jogando");
   // Blindagem (print do Yuri, 02/01: "DADOS DA MESA" gigante
   // travado cobrindo o jogo, sem botão): se a cena passar do
   // tempo dela, aparece Continuar discreto; e um vigia duro
@@ -1723,8 +1725,30 @@ function DiceOverlay({ dice, onClose, onExit, audioOn = true, players = [], prio
       label: `dados: ${dice.label}`,
       kind: "dados",
       priority,
-      expectedMs: dice.kind === "pista" ? 17000 : 13000,
+      expectedMs: dice.kind === "pista" ? 17000 : presentation ? 30000 : 13000,
       run: async (ctl) => {
+        // Apresentação inicial da partida (reteste oficial 2c:
+        // não foi capturada falada, só o dado de ordem): antes
+        // de girar, a mesa é apresentada na tela e o narrador
+        // fala cada personagem uma vez, na fila única. Só
+        // depois vêm barulho, dados de ordem e resultado.
+        if (presentation) {
+          setStage("apresentacao");
+          if (audioOn && !ctl.muted) {
+            await playSceneClipInline("inicioRodada", ctl, speechHooks);
+            if (!ctl.skipped) {
+              await speakMatchPresentationInline({
+                personalities: (presentation.suspects ?? []).map((p: S) => p.personality),
+                seq: dice.seq,
+              }, ctl, speechHooks);
+            }
+          } else {
+            await ctl.sleep(5200);
+          }
+          if (ctl.skipped) return false;
+          await ctl.sleep(900);
+          if (ctl.skipped) return false;
+        }
         setStage("jogando");
         startSpin();
         ctl.onCancel(stopSpin);
@@ -1785,12 +1809,35 @@ function DiceOverlay({ dice, onClose, onExit, audioOn = true, players = [], prio
     ? interrogationHit(dice.rolls[0].value, dice.rolls[1].value)
     : !!dice.hit;
   return (
-    <div className={`dice-scene dice-scene-${dice.kind}${proof?.unlocked && proof?.name ? " dice-scene-proof-unlocked" : ""} fixed inset-0 z-40 flex flex-col px-5 pt-3`} role="dialog" aria-label={stage === "jogando" ? `Dados girando: ${dice.label}` : `Dados: ${dice.label}. ${dice.text}${proof?.unlocked && proof?.name ? `. Pista desbloqueada: ${proof.name}` : ""}`}>
+    <div className={`dice-scene dice-scene-${dice.kind}${proof?.unlocked && proof?.name ? " dice-scene-proof-unlocked" : ""} fixed inset-0 z-40 flex flex-col px-5 pt-3`} role="dialog" aria-label={stage === "apresentacao" && presentation
+      ? `Apresentação da partida: ${presentation.detectiveName} é o Detetive. O crime aconteceu em ${presentation.crimeRoom}. São ${presentation.totalRounds} rodadas e ${presentation.proofs} provas escondidas. Na mesa: ${(presentation.suspects ?? []).map((p: S) => `${p.name}, ${p.personality}`).join("; ")}. Depois, os dados de ordem.`
+      : stage === "jogando" ? `Dados girando: ${dice.label}` : `Dados: ${dice.label}. ${dice.text}${proof?.unlocked && proof?.name ? `. Pista desbloqueada: ${proof.name}` : ""}`}>
       <p className="shrink-0 text-center font-display text-base font-black tracking-[.3em] text-[var(--accent)]">
-        🎲 <AnimatedTitle text={String(dice.label).toUpperCase()} />
+        {stage === "apresentacao"
+          ? <>🕯️ <AnimatedTitle text="A MANSÃO FECHA AS PORTAS" /></>
+          : <>🎲 <AnimatedTitle text={String(dice.label).toUpperCase()} /></>}
       </p>
       <div className="relative min-h-0 flex-1 overflow-y-auto">
         <div className="dice-scene-inner flex min-h-full flex-col items-center justify-center gap-4 py-3">
+          {stage === "apresentacao" && presentation ? (
+            <div className="match-presentation" role="status">
+              <p className="match-presentation-lead">
+                🕵️ <strong>{presentation.detectiveName}</strong> é o Detetive.
+                O crime aconteceu em <strong>{presentation.crimeRoom}</strong>.
+                São <strong>{presentation.totalRounds} rodadas</strong> e{" "}
+                <strong>{presentation.proofs} provas</strong> escondidas — um de vocês é o Assassino.
+              </p>
+              <ul className="match-presentation-people">
+                {(presentation.suspects ?? []).map((p: S) => (
+                  <li key={p.name} style={{ borderColor: p.color }}>
+                    <strong style={{ color: p.color }}>{p.name}</strong>
+                    <span>{p.personality}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="match-presentation-next">🎙️ O narrador apresenta a mesa… depois, os dados de ordem.</p>
+            </div>
+          ) : (<>
           {dice.kind === "confronto" && <ConfrontoActors actors={dice.actors} small />}
           <span data-lb="dado:dados" className="dice-scene-row flex flex-wrap items-end justify-center">
             {dice.rolls.map((r: S, i: number) => {
@@ -1861,13 +1908,14 @@ function DiceOverlay({ dice, onClose, onExit, audioOn = true, players = [], prio
               </p>
             )
           )}
+          </>)}
         </div>
       </div>
       {/* OK visível assim que os dados param (reteste 31/12:
           diálogo de pista sem botão visível por muito tempo);
           sair discreto. */}
       <div data-lb="dado:acoes" className="card-scene-actions shrink-0 pb-4">
-        {(stage !== "jogando" || overtime) && (
+        {((stage !== "jogando" && stage !== "apresentacao") || overtime) && (
           <>
             <button type="button" aria-label="Fechar dados e continuar" onClick={() => { skipPresentationTask(taskKey); closeRef.current(dice.seq); }}
               className="card-scene-ok">
@@ -3497,6 +3545,12 @@ function Game({ st, code, doAct: rawDoAct, busy, notice, leave, onBack, initialI
   // mapa. Esperando intervenção ele fica, para poder continuar.
   const showInterveneFloat = canInterveneNow && !choosingInterveneCard
     && !(votingPhase && voteSceneOpen)
+    // Reteste oficial 2c: convite da rodada anterior ainda
+    // visível ATRÁS do anúncio da rodada seguinte. Anúncio de
+    // cena/rodada na frente (ou a caminho) esconde o convite
+    // velho; quando o anúncio fecha, o convite da cena nova
+    // aparece limpo — nunca atrás de anúncio nenhum.
+    && overlay !== "scene" && !sceneOpen
     && !eventNotOpenedYet && !eventOpen
     && !drawer && !frontVisible
     && (!myTurn || iAmWaitingIntervention)
