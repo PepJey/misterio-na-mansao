@@ -684,8 +684,11 @@ export function speakSecretPassageInline(ctl: PresentationControl, hooks?: Narra
   return playRecordedSequenceInline(SECRET_PASSAGE_SEGMENTS, ctl, hooks);
 }
 
-// Barulho de dado na mesa, sempre que o dado rola (Yuri): cliques
-// curtos de madeira gerados na hora, sem arquivo pesado.
+// Barulho dos dados, sempre que o dado rola (Yuri): o efeito da
+// bandeja que ele mandou, o segundo segundo do vídeo (trecho
+// de 1s a 2s, 1 segundo final) com volume aumentado
+// (assets.ts). Só esse arquivo toca — o som gerado antigo, que
+// ele achou horrível, saiu de vez (2a).
 let diceAudioCtx: AudioContext | null = null;
 function diceContext(): AudioContext | null {
   try {
@@ -721,8 +724,10 @@ function diceContext(): AudioContext | null {
 // fala que começa no meio dela. E a reprodução principal virou
 // WebAudio com o arquivo decodificado uma vez: cada rolagem cria
 // uma fonte nova, que nenhum destravamento, troca de cena, fila
-// de narração ou rolagem anterior consegue pausar; elemento de
-// áudio e cliques gerados entram como reforço/reserva.
+// de narração ou rolagem anterior consegue pausar; o elemento de
+// áudio com o mesmo arquivo é a reserva. Na 2a os cliques
+// gerados que tocavam junto foram removidos a pedido do Yuri:
+// só o efeito da bandeja dele soa, nada por baixo.
 let diceUnlocked = false;
 let diceUnlocking = false;
 let diceBuffer: AudioBuffer | null = null;
@@ -799,13 +804,14 @@ export function unlockDiceAudio() {
     .finally(() => { diceUnlocking = false; });
 }
 function duckNarrationForDice() {
-  diceDuckUntil = Date.now() + 1650;
+  // Janela do efeito da bandeja: 1 segundo de barulho.
+  diceDuckUntil = Date.now() + 1100;
   activeAudios.forEach((audio) => { try { audio.volume = 0.16; } catch { /* ignore */ } });
   setTimeout(() => {
     if (Date.now() >= diceDuckUntil) {
       activeAudios.forEach((audio) => { try { audio.volume = 1; } catch { /* ignore */ } });
     }
-  }, 1700);
+  }, 1150);
 }
 export function playDiceSound(seq?: number) {
   // Janela curta por seq: o aviso do estado e a cena visual da
@@ -831,10 +837,8 @@ export function playDiceSound(seq?: number) {
   };
   dicePlayHistory.push(record);
   if (dicePlayHistory.length > 40) dicePlayHistory.shift();
-  // Cliques gerados SEMPRE junto, como reforço que corta a
-  // narração — nunca só de reserva depois que já ficou mudo.
-  record.synth = true;
-  playDiceSynth();
+  // Só o efeito da bandeja do Yuri (2a): nenhum clique gerado
+  // junto nem por baixo. record.synth fica sempre false.
   const ctx = diceContext();
   const playBuffer = (buffer: AudioBuffer): boolean => {
     if (!ctx) return false;
@@ -884,11 +888,11 @@ export function playDiceSound(seq?: number) {
 }
 function playDiceElement(seq: number | undefined, record: DicePlayRecord) {
   if (!diceSound || typeof Audio === "undefined") {
-    record.method = "synth";
+    record.method = "sem-audio";
     record.started = true;
     publishDiceAudioState(null, {
       seq: seq ?? null, started: true, fallback: true,
-      method: "synth", plays: diceAudioState.plays + 1,
+      method: "sem-audio", plays: diceAudioState.plays + 1,
     });
     return;
   }
@@ -932,49 +936,9 @@ function playDiceElement(seq: number | undefined, record: DicePlayRecord) {
   } catch {
     record.error = "exceção ao tocar";
     publishDiceAudioState(null, {
-      seq: seq ?? null, error: record.error, fallback: true, method: "synth",
+      seq: seq ?? null, error: record.error, fallback: true, method: "sem-audio",
     });
   }
-}
-function playDiceSynth() {
-  const ctx = diceContext();
-  if (!ctx) return;
-  const schedule = () => {
-    try {
-      const startAt = ctx.currentTime + 0.02;
-      const clicks = 9;
-      for (let i = 0; i < clicks; i++) {
-        const t = startAt + i * 0.12 + Math.random() * 0.035;
-        const dur = 0.07;
-        const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * dur), ctx.sampleRate);
-        const data = buffer.getChannelData(0);
-        for (let j = 0; j < data.length; j++)
-          data[j] = (Math.random() * 2 - 1) * Math.pow(1 - j / data.length, 1.7);
-        const src = ctx.createBufferSource(); src.buffer = buffer;
-        const filter = ctx.createBiquadFilter(); filter.type = "bandpass";
-        filter.frequency.value = 1100 + Math.random() * 1500; filter.Q.value = 0.9;
-        const gain = ctx.createGain();
-        gain.gain.setValueAtTime(Math.max(0.22, 0.6 - i * 0.045), t);
-        gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
-        src.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
-        src.start(t);
-        // Batida grave da madeira junto do clique: é o que faz o
-        // dado ser ouvido mesmo com a narração por cima.
-        const osc = ctx.createOscillator(); osc.type = "triangle";
-        osc.frequency.setValueAtTime(190 + Math.random() * 90, t);
-        osc.frequency.exponentialRampToValueAtTime(85, t + 0.09);
-        const oscGain = ctx.createGain();
-        oscGain.gain.setValueAtTime(Math.max(0.1, 0.28 - i * 0.02), t);
-        oscGain.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
-        osc.connect(oscGain); oscGain.connect(ctx.destination);
-        osc.start(t); osc.stop(t + 0.11);
-      }
-    } catch { /* sem som de dado neste aparelho: segue o jogo */ }
-  };
-  // Agenda só DEPOIS de o contexto retomar: agendar suspenso era
-  // o motivo de não ouvir nada.
-  if (ctx.state === "suspended") void ctx.resume().then(schedule).catch(() => {});
-  else schedule();
 }
 
 

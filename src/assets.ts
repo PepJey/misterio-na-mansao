@@ -155,7 +155,9 @@ export const voiceClips: Record<string, string> = {
   "narrador-tirou": get("voice:narrador-tirou"),
 };
 export const proofArt: Record<string, string> = { objeto: get("pista:objeto"), pegada: get("pista:pegada"), anotacao: get("pista:anotacao"), testemunha: get("pista:testemunha"), dna: get("pista:dna"), fragmento: get("pista:fragmento"), chave: get("pista:chave"), item: get("pista:item"), pista_falsa: get("pista:pista_falsa") };
-// Barulho dos dados rolando na mesa (arquivo de verdade, tocado
-// como a narração — WebAudio não foi ouvido no teste oficial 1t).
-export const diceSound: string = get("dadosRolando");
+// Barulho dos dados (Yuri, 02/01/2027): efeito da bandeja que
+// ele mandou, só o segundo segundo do vídeo (trecho de 1s a 2s)
+// com volume aumentado, em assets-dados.js. O barulho antigo e
+// os cliques gerados saíram de vez (2a).
+export const diceSound: string = get("dadosBandeja");
 export const finalArt = { escapou: get("final:escapou"), preso: get("final:preso"), retrovisor: get("final:retrovisor"), historia: get("final:historia") };
