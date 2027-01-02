@@ -615,10 +615,24 @@ export function speakDiceResult(
 ): boolean {
   return playRecordedSequence(diceResultSegments(opts), hooks);
 }
+// Cada rolagem é falada UMA vez só (reteste oficial 2b: "O
+// padre visitante tirou 5. O padre visitante tirou 5."). A
+// trava é pelo número da rolagem (seq): cena remontada, fila
+// retomada ou estado repetido nunca falam o mesmo resultado
+// de novo. Rolagem nova tem seq novo e fala normalmente.
+const spokenDiceSeqs = new Set<number>();
 export function speakDiceResultInline(
-  opts: { personality?: string | null; playerIndex?: number; value: number; callFirst?: boolean },
+  opts: { personality?: string | null; playerIndex?: number; value: number; callFirst?: boolean; seq?: number },
   ctl: PresentationControl, hooks?: NarrationHooks,
 ): Promise<boolean> {
+  if (typeof opts.seq === "number") {
+    if (spokenDiceSeqs.has(opts.seq)) return Promise.resolve(false);
+    spokenDiceSeqs.add(opts.seq);
+    if (spokenDiceSeqs.size > 300) {
+      const oldest = spokenDiceSeqs.values().next().value;
+      if (oldest !== undefined) spokenDiceSeqs.delete(oldest);
+    }
+  }
   return playRecordedSequenceInline(diceResultSegments(opts), ctl, hooks);
 }
 function proofFoundSegments(

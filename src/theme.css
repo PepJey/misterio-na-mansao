@@ -6130,3 +6130,58 @@ div:has(> main .secret-notice) .intervene-float { top: 252px; }
 .mini-map-mine-label { font-size: 16px; padding: 5px 14px; z-index: 4; }
 /* Resultado final na frente dos outros painéis da coluna. */
 .finale-panel { position: relative; z-index: 60; }
+
+/* ================================================================
+   Correções do reteste real no oficial 2b (02/01) — versão
+   interna 2c:
+   (1) Carta de Evento invisível durante a leitura: a causa era
+       a etapa desmontar quando a própria narração ocupava a
+       fila (App: useStageStart com trava). Aqui: cena do
+       Evento na frente de tudo e arte dentro da carta grande.
+   (2) Textos vizinhos cortados ("Hall da Escad", "Acontecendo
+       agora …"): barra do mapa sem altura fixa cortando, sem
+       clamp/reticências — texto inteiro, quebrando linha.
+   ================================================================ */
+.event-rpg-scene { z-index: 96; }
+.event-card-art {
+  display: block; width: 100%; height: 92px; object-fit: cover;
+  border-radius: 14px; border: 2px solid rgba(201,162,39,.65);
+  margin-bottom: 10px;
+}
+.event-rpg-center .card-scene-text,
+.event-rpg-center .card-scene-note,
+.event-rpg-caption-text {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  -webkit-line-clamp: unset;
+}
+/* Barra embaixo do mapa: cresce com o texto, nunca corta. */
+.board-footer {
+  height: auto; min-height: 52px; max-height: none;
+  overflow: visible; align-items: center;
+}
+.board-footer .board-focus-chip {
+  max-width: 340px; max-height: none; overflow: visible;
+  display: block; -webkit-line-clamp: unset;
+  white-space: normal; overflow-wrap: break-word;
+}
+.board-dice-status, .board-footer .board-legend {
+  max-height: none; overflow: visible;
+  display: block; -webkit-line-clamp: unset;
+  white-space: normal; overflow-wrap: break-word;
+}
+.board-selected-bar { max-height: none; }
+.board-selected-bar p {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: break-word;
+}
+/* Acontecendo agora: acontecimento inteiro, sem reticências;
+   se for muito longo, rola dentro da faixa com barra fina. */
+.happening-now-latest {
+  display: block; -webkit-line-clamp: unset;
+  white-space: normal; overflow-wrap: break-word;
+  max-height: 168px; overflow-y: auto; scrollbar-width: thin;
+}
+.happening-now-kicker, .happening-now-actor {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: break-word;
+}

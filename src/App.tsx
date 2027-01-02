@@ -1231,11 +1231,26 @@ function useNarrationBusy(): boolean {
 // intervenção, quando a fila principal está pausada esperando
 // ela. Uma vez aberta, fica até terminar (congelada embaixo do
 // seletor de intervenção, sem desmontar nem repetir).
+//
+// CORREÇÃO 2c (reteste oficial 2b: Evento lido sem carta na
+// tela): a abertura era calculada a cada desenho ("fila livre
+// agora?"). A carta abria, a narração dela entrava na fila e
+// ocupava a fila — no desenho seguinte a conta dava "não está
+// livre", a carta DESMONTAVA no meio da própria leitura e a
+// voz seguia tocando sem carta nenhuma na tela (só a faixa do
+// canto). Agora a abertura TRAVA na chave: viu a fila livre
+// para esta etapa, ela está aberta e não fecha mais até a
+// etapa terminar e a chave sair — a própria narração ocupando
+// a fila nunca desmonta a cena que está falando.
 function useStageStart(key: string | null, priority = false): boolean {
   const [startedKey, setStartedKey] = useState("");
   const stateNow = getPresentationState();
   const freeNow = !!key && ((!stateNow.busy && !stateNow.paused)
     || (priority && stateNow.paused && !stateNow.priorityBusy));
+  // Trava síncrona no próprio desenho em que a fila está livre:
+  // sem isto, o efeito da cena filha enfileira a narração antes
+  // de o efeito daqui assinar a fila, e a abertura se perdia.
+  if (key && freeNow && startedKey !== key) setStartedKey(key);
   useEffect(() => {
     if (!key || startedKey === key) return;
     const tryStart = (state: S) => {
@@ -1737,6 +1752,7 @@ function DiceOverlay({ dice, onClose, onExit, audioOn = true, players = [], prio
               playerIndex: idx >= 0 ? idx + 1 : 1,
               value: roll.value,
               callFirst: dice.kind === "movimento",
+              seq: dice.seq,
             }, ctl, speechHooks);
           }
           if (!ctl.skipped && dice.proof?.unlocked) {
@@ -2030,8 +2046,11 @@ function Board({ st, onMove, tv, holdPawnAnim, presentationPriority = false }: {
     if (!focusPlayer || focusRoomNow === null) return;
     const def = roomDefsOrDefault(st.roomDefs)[focusRoomNow];
     if (!def) return;
-    const roomW = (planeW * (def.w + 1.4)) / 24;
-    const roomH = (planeH * (def.h + 1.4)) / 15;
+    // Respiro de 3 casas em volta do cômodo (reteste 2b: o
+    // Focar cortava peão na borda) — cômodo inteiro, peões
+    // inteiros e etiqueta VOCÊ dentro do quadro.
+    const roomW = (planeW * (def.w + 3)) / 24;
+    const roomH = (planeH * (def.h + 3)) / 15;
     const sc = Math.min(frameSize.w / roomW, frameSize.h / roomH);
     zoomTo(sc, ((def.x + def.w / 2) / 24) * 100, ((def.y + def.h / 2) / 15) * 100, "foco");
     setFocusedRoom(focusRoomNow);
@@ -2320,12 +2339,88 @@ function Board({ st, onMove, tv, holdPawnAnim, presentationPriority = false }: {
   const pawnTile = (p: S) => (st.me && p.id === st.me.id && animTile !== null
     ? animTile
     : (otherAnim[p.id] ?? p.tile));
+  // Peões do MESMO cômodo lado a lado (reteste oficial 2b: dois
+  // no Hall afastados na diagonal, um sobre a área de outro
+  // cômodo; Helena/Rafael longe no Pátio). Parados no mesmo
+  // cômodo, eles se juntam em casas marrons VIZINHAS dentro do
+  // cômodo certo — mesma fileira quando cabe — sem mudar a casa
+  // de verdade de ninguém no motor (dado continua exato). Quem
+  // está andando casa a casa, e o grupo de quem está escolhendo
+  // destino, ficam nas casas reais até parar.
+  const displayTileById = (() => {
+    const map = new Map<string, number>();
+    for (const p of st.players) map.set(p.id, pawnTile(p));
+    const byRoom = new Map<number, S[]>();
+    for (const p of st.players) {
+      const t = tiles[pawnTile(p)];
+      if (!t) continue;
+      const list = byRoom.get(t.room) ?? [];
+      list.push(p);
+      byRoom.set(t.room, list);
+    }
+    for (const [room, group] of byRoom) {
+      if (group.length < 2) continue;
+      const walking = group.some((p: S) => pawnTile(p) !== p.tile);
+      const choosing = st.phase === "turnos" && st.turnStep === "destino"
+        && group.some((p: S) => p.id === st.actorId);
+      if (walking || choosing) continue;
+      const roomTiles = tiles.filter((t: S) => t.room === room && !t.off);
+      if (roomTiles.length < 2) continue;
+      const cx = group.reduce((n: number, p: S) => n + (tiles[pawnTile(p)]?.c ?? 0), 0) / group.length;
+      const cy = group.reduce((n: number, p: S) => n + (tiles[pawnTile(p)]?.r ?? 0), 0) / group.length;
+      // Fileira contínua de casas marrons do cômodo, a mais
+      // perto de onde o grupo já está.
+      const rows = new Map<number, S[]>();
+      for (const t of roomTiles) {
+        const list = rows.get(t.r) ?? [];
+        list.push(t);
+        rows.set(t.r, list);
+      }
+      let bestRun: S[] | null = null;
+      let bestScore = Infinity;
+      for (const [r, list] of rows) {
+        const sorted = [...list].sort((a: S, b: S) => a.c - b.c);
+        for (let i = 0; i < sorted.length; i++) {
+          const run = [sorted[i]];
+          for (let j = i + 1; j < sorted.length && run.length < group.length; j++) {
+            if (sorted[j].c === run[run.length - 1].c + 1) run.push(sorted[j]);
+            else break;
+          }
+          if (run.length < Math.min(group.length, sorted.length)) continue;
+          const mid = run.reduce((n: number, t: S) => n + t.c, 0) / run.length;
+          const score = Math.abs(mid - cx) + Math.abs(r - cy) * 2.2
+            + (group.length - run.length) * 6;
+          if (score < bestScore) { bestScore = score; bestRun = run; }
+        }
+      }
+      let spots: S[] = bestRun ?? [];
+      if (spots.length < group.length) {
+        const used = new Set(spots.map((t: S) => t.id));
+        const rest = roomTiles
+          .filter((t: S) => !used.has(t.id))
+          .sort((a: S, b: S) =>
+            (Math.abs(a.c - cx) + Math.abs(a.r - cy) * 2.2)
+            - (Math.abs(b.c - cx) + Math.abs(b.r - cy) * 2.2));
+        spots = [...spots, ...rest].slice(0, group.length);
+      }
+      const orderedGroup = [...group].sort((a: S, b: S) =>
+        ((tiles[pawnTile(a)]?.c ?? 0) - (tiles[pawnTile(b)]?.c ?? 0))
+        || String(a.name).localeCompare(String(b.name)));
+      const orderedSpots = [...spots].sort((a: S, b: S) => (a.r - b.r) || (a.c - b.c));
+      orderedGroup.forEach((p: S, i: number) => {
+        const spot = orderedSpots[i];
+        if (spot) map.set(p.id, spot.id);
+      });
+    }
+    return map;
+  })();
+  const displayTile = (p: S) => displayTileById.get(p.id) ?? pawnTile(p);
   // The pawn whose brown house blinks: mine on the phone, the current
   // player's on the TV (same public markings on both).
   const markerPlayer = st.me
     ? st.players.find((x: S) => x.id === st.me.id)
     : st.players.find((x: S) => x.id === st.actorId);
-  const markerTile = markerPlayer ? tiles[pawnTile(markerPlayer)] : null;
+  const markerTile = markerPlayer ? tiles[displayTile(markerPlayer)] : null;
   // Referência de foco (Yuri fica perdido): onde estou, quem está
   // perto (mesmo cômodo) e para quais cômodos o dado alcança.
   const focusRoomName = focusRoomNow !== null ? st.rooms[focusRoomNow] : null;
@@ -2489,9 +2584,9 @@ function Board({ st, onMove, tv, holdPawnAnim, presentationPriority = false }: {
               nada de 1, 2, 3, 4, 5 pelo caminho. */}
           {/* pawns */}
           {st.players.map((p: S, idx: number) => {
-            const t = tiles[pawnTile(p)];
+            const t = tiles[displayTile(p)];
             if (!t) return null;
-            const sameTile = st.players.filter((x: S) => pawnTile(x) === pawnTile(p));
+            const sameTile = st.players.filter((x: S) => displayTile(x) === displayTile(p));
             const pos = sameTile.findIndex((x: S) => x.id === p.id);
             const mine = !!st.me && p.id === st.me.id;
             // Peão EXATAMENTE em cima da casa marrom (Yuri: às
@@ -2539,7 +2634,7 @@ function Board({ st, onMove, tv, holdPawnAnim, presentationPriority = false }: {
             // casa, sem invadir a casa de cima.
             const nearCluster = st.players.some((x: S) => {
               if (x.id === p.id) return false;
-              const xt = tiles[pawnTile(x)];
+              const xt = tiles[displayTile(x)];
               return !!xt && Math.abs(xt.c - t.c) <= 1 && Math.abs(xt.r - t.r) <= 1;
             });
             const figBase = n <= 1 ? 82 : n === 2 ? 68 : n === 3 ? 50 : n === 4 ? 50 : n <= 6 ? 42 : 34;
@@ -2554,6 +2649,8 @@ function Board({ st, onMove, tv, holdPawnAnim, presentationPriority = false }: {
             return (
               <button key={p.id} type="button"
                 aria-label={mine && myTurnDestino ? `Seu peão em ${st.rooms[t.room ?? p.room]} — toque para ver todas as direções do dado ${st.moveRoll}` : `Peão de ${p.name}${p.personality ? `, ${p.personality},` : ""} em ${st.rooms[t.room ?? p.room]}`}
+                data-pawn-name={p.name} data-pawn-room={st.rooms[t.room ?? p.room]}
+                data-pawn-cell={`${t.c},${t.r}`}
                 onClick={() => { if (mine && myTurnDestino && !drag.current?.moved) { setShowMoves(!showMoves); setSelected(null); } }}
                 className="absolute flex min-h-0 -translate-x-1/2 -translate-y-1/2 items-center justify-center bg-transparent"
                 style={{
@@ -2628,7 +2725,7 @@ function Board({ st, onMove, tv, holdPawnAnim, presentationPriority = false }: {
               return <span key={pr.id} aria-hidden className="minimap-dot-pulse absolute h-[8px] w-[8px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#241a08] bg-[#ffd94d] shadow-[0_0_6px_#ffd94d]" style={{ left: `${c.x}%`, top: `${c.y}%` }} />;
             })}
             {st.players.map((p: S) => {
-              const t = tiles[pawnTile(p)];
+              const t = tiles[displayTile(p)];
               const isMarker = !!markerPlayer && p.id === markerPlayer.id;
               return t ? (
                 <span key={p.id} aria-hidden className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-[2px] border ${isMarker ? "minimap-blink z-10 h-[8px] w-[8px] border-2 border-[#ffd94d]" : "h-[6px] w-[6px] border-white/80"}`} style={{ left: `${t.x}%`, top: `${t.y}%`, background: p.color }} />
@@ -3626,7 +3723,7 @@ function Game({ st, code, doAct: rawDoAct, busy, notice, leave, onBack, initialI
       )}
       {/* Acontecendo agora fora da área do mapa (ela corta o que
           passa dela): ancorado na coluna direita, compacto. */}
-      {st.phase !== "lobby" && st.phase !== "interrogacao" && !overlayOpen && !frontVisible && !drawer && !showInterveneFloat
+      {st.phase !== "lobby" && st.phase !== "interrogacao" && !overlayOpen && !pendingEventCard && !frontVisible && !drawer && !showInterveneFloat
         && !(votingPhase && voteSceneOpen)
         && !(me.notices?.length > 0 && secretDismissedKey !== me.notices.join("|"))
         && !(st.phase === "turnos" && st.turnStep === "destino" && myTurn) && (
@@ -5339,6 +5436,7 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn, priority = 
   const caption = phraseIdx >= 0 ? phrases[phraseIdx] : null;
   return (
     <div className="event-rpg-scene fixed inset-0 z-40" role="dialog" aria-modal="true"
+      data-event-stage={stage} data-event-seq={ev.seq}
       aria-label={`Evento: ${ev.name}. ${ev.text}`}>
       <img src={mansaoImg} alt="" aria-hidden className="event-rpg-art" />
       <div className="event-rpg-shade" aria-hidden />
@@ -5360,6 +5458,10 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn, priority = 
           </div>
         ) : (
         <div data-lb="evento:carta" className="layout-event-card card-scene-card card-flip-in">
+          {/* Arte da mansão DENTRO da carta (reteste 2b: carta
+              grande na frente com quem puxou, nome, arte e o
+              efeito inteiro durante toda a leitura +2s). */}
+          <img src={mansaoImg} alt="" aria-hidden className="event-card-art" />
           <p className="card-scene-kind">
             {ev.forVoting ? "🎩 Evento da votação" : `🎴 Evento · puxado por ${ev.byName}`}
           </p>

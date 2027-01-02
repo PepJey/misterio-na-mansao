@@ -512,17 +512,44 @@ function tilePaths(st: S, fromTile: number, steps: number): Map<number, number[]
 function tilesInRoom(st: S, room: number): Tile[] {
   return tilesFor(st).filter((t) => t.room === room && !t.off);
 }
-function setRoom(st: S, p: S, room: number) {
+// Casa marrom LADO A LADO com quem já está no cômodo (reteste
+// oficial 2b: peões do mesmo cômodo afastados na diagonal, um
+// sobre a área de outro cômodo). Quem chega (início, passagem
+// secreta, barulho) pousa na casa livre encostada nos ocupantes
+// — mesma fileira primeiro — sempre dentro do cômodo certo.
+// Cômodo vazio: casa mais perto do centro dele. Nunca sorteio
+// solto pelo cômodo inteiro.
+function tileBesideOccupants(st: S, room: number, selfId?: string): Tile | null {
   const tiles = tilesInRoom(st, room);
-  if (tiles.length) {
+  if (!tiles.length) return null;
+  const all = tilesFor(st);
+  const occupants = (st.players ?? [])
+    .filter((x: S) => x.id !== selfId && x.room === room && typeof x.tile === "number")
+    .map((x: S) => all[x.tile])
+    .filter((t: S) => t && t.room === room && !t.off);
+  const taken = new Set(occupants.map((t: S) => t.id));
+  const cx = tiles.reduce((n, t) => n + t.c, 0) / tiles.length;
+  const cy = tiles.reduce((n, t) => n + t.r, 0) / tiles.length;
+  const score = (t: Tile) => {
+    const center = Math.abs(t.c - cx) + Math.abs(t.r - cy) * 1.6;
+    if (!occupants.length) return center;
+    const beside = Math.min(...occupants.map((o: S) =>
+      Math.abs(t.c - o.c) + Math.abs(t.r - o.r) * 2.2));
+    return beside * 10 + center * 0.35 + (taken.has(t.id) ? 100 : 0);
+  };
+  return [...tiles].sort((a, b) => score(a) - score(b))[0] ?? null;
+}
+function setRoom(st: S, p: S, room: number) {
+  const tile = tileBesideOccupants(st, room, p.id);
+  if (tile) {
     p.room = room;
-    p.tile = tiles[Math.floor(Math.random() * tiles.length)]?.id;
+    p.tile = tile.id;
     pruneEncounterPairs(st);
     return;
   }
   const any = tilesFor(st).filter((t) => !t.off);
-  const tile = any[Math.floor(Math.random() * any.length)];
-  if (tile) { p.tile = tile.id; p.room = tile.room; }
+  const anyTile = any[Math.floor(Math.random() * any.length)];
+  if (anyTile) { p.tile = anyTile.id; p.room = anyTile.room; }
   pruneEncounterPairs(st);
 }
 const randomRoom = (st: S) => {
@@ -1365,6 +1392,9 @@ export function startMatch(st: S) {
       if (card) dealtPersonality.set(p.id, card.name);
     }
   }
+  // Posição velha da partida anterior não conta como ocupante:
+  // todo mundo sai do mapa antes de pousar lado a lado.
+  for (const p of st.players) { p.room = -1; p.tile = -1; }
   st.players.forEach((p: S, i: number) => {
     p.color = COLORS[i % COLORS.length];
     p.hand = []; p.detectiveHand = []; p.proofs = []; p.notices = []; p.knownProofs = {};
@@ -1372,10 +1402,21 @@ export function startMatch(st: S) {
     p.silencedUntil = -1; p.blockedRound = -1; p.lockedRound = -1; p.noActionRound = -1;
     p.frozenRound = -1; p.visitedCrime = false; p.usedAction = false; p.usedResponse = false;
     p.interrogateNext = false;
-    const startTiles = tilesFor(st).filter((t) => !t.off && (t.room === 7 || t.room === 4));
-    const anyTiles = tilesFor(st).filter((t) => !t.off);
-    p.tile = shuffle(startTiles.length ? startTiles : anyTiles)[i % Math.max(1, (startTiles.length ? startTiles : anyTiles).length)]?.id ?? tileAt(50, 81.3);
-    p.room = tilesFor(st)[p.tile]?.room ?? 7;
+    // Começa no Hall da Escada ou no Pátio da Fonte, LADO A
+    // LADO com quem já pousou naquele cômodo, sobre casa marrom
+    // do cômodo certo (reteste 2b: nascimento espalhado na
+    // diagonal). O cômodo continua sorteado entre os dois.
+    const startRooms = [4, 7].filter((room) => tilesInRoom(st, room).length > 0);
+    const startRoom = startRooms.length
+      ? startRooms[Math.floor(Math.random() * startRooms.length)] as number
+      : 7;
+    const startTile = tileBesideOccupants(st, startRoom, p.id);
+    if (startTile) { p.tile = startTile.id; p.room = startRoom; }
+    else {
+      const anyTiles = tilesFor(st).filter((t) => !t.off);
+      p.tile = anyTiles[0]?.id ?? tileAt(50, 81.3);
+      p.room = tilesFor(st)[p.tile]?.room ?? 7;
+    }
     if (p.id === detId) { p.role = "detetive"; p.cred = null; p.personality = BOT_GENDER[p.name] === "f" ? "A Detetive" : "O Detetive"; p.initialRoll = null; }
     else {
       p.role = p.id === assassin?.id ? "assassino" : "inocente";
