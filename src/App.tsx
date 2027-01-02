@@ -11,7 +11,7 @@ import {
   playSceneClip, SCENE_CLIP_LABELS, speakWelcome, WELCOME_LINES, speakIntervention, splitPhrases,
   subscribeNarration, subscribePresentation, skipNarration, playDiceSound, unlockDiceAudio,
   speakDetectiveAnnounce, speakDetectiveProofQuestion,
-  enqueuePresentation, isPresentationBusy, getPresentationState,
+  enqueuePresentation, isPresentationBusy, isPresentationPaused, getPresentationState,
   pausePresentation, resumePresentation, skipPresentationTask,
   clearPresentationQueue, setNarrationMuted,
   speakDiceResultInline, speakProofFoundInline, speakDiscussionInline,
@@ -724,12 +724,19 @@ function AppScreens({ layout, savedLayout, onEditLayout }: S) {
     let audioOff = false;
     try { audioOff = localStorage.getItem("mansao-audios-cenas") === "0"; } catch { /* ignore */ }
     if (audioOff || welcomeDone.current || welcomeHeard) return;
-    // Primeiro CLIQUE de verdade (não só encostar): é o gesto que
-    // o navegador aceita para liberar a voz. Teclado também vale.
+    // Primeira vez neste aparelho (decisão do Yuri, 01/01): as
+    // boas-vindas falam SOZINHAS no primeiro toque — é o gesto
+    // que o navegador exige para liberar o áudio. Não é "uma vez
+    // só" no ouvinte: se a voz não sair nesse toque (bloqueio do
+    // aparelho), o próximo toque tenta de novo, até falar de
+    // verdade e só então marcar como ouvidas. Depois disso nunca
+    // mais sozinhas; o botão 🔊 repete quando ele quiser.
     const onFirstTap = () => { if (!welcomeDone.current) playWelcome(); };
-    window.addEventListener("click", onFirstTap, { once: true, capture: true });
-    window.addEventListener("keydown", onFirstTap, { once: true });
+    window.addEventListener("pointerdown", onFirstTap, { capture: true });
+    window.addEventListener("click", onFirstTap, { capture: true });
+    window.addEventListener("keydown", onFirstTap);
     return () => {
+      window.removeEventListener("pointerdown", onFirstTap, { capture: true });
       window.removeEventListener("click", onFirstTap, { capture: true });
       window.removeEventListener("keydown", onFirstTap);
     };
@@ -974,7 +981,7 @@ function AppScreens({ layout, savedLayout, onEditLayout }: S) {
                 aria-label={welcomeLine ? `Boas-vindas: ${welcomeLine}` : "Boas-vindas: toque na tela para ouvir"}>
                 {welcomeLine || (welcomeHeard
                   ? "🎙️ Boas-vindas já ouvidas neste aparelho — toque em 🔊 Boas-vindas para ouvir de novo."
-                  : "🎙️ Seja bem-vindo a Mistério da Mansão! Toque na tela para ouvir as boas-vindas.")}
+                  : "🎙️ Seja bem-vindo a Mistério da Mansão! Primeira vez neste aparelho: toque em qualquer lugar e as boas-vindas falam sozinhas.")}
               </p>
             </div>
           </div>
@@ -1666,10 +1673,27 @@ function DiceOverlay({ dice, onClose, onExit, audioOn = true, players = [], prio
   // Fila única: barulho no giro → números → fala do resultado →
   // pista/confronto → fecha → só então peão/próxima etapa.
   const [stage, setStage] = useState<"jogando" | "dois" | "vencedor">("jogando");
+  // Blindagem (print do Yuri, 02/01: "DADOS DA MESA" gigante
+  // travado cobrindo o jogo, sem botão): se a cena passar do
+  // tempo dela, aparece Continuar discreto; e um vigia duro
+  // fecha a cena sozinho — nunca espera infinita por narração
+  // ou animação. Intervir congelado não conta (fila pausada).
+  const [overtime, setOvertime] = useState(false);
   const [faces, setFaces] = useState<number[]>(() => dice.rolls.map(() => 1 + Math.floor(Math.random() * 6)));
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   const taskKey = `dados:${dice.seq}`;
+  useEffect(() => {
+    const t1 = setTimeout(() => setOvertime(true), 9000);
+    const t2 = setInterval(() => {
+      if (!isPresentationPaused()) {
+        skipPresentationTask(taskKey);
+        closeRef.current(dice.seq);
+      }
+    }, 24000);
+    return () => { clearTimeout(t1); clearInterval(t2); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dice.seq]);
   useEffect(() => {
     const seq = dice.seq;
     let spin: ReturnType<typeof setInterval> | null = null;
@@ -1763,9 +1787,12 @@ function DiceOverlay({ dice, onClose, onExit, audioOn = true, players = [], prio
                   aria-hidden={gone}>
                   <Die value={stage === "jogando" ? (faces[i] ?? r.value) : r.value}
                     rolling={stage === "jogando"}
-                    size={proof?.unlocked && proof?.name ? (big ? 104 : 88) : big ? 196 : dice.rolls.length > 3 ? 100 : 144} />
+                    size={proof?.unlocked && proof?.name ? (big ? 104 : 88)
+                      : dice.rolls.length >= 4 ? (big ? 120 : 84)
+                      : dice.rolls.length === 3 ? (big ? 148 : 104)
+                      : big ? 196 : 144} />
                   <span className={`dice-roll-name text-center leading-tight text-[#efe3c8] ${big ? "dice-roll-name-big font-display font-black" : ""}`}>
-                    {r.name}{stage === "jogando" ? "…" : `: ${r.value}`}
+                    {r.name}{stage === "jogando" ? "" : `: ${r.value}`}
                   </span>
                   {big && dice.rolls.length > 1 && (
                     <span className="font-display text-sm font-black tracking-[.25em] text-[var(--accent)]">🏆 MAIOR DADO</span>
@@ -1824,11 +1851,11 @@ function DiceOverlay({ dice, onClose, onExit, audioOn = true, players = [], prio
           diálogo de pista sem botão visível por muito tempo);
           sair discreto. */}
       <div data-lb="dado:acoes" className="card-scene-actions shrink-0 pb-4">
-        {stage !== "jogando" && (
+        {(stage !== "jogando" || overtime) && (
           <>
-            <button type="button" aria-label="Fechar dados" onClick={() => skipPresentationTask(taskKey)}
+            <button type="button" aria-label="Fechar dados e continuar" onClick={() => { skipPresentationTask(taskKey); closeRef.current(dice.seq); }}
               className="card-scene-ok">
-              OK
+              {stage === "jogando" ? "Continuar ›" : "OK"}
             </button>
             {onExit && (
               <button type="button" onClick={onExit} aria-label="Sair da mesa"
@@ -2452,7 +2479,7 @@ function Board({ st, onMove, tv, holdPawnAnim, presentationPriority = false }: {
                   ? `Destino a exatamente ${r?.dist ?? 0} casa(s) do dado, entrar em ${st.rooms[t.room]}`
                   : `Destino a exatamente ${r?.dist ?? 0} casa(s) do dado, em ${st.rooms[t.room]}`}
                 onClick={() => { if (!drag.current?.moved) setSelected(r); }}
-                className={`layout-house absolute z-[60] flex min-h-0 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-[14%] border-solid bg-transparent font-display font-black ${isSel ? "layout-house-sel" : entersRoom ? "layout-house-room" : ""}`}
+                className={`layout-house absolute z-[20] flex min-h-0 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-[14%] border-solid bg-transparent font-display font-black ${isSel ? "layout-house-sel" : entersRoom ? "layout-house-room" : ""}`}
                 style={{ left: `${t.x}%`, top: `${t.y}%`, width: `${CELL_W}%`, aspectRatio: "1.305", fontSize: labelPx(0.58, 10, 17), borderWidth: `calc(${thin(isSel ? 3.4 : 2.2)}px * var(--house-width, 2.2) / 2.2)`, textShadow: "0 1px 3px rgba(0,0,0,.95), 0 0 6px rgba(0,0,0,.8)" }}>
                 {r?.dist === 0 ? "•" : r?.dist}
               </button>
@@ -2528,11 +2555,15 @@ function Board({ st, onMove, tv, holdPawnAnim, presentationPriority = false }: {
               <button key={p.id} type="button"
                 aria-label={mine && myTurnDestino ? `Seu peão em ${st.rooms[t.room ?? p.room]} — toque para ver todas as direções do dado ${st.moveRoll}` : `Peão de ${p.name}${p.personality ? `, ${p.personality},` : ""} em ${st.rooms[t.room ?? p.room]}`}
                 onClick={() => { if (mine && myTurnDestino && !drag.current?.moved) { setShowMoves(!showMoves); setSelected(null); } }}
-                className="absolute z-30 flex min-h-0 -translate-x-1/2 -translate-y-1/2 items-center justify-center bg-transparent"
+                className="absolute flex min-h-0 -translate-x-1/2 -translate-y-1/2 items-center justify-center bg-transparent"
                 style={{
                   left: `${t.x + offX}%`, top: `${t.y + offY}%`,
                   width: `${subW}%`, height: `${subH}%`,
-                  zIndex: 30 + idx + (mine ? 12 : 0),
+                  // Peão SEMPRE na frente: rótulo do cômodo (z-10),
+                  // pista/contorno/casa acesa (z-20) nunca cobrem
+                  // a figura (teste 02/01: peões atrás dos rótulos
+                  // e uns atrás dos outros no mapa inteiro).
+                  zIndex: 70 + idx + (mine ? 12 : 0),
                   transition: "left .32s ease, top .32s ease, width .32s ease, height .32s ease",
                 }}>
                 {!crowded && <span aria-hidden className="pointer-events-none absolute -inset-[12%]" />}
@@ -2548,9 +2579,12 @@ function Board({ st, onMove, tv, holdPawnAnim, presentationPriority = false }: {
                   {/* Uma inicial só (reteste: selo + letra na base
                       confundiam no peão lotado): com selo, a base
                       fica limpa. */}
-                  <PawnFigure color={p.color} letter={(crowded || nearCluster || mine) ? undefined : p.name.slice(0, 1).toUpperCase()}
+                  <PawnFigure color={p.color}
                     className="relative mx-auto block h-full w-auto" style={{ transform: "none" }} />
-                  {(crowded || nearCluster || mine) && (
+                  {/* Selo com a letra SEMPRE (teste 02/01: Helena
+                      virou peão genérico verde sem letra quando
+                      estava sozinha longe dos outros). */}
+                  {true && (
                     <span aria-hidden className="pawn-letter-badge"
                       style={{
                         background: p.color,
@@ -3366,7 +3400,7 @@ function Game({ st, code, doAct: rawDoAct, busy, notice, leave, onBack, initialI
   // mapa. Esperando intervenção ele fica, para poder continuar.
   const showInterveneFloat = canInterveneNow && !choosingInterveneCard
     && !(votingPhase && voteSceneOpen)
-    && !eventNotOpenedYet
+    && !eventNotOpenedYet && !eventOpen
     && !drawer && !frontVisible
     && (!myTurn || iAmWaitingIntervention)
     && (iAmWaitingIntervention
@@ -3980,8 +4014,8 @@ function PlayersStrip({ st, layout, doAct, busy, presentationPending = false }: 
                 )}
               </span>
               <span className="min-w-0 flex-1 leading-tight">
-                <span className="cred-name block truncate text-[14px] font-bold">{p.name}</span>
-                <span className="cred-sub block truncate text-[12px] italic text-[var(--dim)]">
+                <span className="cred-name block text-[14px] font-bold">{p.name}</span>
+                <span className="cred-sub block text-[12px] italic text-[var(--dim)]">
                   {personalityLabel(p)} · {isLowest ? "⚠️ risco de prisão" : st.rooms[p.room]}
                   {!p.bot && p.online === false ? " · saiu/offline" : ""}
                   {p.jailed ? " · ⛓" : ""}{p.silenced ? " · 🤐" : ""}
@@ -4005,8 +4039,8 @@ function PlayersStrip({ st, layout, doAct, busy, presentationPending = false }: 
                 : <PawnFigure color={detectiveP.color} letter={detectiveP.name.slice(0, 1).toUpperCase()} className="h-8 shrink-0" />}
             </span>
             <span className="min-w-0 flex-1 leading-tight">
-              <span className="cred-name block truncate text-[14px] font-bold">{detectiveP.name}</span>
-              <span className="cred-sub block truncate text-[12px] italic text-[var(--dim)]">🕵️ O Detetive · fora do ranking · {st.rooms[detectiveP.room]}</span>
+              <span className="cred-name block text-[14px] font-bold">{detectiveP.name}</span>
+              <span className="cred-sub block text-[12px] italic text-[var(--dim)]">🕵️ O Detetive · fora do ranking · {st.rooms[detectiveP.room]}</span>
             </span>
             <span aria-hidden className="cred-det-hat text-lg">🎩</span>
           </li>
@@ -4547,7 +4581,7 @@ function IdentityStrip({ st, identityOpen, setIdentityOpen }: S) {
       onClick={() => setIdentityOpen(!identityOpen)}
       data-lb="conversa:identidade" className="layout-identity-card identity-strip w-full px-3 py-1.5 text-left">
       <span className="block font-display text-[10px] font-bold tracking-[.2em] text-[var(--accent)]">SUA IDENTIDADE SECRETA {identityOpen ? "(toque para esconder)" : "(toque para ver — só você)"}</span>
-      <span className="block truncate text-[15px] font-bold leading-tight">
+      <span className="block text-[15px] font-bold leading-tight">
         {identityOpen ? `${ROLE_LABEL[me.role] ?? me.role}${me.accomplice && me.role !== "assassino" ? " + 🤝 Cúmplice" : me.accomplice ? " (também Cúmplice)" : ""}` : "🎭 Identidade"}
       </span>
     </button>
@@ -4586,7 +4620,6 @@ function ProofsOnlyPanel({ st }: S) {
 // está na TV, no telefone fica só a mão e onde o meu peão está.
 function MiniMapMine({ st }: S) {
   const me = st.me;
-  const tile = (st.tiles ?? [])[me.tile] ?? null;
   return (
     <div className="mini-map-mine" role="img"
       aria-label={`Mini mapa do seu personagem: você está em ${st.rooms[me.room] ?? "mansão"}`}>
@@ -4595,12 +4628,22 @@ function MiniMapMine({ st }: S) {
           foto antiga do mapa era cortada (cover) e o ponto
           ficava fora da casa. */}
       <MansionBoardArt tiles={st.tiles} rooms={st.roomDefs} className="absolute inset-0 h-full w-full" />
-      {tile && (
-        <span className="mini-map-mine-pawn" aria-hidden
-          style={{ left: `${tile.x}%`, top: `${tile.y}%`, background: me.color }} />
-      )}
+      {/* Todos os peões com a letra (teste 02/01: a tirinha era
+          quase ilegível) — o meu maior, piscando, com VOCÊ. */}
+      {(st.players ?? []).map((p: S) => {
+        const t = (st.tiles ?? [])[p.tile];
+        if (!t) return null;
+        const mine = p.id === me.id;
+        return (
+          <span key={p.id} aria-hidden
+            className={mine ? "mini-map-mine-pawn" : "mini-map-other-pawn"}
+            style={{ left: `${t.x}%`, top: `${t.y}%`, background: p.color }}>
+            {String(p.name ?? "?").slice(0, 1).toUpperCase()}
+          </span>
+        );
+      })}
       <span className="mini-map-mine-label">
-        📍 {me.name} · {st.rooms[me.room] ?? ""}
+        📍 VOCÊ · {me.name} · {st.rooms[me.room] ?? ""}
       </span>
     </div>
   );
@@ -5300,6 +5343,22 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn, priority = 
       <img src={mansaoImg} alt="" aria-hidden className="event-rpg-art" />
       <div className="event-rpg-shade" aria-hidden />
       <div className="event-rpg-center">
+        {stage === "carta" ? (
+          /* Animação de PUXAR a carta (teste 02/01: ela tinha
+             sumido — o Evento era lido sem carta visível): a
+             carta sai do baralho virada, gira e só então revela
+             a frente, sozinha na tela, sem nada por cima. */
+          <div className="event-draw" role="status"
+            aria-label={`${ev.byName} puxa a carta de Evento do baralho`}>
+            <div className="event-draw-deck" aria-hidden>
+              <span className="event-draw-card event-draw-card-back">🎴</span>
+              <span className="event-draw-card event-draw-card-pulled">🂠</span>
+            </div>
+            <p className="event-draw-text">
+              {ev.forVoting ? "O Detetive puxa o Evento da votação…" : `${ev.byName} puxa a carta de Evento…`}
+            </p>
+          </div>
+        ) : (
         <div data-lb="evento:carta" className="layout-event-card card-scene-card card-flip-in">
           <p className="card-scene-kind">
             {ev.forVoting ? "🎩 Evento da votação" : `🎴 Evento · puxado por ${ev.byName}`}
@@ -5329,6 +5388,7 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn, priority = 
             {outcomeShown && <p className="card-scene-note">Resultado: {outcomeShown}</p>}
           </div>
         </div>
+        )}
         <div data-lb="evento:botoes" className="card-scene-actions">
           {stage !== "carta" && (
             <button type="button" onClick={replayNarration} disabled={stage !== "ok" || reading}
@@ -5464,8 +5524,8 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
                 <CharacterFace player={p} size={44}
                   mood={p.jailed ? "preso" : p.cred === null ? "confiante" : p.cred <= 3 ? "nervoso" : p.cred >= 8 ? "alegre" : "neutro"} />
                 <span className="min-w-0 flex-1 leading-tight">
-                  <strong className="block truncate">{p.name}</strong>
-                  <span className="block truncate text-base italic text-[var(--dim)]">
+                  <strong className="block">{p.name}</strong>
+                  <span className="block text-base italic text-[var(--dim)]">
                     {p.isDetective ? "🕵️ O Detetive · fora do ranking" : personalityLabel(p)} · {st.rooms[p.room]}{!p.bot && p.online === false ? " · saiu/offline" : ""}
                     {p.jailed ? ` · ⛓ ${adj(p.name, p.personality, "preso", "presa")}` : ""}{p.silenced ? " · 🤐 silêncio" : ""}
                     {p.cred !== null && p.cred === lowest && suspects.length > 1 ? " · ⚠️ risco de prisão" : ""}
@@ -5492,8 +5552,8 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
               <div key={p.id} className={`tv-seat ${st.actorId === p.id ? "tv-seat-turn" : ""}`}
                 style={{ borderColor: p.color }}>
                 <PawnFigure color={p.color} letter={p.name.slice(0, 1).toUpperCase()} className="h-12" />
-                <strong className="block truncate text-[15px] leading-tight">{p.name}</strong>
-                <span className="block truncate text-[12px] italic leading-tight text-[var(--dim)]">
+                <strong className="block text-[15px] leading-tight">{p.name}</strong>
+                <span className="block text-[12px] italic leading-tight text-[var(--dim)]">
                   {p.isDetective ? "🕵️ Detetive" : p.personality ?? ""}{!p.bot && p.online === false ? " · saiu" : ""}
                 </span>
                 <span className="font-display text-lg font-black leading-tight">
@@ -5588,8 +5648,18 @@ function FinalScenes({ st, audioOn, blocked = false }: S) {
   useEffect(() => {
     if (!key || seenRef.current === key) return;
     seenRef.current = key;
+    // Voltar a uma mesa já encerrada mostra só o resultado/
+    // revanche — não reabre a cena final 1/3 (teste 02/01).
+    // A cena só abre na primeira vez neste aparelho para esta
+    // partida encerrada (mesma chave + mesmo seq final).
+    const storageKey = `mansao-cena-final-vista:${key}:${st.seq ?? ""}`;
+    try {
+      if (localStorage.getItem(storageKey) === "1") return;
+      localStorage.setItem(storageKey, "1");
+    } catch { /* ignore */ }
     setIndex(0);
     setOpenKey(key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   const scene = scenes[index];
   // Fila única: final só abre depois da cena da prisão e cada
@@ -5685,7 +5755,7 @@ function FinalScenes({ st, audioOn, blocked = false }: S) {
 
 function Finale({ st, doAct, busy, onBack, onExit, onOpenChat }: S) {
   return (
-    <section data-lb="fim:painel" aria-label="História final" className="mt-4 rounded-2xl border-2 border-[var(--accent)] bg-[var(--surface)] p-4">
+    <section data-lb="fim:painel" aria-label="História final" className="finale-panel mt-4 rounded-2xl border-2 border-[var(--accent)] bg-[var(--surface)] p-4">
       <p className="text-center text-4xl" aria-hidden>{st.winner === "detetive" ? "🕵️🏆" : "🔪🌙"}</p>
       <h2 className="text-center font-display text-2xl font-black">
         {st.winner === "detetive" ? "O Detetive venceu!" : "O Assassino venceu!"}
@@ -5724,7 +5794,7 @@ function RulesText() {
     <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1 text-[16px] leading-snug">
       <p><strong>O Detetive é o mestre da mesa:</strong> conduz, interroga, lê os Eventos e conta a história final. Ele não tem credibilidade.</p>
       <p><strong>📖 História viva no bate-papo:</strong> conforme as cartas são jogadas, cada uma vira uma cena escrita na aba do bate-papo — quem usou, em quem foi usada, o que aconteceu, a fala com a personalidade de quem jogou e a reação do alvo. Evento, confronto, pista, interrogação e votação também entram como cenas. Toque em <strong>🎭 Interpretar esta cena</strong> e responda como seu personagem: acusando, defendendo-se ou provocando. Continua sendo um RPG. <strong>Tudo entra na história, sem exceção</strong> — até a Fuga Estratégica, que é carta de Ação (não habilidade) e entra como cena de distração: caiu um copo, todos distraídos, o personagem aproveitou e correu.</p>
-      <p><strong>🎙️ Vozes gravadas no jogo:</strong> narrador, Detetive, personagem homem e personagem mulher já vêm gravados. Em toda rolagem o narrador chama <strong>“Rolem os dados, pessoal”</strong>, o dado faz <strong>barulho na mesa</strong> e o resultado é anunciado pelo personagem — se precisar identificar, fala só <strong>“Jogador 1”, “Jogador 2”</strong>… A carta de Evento fixa é lida pela voz gravada; resultado dinâmico e frase livre digitada ficam como legenda, sem voz robótica. Ligue ou desligue no botão 🔊 Áudios.</p>
+      <p><strong>🎙️ Vozes gravadas no jogo:</strong> narrador, Detetive, personagem homem e personagem mulher já vêm gravados. Em toda rolagem o narrador chama <strong>“Rolem os dados, pessoal”</strong>, o dado faz <strong>barulho na mesa</strong> e o resultado é anunciado pelo personagem (sem voz gravada para ele, fala só o número e o nome fica escrito na cena) A carta de Evento fixa é lida pela voz gravada; resultado dinâmico e frase livre digitada ficam como legenda, sem voz robótica. Ligue ou desligue no botão 🔊 Áudios.</p>
       <p><strong>Papéis secretos:</strong> um Assassino entre os suspeitos. A carta do Cúmplice está no baralho de Ação — quem puxar vira Cúmplice, ela ocupa 1 dos 3 lugares da mão e nunca pode ser descartada.</p>
       <p><strong>Personalidades:</strong> ao começar, cada suspeito recebe uma carta de personalidade (a Viúva Elegante, o Mordomo Fiel, a Jornalista Curiosa, o Herdeiro Arrogante…) com traço e frase para interpretar na mesa. É pública, aparece na ficha, no painel e na conversa — e não revela o papel secreto de ninguém.</p>
       <p><strong>Credibilidade</strong> inicial é o número do dado, na cartela junto da personalidade. Zerou: voz de prisão, uma rodada sem jogar — <strong>mas preso também senta para a investigação com o Detetive</strong>, responde e joga os dados como todo mundo. Na saída, dado contra o Detetive e fica com a diferença (empatou/perdeu, volta com 1), protegido na rodada do retorno e na seguinte.</p>

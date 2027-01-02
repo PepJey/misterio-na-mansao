@@ -594,12 +594,17 @@ function diceResultSegments(
   opts: { personality?: string | null; playerIndex?: number; value: number; callFirst?: boolean },
 ): VoiceSegment[] {
   const idx = opts.personality ? PERSONALITY_ORDER.indexOf(opts.personality) : -1;
-  const who: VoiceSegment = idx >= 0
+  // Personagem com voz gravada é chamado pelo personagem. Sem
+  // voz gravada para ele (Detetive, convidado, rolagem inicial
+  // antes das personalidades), o narrador NÃO inventa
+  // "Jogador 1" (teste 02/01): fala só o resultado e o nome/
+  // personagem fica escrito na cena dos dados.
+  const who: VoiceSegment | null = idx >= 0
     ? { key: `narrador-personagem-${idx}`, text: opts.personality ?? "" }
-    : { key: `narrador-jogador-${Math.min(8, Math.max(1, opts.playerIndex ?? 1))}`, text: `Jogador ${Math.min(8, Math.max(1, opts.playerIndex ?? 1))}` };
+    : null;
   return [
     ...(opts.callFirst ? [{ key: "narrador-role-dados", text: "Rolem os dados, pessoal." }] : []),
-    who,
+    ...(who ? [who] : []),
     { key: "narrador-tirou", text: "tirou" },
     { key: `narrador-numero-${Math.min(6, Math.max(1, opts.value))}`, text: String(opts.value) },
   ];
