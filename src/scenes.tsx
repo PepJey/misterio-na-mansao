@@ -2,6 +2,10 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { characterImg } from "./characters";
 import { personalityLineFor } from "./engine";
 import { votacaoImg as votacaoFundo } from "./assets";
+import {
+  enqueuePresentation, skipPresentationTask, playSceneClipInline,
+  speakCharacterPhraseInline, speakSecretPassageInline,
+} from "./sceneAudio";
 // Limites dos campos da tela (iguais aos do servidor).
 const FIELDS = {
   act: { text: { maxLength: 400 }, reason: { maxLength: 280 } },
@@ -93,30 +97,70 @@ export function ConfrontoActors({ actors, small, versus = true }: S) {
   );
 }
 
-export function SceneOverlay({ scene, onClose }: S) {
+export function SceneOverlay({ scene, onClose, audioOn = true, priority = false }: S) {
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   const cards: S[] = scene.cards ?? [];
   const [stage, setStage] = useState<"carta" | "explica" | "ok">("carta");
+  const taskKey = `cena:${scene.seq}`;
   useEffect(() => {
-    setStage("carta");
-    if (!cards.length) {
-      // Título com explicação (rodada: quem puxa o Evento) fica
-      // tempo de ler antes de sumir — um passo de cada vez.
-      const ms = scene.text ? Math.min(9000, 4800 + String(scene.text).length * 34) : 4200;
-      const t = setTimeout(() => closeRef.current(), ms);
-      return () => clearTimeout(t);
-    }
-    // OK entra junto com a explicação (reteste 31/12: diálogo da
-    // carta na mesa sem botão visível por 15–23s); a cena continua
-    // sozinha depois do tempo de leitura, mais curto.
+    const seq = scene.seq;
     const readMs = Math.min(7000, 3200
       + cards.reduce((n: number, c: S) => n + String(c.text ?? "").length, 0) * 36
       + String(scene.story?.outcome ?? "").length * 18);
-    const t1 = setTimeout(() => setStage("explica"), 1400);
-    const t2 = setTimeout(() => setStage("ok"), 1400 + readMs);
-    const t3 = setTimeout(() => closeRef.current(), 1400 + readMs + 3500);
-    return () => { clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); };
+    const titleMs = scene.text ? Math.min(9000, 4800 + String(scene.text).length * 34) : 4200;
+    void enqueuePresentation({
+      key: taskKey,
+      label: `cena: ${scene.title}`,
+      kind: "cena",
+      priority,
+      expectedMs: cards.length ? 1400 + readMs + 14000 : titleMs + 11000,
+      run: async (ctl) => {
+        setStage("carta");
+        if (!cards.length) {
+          // Título (rodada/votação/prisão/interrogação): fica o
+          // tempo de ler; a votação fala dentro da própria cena.
+          // Rodada/interrogação/prisão não ganham narração nova
+          // nesta rodada — só a sequência foi corrigida.
+          if (audioOn && !ctl.muted && scene.kind === "votacao") {
+            await playSceneClipInline("votacaoFinal", ctl);
+            await ctl.sleep(1600);
+          } else {
+            await ctl.sleep(titleMs);
+          }
+          return true;
+        }
+        // Carta limpa primeiro, explicação depois, fala dentro
+        // da cena e só então fecha — um atrás do outro.
+        await ctl.sleep(1400);
+        if (ctl.skipped) return false;
+        setStage("explica");
+        if (audioOn && !ctl.muted) {
+          if (scene.confronto || scene.kind === "rebate") {
+            await playSceneClipInline("confrontoEmocao", ctl);
+          }
+          if (!ctl.skipped && scene.interventionPhrase) {
+            await speakCharacterPhraseInline(
+              scene.interventionBy?.personality ?? cards[0]?.byPersonality,
+              scene.interventionPhrase, ctl);
+          }
+          if (!ctl.skipped && cards.some((c: S) => c.def === "passagem_secreta")) {
+            await speakSecretPassageInline(ctl);
+          }
+          const silencio = cards.find((c: S) => c.def === "silencio");
+          if (!ctl.skipped && silencio && scene.interventionPhrase !== "Prefiro ficar em silêncio.") {
+            await speakCharacterPhraseInline(
+              silencio.targetPersonality, "Prefiro ficar em silêncio.", ctl);
+          }
+          await ctl.sleep(1800);
+        } else {
+          await ctl.sleep(readMs + 1200);
+        }
+        if (ctl.skipped) return false;
+        setStage("ok");
+        return true;
+      },
+    }).then(() => closeRef.current(seq));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scene.seq, scene.kind]);
   if (cards.length) {
@@ -179,7 +223,7 @@ export function SceneOverlay({ scene, onClose }: S) {
           )}
           <div data-lb="cena:botoes" className="card-scene-actions" aria-hidden={stage === "carta"}>
             {stage !== "carta" && (
-              <button type="button" onClick={onClose} aria-label="OK, voltar à mesa"
+              <button type="button" onClick={() => skipPresentationTask(taskKey)} aria-label="OK, voltar à mesa"
                 className="card-scene-ok">
                 OK
               </button>
@@ -211,7 +255,7 @@ export function SceneOverlay({ scene, onClose }: S) {
       )}
       </div>
       <div data-lb="cena:botoes">
-      <button type="button" onClick={onClose} aria-label="OK, voltar à mesa"
+      <button type="button" onClick={() => skipPresentationTask(taskKey)} aria-label="OK, voltar à mesa"
         className="scene-overlay-btn card-scene-ok mt-6">
         OK
       </button>

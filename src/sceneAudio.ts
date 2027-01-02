@@ -3,11 +3,18 @@ import { audioClips, voiceClips, diceSound } from "./assets";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type S = any;
 
-// Narração organizada (Yuri, 30/12): UMA fila só para tudo que
-// fala — áudios gravados das cenas, narrador lendo o Evento e as
-// boas-vindas. Nada sobrepõe nada: cada fala espera a anterior
-// terminar, a próxima etapa só entra depois, e os botões da tela
-// aparecem/ativam junto com o momento certo da narração.
+// FILA ÚNICA DE APRESENTAÇÃO (Yuri, 02/01): "dois carros andando
+// junto na pista quando deveriam andar um atrás do outro".
+// Cena, narração, dado, movimento, discussão, investigação,
+// votação e final entram TODOS nesta fila, na ordem em que
+// aconteceram: cena aparece → fala toca → fala termina →
+// animação/resultado → só então a próxima etapa/botão/robô.
+// Nenhuma fala sobre outra fala e o jogo não anda por baixo da
+// narração. Intervir PAUSA a etapa atual (sem perder nada), a
+// intervenção entra na frente como etapa prioritária e depois a
+// etapa interrompida continua de onde parou. Se uma fala falhar
+// ou passar do tempo dela, o vigia avança a fila; silenciar não
+// trava nada (a fala some, a cena visual segue no tempo dela).
 export type SceneClipKey = keyof typeof audioClips;
 
 export const SCENE_CLIP_LABELS: Record<SceneClipKey, string> = {
@@ -32,177 +39,541 @@ export const SCENE_CLIP_LABELS: Record<SceneClipKey, string> = {
 // emoção tocam na velocidade natural, sem acelerar.
 export const SCENE_CLIP_RATE = 1;
 
-let current: HTMLAudioElement | null = null;
-let queue: Promise<boolean> = Promise.resolve(true);
-let generation = 0;
-// Janela em que o barulho dos dados manda no volume: narração
-// que JÁ está tocando abaixa, e narração que COMEÇA durante a
-// rolagem também nasce baixa (reteste oficial 1w: só a primeira
-// rolagem foi ouvida — nas seguintes, a fala do resultado
-// começava por cima do barulho em volume cheio e engolia o dado).
+// Janela em que o barulho dos dados manda: a narração do
+// resultado só entra DEPOIS do barulho (fila única), então nada
+// nasce em volume cheio por cima do dado engolindo o som.
 let diceDuckUntil = 0;
 const narrationVolumeNow = () => (Date.now() < diceDuckUntil ? 0.16 : 1);
+const activeAudios = new Set<HTMLAudioElement>();
 
-// Narração programada para todos (Yuri): a tela sabe QUANDO a
-// fala começa e quando termina de verdade (fim do áudio/da voz,
-// não timer fixo) — botão sincronizado espera esse fim. Se a
-// narração bugar e passar do tempo dela, aparece o botão pular
-// discreto, que chama skipNarration e destrava a fila na hora.
-let activeTasks = 0;
-let activeExpectedMs = 0;
-let currentFinish: (() => void) | null = null;
-const narrationListeners = new Set<(busy: boolean, expectedMs: number) => void>();
-function notifyNarration() {
-  const busy = activeTasks > 0;
-  narrationListeners.forEach((cb) => { try { cb(busy, activeExpectedMs); } catch { /* ignore */ } });
+export type PresentationKind =
+  | "fala" | "cena" | "dados" | "evento" | "discussao"
+  | "final" | "pista" | "peao" | "abertura" | "intervencao";
+
+export type PresentationControl = {
+  readonly key: string;
+  readonly label: string;
+  readonly kind: PresentationKind;
+  readonly skipped: boolean;
+  readonly paused: boolean;
+  readonly muted: boolean;
+  sleep: (ms: number) => Promise<void>;
+  onCancel: (cb: () => void) => void;
+  onPause: (cb: () => void) => void;
+  onResume: (cb: () => void) => void;
+  onMute: (cb: () => void) => void;
+};
+
+export type PresentationState = {
+  busy: boolean;
+  paused: boolean;
+  priorityBusy: boolean;
+  currentKey: string | null;
+  currentLabel: string | null;
+  currentKind: PresentationKind | null;
+  expectedMs: number;
+  startedAt: number | null;
+  queueLength: number;
+};
+
+export type PresentationTimelineEvent = {
+  t: number;
+  type: "inicio" | "fim" | "pausa" | "retoma" | "pulado" | "vigia" | "silenciado" | "som-dados";
+  key: string;
+  kind: string;
+  label: string;
+};
+
+type Sleeper = {
+  remaining: number;
+  startedAt: number;
+  timer: ReturnType<typeof setTimeout> | null;
+  fire: () => void;
+};
+
+type PresentationTask = {
+  key: string;
+  label: string;
+  kind: PresentationKind;
+  expectedMs: number;
+  priority: boolean;
+  lane: "principal" | "prioridade";
+  run: (ctl: PresentationControl) => Promise<boolean>;
+  resolve: (ok: boolean) => void;
+  promise: Promise<boolean>;
+  startedAt: number | null;
+  pauseStartedAt: number | null;
+  pausedMs: number;
+  skipped: boolean;
+  done: boolean;
+  cancelCbs: Set<() => void>;
+  pauseCbs: Set<() => void>;
+  resumeCbs: Set<() => void>;
+  muteCbs: Set<() => void>;
+  sleepers: Set<Sleeper>;
+  watchdog: Sleeper | null;
+  ctl: PresentationControl;
+};
+
+const SPEECH_KINDS = new Set<PresentationKind>(["fala", "abertura", "intervencao"]);
+let narrationMuted = false;
+let presentationPaused = false;
+let pendingResume = false;
+let currentTask: PresentationTask | null = null;
+let priorityTask: PresentationTask | null = null;
+const taskQueue: PresentationTask[] = [];
+const priorityQueue: PresentationTask[] = [];
+const tasksByKey = new Map<string, PresentationTask>();
+const completedKeys = new Set<string>();
+const presentationListeners = new Set<(state: PresentationState) => void>();
+const timeline: PresentationTimelineEvent[] = [];
+
+function logTimeline(type: PresentationTimelineEvent["type"], task: { key: string; kind: string; label: string }) {
+  timeline.push({ t: Date.now(), type, key: task.key, kind: task.kind, label: task.label });
+  if (timeline.length > 600) timeline.splice(0, timeline.length - 600);
+  try {
+    (window as S).__mansaoPresentationTimeline = timeline;
+    (window as S).__mansaoPresentationQueue = getPresentationState();
+  } catch { /* ignore */ }
 }
+export function logPresentationEvent(
+  type: PresentationTimelineEvent["type"], key: string, kind: string, label: string,
+) {
+  logTimeline(type, { key, kind, label });
+}
+export function getPresentationTimeline(): PresentationTimelineEvent[] {
+  return timeline.map((e) => ({ ...e }));
+}
+export function resetPresentationTimeline() {
+  timeline.length = 0;
+  try { (window as S).__mansaoPresentationTimeline = timeline; } catch { /* ignore */ }
+}
+try {
+  (window as S).__mansaoPresentationTimeline = timeline;
+  (window as S).__mansaoPresentationReset = resetPresentationTimeline;
+} catch { /* ignore */ }
+
+export function getPresentationState(): PresentationState {
+  const active = priorityTask ?? currentTask;
+  return {
+    busy: !!(currentTask || priorityTask || taskQueue.length || priorityQueue.length),
+    paused: presentationPaused,
+    priorityBusy: !!(priorityTask || priorityQueue.length),
+    currentKey: active?.key ?? null,
+    currentLabel: active?.label ?? null,
+    currentKind: active?.kind ?? null,
+    expectedMs: active?.expectedMs ?? 0,
+    startedAt: active?.startedAt ?? null,
+    queueLength: taskQueue.length + priorityQueue.length,
+  };
+}
+function notifyPresentation() {
+  const state = getPresentationState();
+  try { (window as S).__mansaoPresentationQueue = state; } catch { /* ignore */ }
+  presentationListeners.forEach((cb) => { try { cb(state); } catch { /* ignore */ } });
+}
+export function subscribePresentation(cb: (state: PresentationState) => void): () => void {
+  presentationListeners.add(cb);
+  cb(getPresentationState());
+  return () => { presentationListeners.delete(cb); };
+}
+// Compatibilidade com a tela: "narração ocupada" agora é a fila
+// inteira ocupada (cena/dado/discussão também seguram o jogo).
 export function subscribeNarration(cb: (busy: boolean, expectedMs: number) => void): () => void {
-  narrationListeners.add(cb);
-  cb(activeTasks > 0, activeExpectedMs);
-  return () => { narrationListeners.delete(cb); };
+  return subscribePresentation((state) => cb(state.busy, state.expectedMs));
 }
-// Tempo esperado da fala pelo tamanho do texto (voz pausada):
-// o botão pular só aparece depois desse tempo, se ainda falar.
+export function isPresentationBusy(): boolean { return getPresentationState().busy; }
+export function isPresentationPaused(): boolean { return presentationPaused; }
+export function isNarrating(): boolean { return isPresentationBusy(); }
 export function expectedSpeechMs(text: string): number {
   return Math.min(60000, 2500 + text.length * 82);
 }
-export function isNarrating(): boolean { return activeTasks > 0; }
-export function skipNarration() {
-  generation += 1;
-  stopEventSpeech();
-  if (current) {
-    try { current.pause(); current.currentTime = 0; } catch { /* ignore */ }
-    current = null;
-  }
-  const finish = currentFinish;
-  currentFinish = null;
-  finish?.();
-}
 
-function enqueue(task: (gen: number) => Promise<boolean>, expectedMs = 14000): Promise<boolean> {
-  const gen = generation;
-  activeTasks += 1;
-  activeExpectedMs += expectedMs;
-  notifyNarration();
-  const run = async (): Promise<boolean> => {
-    try {
-      if (gen !== generation) return false;
-      return await task(gen);
-    } catch { return false; } finally {
-      activeTasks = Math.max(0, activeTasks - 1);
-      activeExpectedMs = activeTasks > 0 ? Math.max(0, activeExpectedMs - expectedMs) : 0;
-      notifyNarration();
-    }
+function armSleeper(task: PresentationTask, sleeper: Sleeper) {
+  if (task.done || sleeper.timer) return;
+  if (task.lane === "principal" && presentationPaused) return;
+  sleeper.startedAt = Date.now();
+  sleeper.timer = setTimeout(() => {
+    sleeper.timer = null;
+    task.sleepers.delete(sleeper);
+    if (task.watchdog === sleeper) task.watchdog = null;
+    sleeper.fire();
+  }, Math.max(0, sleeper.remaining));
+}
+function freezeSleeper(sleeper: Sleeper | null) {
+  if (!sleeper || !sleeper.timer) return;
+  clearTimeout(sleeper.timer);
+  sleeper.timer = null;
+  sleeper.remaining = Math.max(0, sleeper.remaining - (Date.now() - sleeper.startedAt));
+}
+function makeControl(task: PresentationTask): PresentationControl {
+  return {
+    key: task.key,
+    label: task.label,
+    kind: task.kind,
+    get skipped() { return task.skipped; },
+    get paused() { return task.lane === "principal" && presentationPaused; },
+    get muted() { return narrationMuted; },
+    sleep: (ms: number) => new Promise<void>((resolve) => {
+      if (task.done || task.skipped || ms <= 0) { resolve(); return; }
+      const sleeper: Sleeper = { remaining: ms, startedAt: Date.now(), timer: null, fire: resolve };
+      task.sleepers.add(sleeper);
+      armSleeper(task, sleeper);
+    }),
+    onCancel: (cb) => { if (task.skipped) { try { cb(); } catch { /* ignore */ } } else task.cancelCbs.add(cb); },
+    onPause: (cb) => { task.pauseCbs.add(cb); },
+    onResume: (cb) => { task.resumeCbs.add(cb); },
+    onMute: (cb) => { task.muteCbs.add(cb); },
   };
-  queue = queue.then(run, run);
-  return queue;
 }
 
-export function stopSceneClips() {
-  generation += 1;
-  if (current) {
-    try { current.pause(); current.currentTime = 0; } catch { /* ignore */ }
-    current = null;
+function finishTask(task: PresentationTask, ok: boolean, reason?: "pulado" | "vigia" | "silenciado") {
+  if (task.done) return;
+  task.done = true;
+  freezeSleeper(task.watchdog);
+  task.watchdog = null;
+  for (const sleeper of [...task.sleepers]) {
+    freezeSleeper(sleeper);
+    task.sleepers.delete(sleeper);
+    try { sleeper.fire(); } catch { /* ignore */ }
   }
-  const finish = currentFinish;
-  currentFinish = null;
-  finish?.();
-  queue = Promise.resolve(false);
-  stopEventSpeech();
+  if (currentTask === task) currentTask = null;
+  if (priorityTask === task) priorityTask = null;
+  tasksByKey.delete(task.key);
+  completedKeys.add(task.key);
+  if (completedKeys.size > 500) {
+    const oldest = completedKeys.values().next().value;
+    if (oldest) completedKeys.delete(oldest);
+  }
+  logTimeline(reason ?? "fim", task);
+  task.resolve(ok);
+  notifyPresentation();
+  pumpQueue();
+}
+function cancelTask(task: PresentationTask, reason: "pulado" | "vigia" | "silenciado" = "pulado") {
+  if (task.done) return;
+  task.skipped = true;
+  task.cancelCbs.forEach((cb) => { try { cb(); } catch { /* ignore */ } });
+  finishTask(task, false, reason);
+}
+function startTask(task: PresentationTask) {
+  task.startedAt = Date.now();
+  if (task.lane === "prioridade") priorityTask = task;
+  else currentTask = task;
+  logTimeline("inicio", task);
+  notifyPresentation();
+  if (task.expectedMs > 0) {
+    // Vigia: passou do tempo esperado + folga sem terminar, a
+    // fila anda sozinha — nunca trava esperando o narrador.
+    const watchdogMs = Math.min(120000, task.expectedMs + Math.max(6000, task.expectedMs * 0.6));
+    const sleeper: Sleeper = {
+      remaining: watchdogMs, startedAt: Date.now(), timer: null,
+      fire: () => cancelTask(task, "vigia"),
+    };
+    task.watchdog = sleeper;
+    task.sleepers.add(sleeper);
+    armSleeper(task, sleeper);
+  }
+  void (async () => {
+    let ok = false;
+    try { ok = await task.run(task.ctl); } catch { ok = false; }
+    finishTask(task, ok && !task.skipped);
+  })();
+}
+function pumpQueue() {
+  // Prioridade (intervenção) só fura com a fila principal
+  // pausada ou livre — nunca fala por cima de outra fala.
+  if (!priorityTask && priorityQueue.length && (presentationPaused || !currentTask)) {
+    startTask(priorityQueue.shift() as PresentationTask);
+    return;
+  }
+  if (!presentationPaused && !currentTask && !priorityTask && taskQueue.length) {
+    startTask(taskQueue.shift() as PresentationTask);
+    return;
+  }
+  if (pendingResume && !priorityTask && !priorityQueue.length && presentationPaused) {
+    pendingResume = false;
+    doResumePresentation();
+  }
 }
 
-// Um arquivo de áudio gravado, tocado até o fim (ou até pular).
-// Resolve false se o aparelho bloquear/falhar — quem chamou pode
-// cair para a voz do aparelho ou para a legenda escrita.
-function playAudioSrc(src: string, gen: number, hooks?: { onStart?: () => void; onEnd?: () => void }): Promise<boolean> {
-  if (!src || typeof Audio === "undefined") return Promise.resolve(false);
+export function enqueuePresentation(opts: {
+  key: string;
+  label: string;
+  kind: PresentationKind;
+  expectedMs?: number;
+  priority?: boolean;
+  run: (ctl: PresentationControl) => Promise<boolean>;
+}): Promise<boolean> {
+  const existing = tasksByKey.get(opts.key);
+  if (existing) return existing.promise;
+  if (completedKeys.has(opts.key)) return Promise.resolve(true);
+  let resolveFn: (ok: boolean) => void = () => {};
+  const promise = new Promise<boolean>((resolve) => { resolveFn = resolve; });
+  const task: PresentationTask = {
+    key: opts.key,
+    label: opts.label,
+    kind: opts.kind,
+    expectedMs: opts.expectedMs ?? 12000,
+    priority: !!opts.priority,
+    lane: opts.priority ? "prioridade" : "principal",
+    run: opts.run,
+    resolve: resolveFn,
+    promise,
+    startedAt: null,
+    pauseStartedAt: null,
+    pausedMs: 0,
+    skipped: false,
+    done: false,
+    cancelCbs: new Set(),
+    pauseCbs: new Set(),
+    resumeCbs: new Set(),
+    muteCbs: new Set(),
+    sleepers: new Set(),
+    watchdog: null,
+    ctl: null as unknown as PresentationControl,
+  };
+  task.ctl = makeControl(task);
+  tasksByKey.set(task.key, task);
+  if (task.priority) priorityQueue.push(task);
+  else taskQueue.push(task);
+  notifyPresentation();
+  pumpQueue();
+  return promise;
+}
+
+// Apertou INTERVIR: a etapa atual congela onde está (áudio
+// pausa, relógios da cena param) e nada se perde.
+export function pausePresentation() {
+  if (presentationPaused) return;
+  presentationPaused = true;
+  pendingResume = false;
+  if (currentTask && !currentTask.done) {
+    currentTask.pauseStartedAt = Date.now();
+    for (const sleeper of currentTask.sleepers) freezeSleeper(sleeper);
+    currentTask.pauseCbs.forEach((cb) => { try { cb(); } catch { /* ignore */ } });
+    logTimeline("pausa", currentTask);
+  }
+  notifyPresentation();
+  pumpQueue();
+}
+function doResumePresentation() {
+  if (!presentationPaused) return;
+  presentationPaused = false;
+  pendingResume = false;
+  if (currentTask && !currentTask.done) {
+    if (currentTask.pauseStartedAt) {
+      currentTask.pausedMs += Date.now() - currentTask.pauseStartedAt;
+      currentTask.pauseStartedAt = null;
+    }
+    logTimeline("retoma", currentTask);
+    currentTask.resumeCbs.forEach((cb) => { try { cb(); } catch { /* ignore */ } });
+    for (const sleeper of [...currentTask.sleepers]) armSleeper(currentTask, sleeper);
+  }
+  notifyPresentation();
+  pumpQueue();
+}
+export function resumePresentation() {
+  if (!presentationPaused) return;
+  if (priorityTask || priorityQueue.length) { pendingResume = true; return; }
+  doResumePresentation();
+}
+
+// Pular discreto: pula SÓ a etapa atual; a próxima da fila
+// entra em seguida, nenhuma etapa legítima é descartada.
+export function skipNarration() {
+  const active = priorityTask ?? (presentationPaused ? null : currentTask);
+  if (active) cancelTask(active, "pulado");
+}
+export function skipPresentationTask(key: string) {
+  const task = tasksByKey.get(key);
+  if (!task) return;
+  const qi = taskQueue.indexOf(task);
+  if (qi >= 0) taskQueue.splice(qi, 1);
+  const pi = priorityQueue.indexOf(task);
+  if (pi >= 0) priorityQueue.splice(pi, 1);
+  cancelTask(task, "pulado");
+}
+function dropQueuedSpeech() {
+  for (const list of [taskQueue, priorityQueue]) {
+    for (let i = list.length - 1; i >= 0; i--) {
+      const task = list[i] as PresentationTask;
+      if (SPEECH_KINDS.has(task.kind)) {
+        list.splice(i, 1);
+        task.skipped = true;
+        finishTask(task, false, "silenciado");
+      }
+    }
+  }
+}
+export function cancelSpeechOnly() {
+  for (const task of [priorityTask, currentTask]) {
+    task?.muteCbs.forEach((cb) => { try { cb(); } catch { /* ignore */ } });
+  }
+  dropQueuedSpeech();
+  notifyPresentation();
+}
+// Silenciar nas configurações: a fala para na hora e nenhuma
+// fala enfileirada toca depois; as cenas visuais seguem no
+// tempo de leitura delas, sem travar a fila.
+export function setNarrationMuted(muted: boolean) {
+  narrationMuted = muted;
+  if (muted) cancelSpeechOnly();
+  notifyPresentation();
+}
+export function isNarrationMuted(): boolean { return narrationMuted; }
+export function stopSceneClips() { cancelSpeechOnly(); }
+export function clearPresentationQueue() {
+  const queued = [...priorityQueue, ...taskQueue];
+  priorityQueue.length = 0;
+  taskQueue.length = 0;
+  for (const task of queued) {
+    task.skipped = true;
+    finishTask(task, false, "pulado");
+  }
+  if (priorityTask) cancelTask(priorityTask, "pulado");
+  if (currentTask) cancelTask(currentTask, "pulado");
+  presentationPaused = false;
+  pendingResume = false;
+  completedKeys.clear();
+  notifyPresentation();
+}
+export function waitPresentationIdle(timeoutMs = 8000): Promise<boolean> {
+  if (!isPresentationBusy()) return Promise.resolve(true);
+  return new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => { off(); resolve(false); }, timeoutMs);
+    const off = subscribePresentation((state) => {
+      if (!state.busy) { clearTimeout(timer); off(); resolve(true); }
+    });
+  });
+}
+
+let uniqueKeySeq = 0;
+const uniqueKey = (prefix: string) => `${prefix}:${Date.now()}:${++uniqueKeySeq}`;
+
+export type NarrationHooks = {
+  onStart?: () => void;
+  onPhrase?: (index: number, phrase: string, total: number) => void;
+  onEnd?: () => void;
+  key?: string;
+  label?: string;
+  kind?: PresentationKind;
+  priority?: boolean;
+};
+
+// Um arquivo de áudio gravado, tocado até o fim (ou até pular,
+// silenciar ou o vigia). Pausa junto com a fila no INTERVIR.
+function playAudioSrc(
+  src: string,
+  ctl: PresentationControl,
+  hooks?: { onStart?: () => void; onEnd?: () => void },
+): Promise<boolean> {
+  if (!src || typeof Audio === "undefined" || ctl.muted || ctl.skipped) {
+    hooks?.onEnd?.();
+    return Promise.resolve(false);
+  }
   return new Promise<boolean>((resolve) => {
     const audio = new Audio(src);
-    current = audio;
+    activeAudios.add(audio);
     audio.preload = "auto";
     audio.volume = narrationVolumeNow();
     audio.playbackRate = SCENE_CLIP_RATE;
     (audio as S).preservesPitch = true;
     let done = false;
-    let watchdog: ReturnType<typeof setTimeout> | null = null;
-    const armWatchdog = (ms: number) => {
-      if (watchdog) clearTimeout(watchdog);
-      watchdog = setTimeout(() => {
-        try { audio.pause(); } catch { /* ignore */ }
-        finish(false);
-      }, ms);
-    };
+    let started = false;
     const finish = (ok: boolean) => {
       if (done) return;
       done = true;
-      if (watchdog) clearTimeout(watchdog);
-      if (current === audio) current = null;
-      if (currentFinish === skipFinish) currentFinish = null;
+      activeAudios.delete(audio);
       hooks?.onEnd?.();
-      resolve(ok && gen === generation);
+      resolve(ok && !ctl.skipped);
     };
-    const skipFinish = () => finish(false);
-    currentFinish = skipFinish;
+    const stopNow = () => {
+      try { audio.pause(); audio.currentTime = 0; } catch { /* ignore */ }
+      finish(false);
+    };
+    ctl.onCancel(stopNow);
+    ctl.onMute(stopNow);
+    ctl.onPause(() => { try { audio.pause(); } catch { /* ignore */ } });
+    ctl.onResume(() => {
+      if (done || ctl.skipped || ctl.muted) return;
+      void audio.play().catch(() => finish(false));
+    });
     audio.onended = () => finish(true);
     audio.onerror = () => finish(false);
-    audio.onloadedmetadata = () => {
-      const dur = Number.isFinite(audio.duration) ? audio.duration * 1000 : 12000;
-      armWatchdog(Math.min(45000, Math.max(5000, dur + 4000)));
-    };
-    // Nunca travar esperando o narrador (Yuri): se o arquivo não
-    // começar em 3s, desiste e a fila anda; o botão pular discreto
-    // aparece na tela nesse meio-tempo.
-    armWatchdog(3000);
-    // onStart só quando o aparelho LIBERA o som de verdade
-    // (reteste 31/12: avisar antes fazia a tela achar que a voz
-    // saiu quando o navegador tinha bloqueado em silêncio).
+    // Nunca travar esperando o narrador: se o arquivo não
+    // começar em 3s, desiste e a fila anda.
+    void ctl.sleep(3000).then(() => { if (!started && !done && !ctl.skipped) stopNow(); });
     audio.play().then(() => {
-      if (gen !== generation) {
-        try { audio.pause(); } catch { /* ignore */ }
-        finish(false);
-        return;
-      }
+      if (ctl.skipped || ctl.muted) { stopNow(); return; }
+      started = true;
       const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration * 1000 : 12000;
-      armWatchdog(Math.min(45000, Math.max(5000, dur + 4000)));
+      void ctl.sleep(Math.min(45000, Math.max(5000, dur + 4000)))
+        .then(() => { if (!done && !ctl.skipped) stopNow(); });
       hooks?.onStart?.();
     }).catch(() => finish(false));
   });
 }
 
-export function playSceneClip(
-  key: SceneClipKey,
-  hooks?: { onStart?: () => void; onEnd?: () => void },
+export function playSceneClipInline(
+  key: SceneClipKey, ctl: PresentationControl, hooks?: NarrationHooks,
 ): Promise<boolean> {
   const src = audioClips[key];
-  if (!src || typeof Audio === "undefined") return Promise.resolve(false);
-  return enqueue((gen) => playAudioSrc(src, gen, hooks), 9000);
+  if (!src) return Promise.resolve(false);
+  return playAudioSrc(src, ctl, hooks);
+}
+export function playSceneClip(key: SceneClipKey, hooks?: NarrationHooks): Promise<boolean> {
+  if (narrationMuted) return Promise.resolve(false);
+  return enqueuePresentation({
+    key: hooks?.key ?? uniqueKey(`clip-${key}`),
+    label: hooks?.label ?? SCENE_CLIP_LABELS[key],
+    kind: hooks?.kind ?? "fala",
+    expectedMs: 12000,
+    priority: hooks?.priority,
+    run: (ctl) => playSceneClipInline(key, ctl, hooks),
+  });
 }
 
 // ---------------------------------------------------------------
-// Vozes gravadas dos 15 itens: narrador, Detetive, personagem
-// homem e personagem mulher, em trechos curtos montados em
-// sequência na mesma fila única. Nome do jogador nunca é falado:
-// personagem quando dá, senão “Jogador 1”, “Jogador 2”…
+// Vozes gravadas: narrador, Detetive, personagem homem e
+// personagem mulher, em trechos curtos montados em sequência
+// dentro da mesma etapa da fila. Nome do jogador nunca é
+// falado: personagem quando dá, senão "Jogador 1", "Jogador 2"…
 export type VoiceSegment = { key: string; text?: string };
+export async function playRecordedSequenceInline(
+  segments: VoiceSegment[], ctl: PresentationControl, hooks?: NarrationHooks,
+): Promise<boolean> {
+  const usable = segments.filter((seg) => !!voiceClips[seg.key]);
+  if (!usable.length || typeof Audio === "undefined" || ctl.muted) {
+    hooks?.onEnd?.();
+    return false;
+  }
+  let started = false;
+  for (let i = 0; i < usable.length; i++) {
+    if (ctl.skipped || ctl.muted) break;
+    const seg = usable[i] as VoiceSegment;
+    if (seg.text) hooks?.onPhrase?.(i, seg.text, usable.length);
+    const ok = await playAudioSrc(voiceClips[seg.key] as string, ctl, {
+      onStart: () => { if (!started) { started = true; hooks?.onStart?.(); } },
+    });
+    void ok;
+    // Um trecho falhou: segue para o próximo, nunca trava.
+  }
+  hooks?.onEnd?.();
+  return started && !ctl.skipped;
+}
 export function playRecordedSequence(segments: VoiceSegment[], hooks?: NarrationHooks): boolean {
   const usable = segments.filter((seg) => !!voiceClips[seg.key]);
-  if (!usable.length || typeof Audio === "undefined") return false;
-  const expected = usable.reduce((n, seg) => n + Math.max(900, (seg.text ?? "").length * 72), 0);
-  void enqueue(async (gen) => {
-    let started = false;
-    for (let i = 0; i < usable.length; i++) {
-      if (gen !== generation) return false;
-      const seg = usable[i] as VoiceSegment;
-      if (seg.text) hooks?.onPhrase?.(i, seg.text, usable.length);
-      const ok = await playAudioSrc(voiceClips[seg.key] as string, gen, {
-        onStart: () => { if (!started) { started = true; hooks?.onStart?.(); } },
-      });
-      if (!ok && gen !== generation) return false;
-      // Um trecho falhou: segue para o próximo, nunca trava.
-    }
-    hooks?.onEnd?.();
-    return started;
-  }, expected);
+  if (!usable.length || typeof Audio === "undefined" || narrationMuted) return false;
+  const expected = usable.reduce((n, seg) => n + Math.max(1400, (seg.text ?? "").length * 72), 0);
+  void enqueuePresentation({
+    key: hooks?.key ?? uniqueKey("fala-gravada"),
+    label: hooks?.label ?? "fala gravada",
+    kind: hooks?.kind ?? "fala",
+    expectedMs: expected,
+    priority: hooks?.priority,
+    run: (ctl) => playRecordedSequenceInline(segments, ctl, hooks),
+  });
   return true;
 }
 const PERSONALITY_ORDER = [
@@ -219,31 +590,53 @@ const DETECTIVE_CARD_ORDER = [
 export function speakDiceCall(hooks?: NarrationHooks): boolean {
   return playRecordedSequence([{ key: "narrador-role-dados", text: "Rolem os dados, pessoal." }], hooks);
 }
-export function speakDiceResult(
+function diceResultSegments(
   opts: { personality?: string | null; playerIndex?: number; value: number; callFirst?: boolean },
-  hooks?: NarrationHooks,
-): boolean {
+): VoiceSegment[] {
   const idx = opts.personality ? PERSONALITY_ORDER.indexOf(opts.personality) : -1;
   const who: VoiceSegment = idx >= 0
     ? { key: `narrador-personagem-${idx}`, text: opts.personality ?? "" }
     : { key: `narrador-jogador-${Math.min(8, Math.max(1, opts.playerIndex ?? 1))}`, text: `Jogador ${Math.min(8, Math.max(1, opts.playerIndex ?? 1))}` };
-  return playRecordedSequence([
+  return [
     ...(opts.callFirst ? [{ key: "narrador-role-dados", text: "Rolem os dados, pessoal." }] : []),
     who,
     { key: "narrador-tirou", text: "tirou" },
     { key: `narrador-numero-${Math.min(6, Math.max(1, opts.value))}`, text: String(opts.value) },
-  ], hooks);
+  ];
 }
-export function speakProofFound(
-  opts: { def?: string | null; roomIndex?: number | null; known?: boolean },
+export function speakDiceResult(
+  opts: { personality?: string | null; playerIndex?: number; value: number; callFirst?: boolean },
   hooks?: NarrationHooks,
 ): boolean {
+  return playRecordedSequence(diceResultSegments(opts), hooks);
+}
+export function speakDiceResultInline(
+  opts: { personality?: string | null; playerIndex?: number; value: number; callFirst?: boolean },
+  ctl: PresentationControl, hooks?: NarrationHooks,
+): Promise<boolean> {
+  return playRecordedSequenceInline(diceResultSegments(opts), ctl, hooks);
+}
+function proofFoundSegments(
+  opts: { def?: string | null; roomIndex?: number | null; known?: boolean },
+): VoiceSegment[] {
   const proofIdx = opts.def ? PROOF_ORDER.indexOf(opts.def) : -1;
   const segments: VoiceSegment[] = [{ key: "narrador-pista-encontrada", text: "Pista encontrada" }];
   if (opts.known && proofIdx >= 0) segments.push({ key: `narrador-pista-${proofIdx}` });
   if (typeof opts.roomIndex === "number" && opts.roomIndex >= 0 && opts.roomIndex < 12)
     segments.push({ key: `narrador-comodo-${opts.roomIndex}` });
-  return playRecordedSequence(segments, hooks);
+  return segments;
+}
+export function speakProofFound(
+  opts: { def?: string | null; roomIndex?: number | null; known?: boolean },
+  hooks?: NarrationHooks,
+): boolean {
+  return playRecordedSequence(proofFoundSegments(opts), hooks);
+}
+export function speakProofFoundInline(
+  opts: { def?: string | null; roomIndex?: number | null; known?: boolean },
+  ctl: PresentationControl, hooks?: NarrationHooks,
+): Promise<boolean> {
+  return playRecordedSequenceInline(proofFoundSegments(opts), ctl, hooks);
 }
 export function speakDetectiveAnnounce(
   opts: { opening?: boolean; cardDefs?: string[] },
@@ -263,18 +656,34 @@ export function speakDetectiveProofQuestion(hooks?: NarrationHooks): boolean {
     { key: "detetive-contar-pista", text: "Você quer me contar mais alguma coisa sobre essa pista?" },
   ], hooks);
 }
+const DISCUSSION_SEGMENTS: VoiceSegment[] = [
+  { key: "narrador-clima-esquentou", text: "O clima esquentou." },
+  { key: "narrador-discussao", text: "Discussão na mesa." },
+];
 export function speakDiscussionScene(hooks?: NarrationHooks): boolean {
-  return playRecordedSequence([
-    { key: "narrador-clima-esquentou", text: "O clima esquentou." },
-    { key: "narrador-discussao", text: "Discussão na mesa." },
-  ], hooks);
+  return playRecordedSequence(DISCUSSION_SEGMENTS, hooks);
+}
+export function speakDiscussionInline(ctl: PresentationControl, hooks?: NarrationHooks): Promise<boolean> {
+  return playRecordedSequenceInline(DISCUSSION_SEGMENTS, ctl, hooks);
 }
 export function speakEventRecorded(def: string, hooks?: NarrationHooks): boolean {
   return playRecordedSequence([{ key: `narrador-evento-${def}` }], hooks);
 }
-export function speakSecretPassage(hooks?: NarrationHooks): boolean {
-  return playRecordedSequence([{ key: "narrador-passagem-secreta", text: "Passagem secreta encontrada." }], hooks);
+export function speakEventRecordedInline(
+  def: string, ctl: PresentationControl, hooks?: NarrationHooks,
+): Promise<boolean> {
+  return playRecordedSequenceInline([{ key: `narrador-evento-${def}` }], ctl, hooks);
 }
+const SECRET_PASSAGE_SEGMENTS: VoiceSegment[] = [
+  { key: "narrador-passagem-secreta", text: "Passagem secreta encontrada." },
+];
+export function speakSecretPassage(hooks?: NarrationHooks): boolean {
+  return playRecordedSequence(SECRET_PASSAGE_SEGMENTS, hooks);
+}
+export function speakSecretPassageInline(ctl: PresentationControl, hooks?: NarrationHooks): Promise<boolean> {
+  return playRecordedSequenceInline(SECRET_PASSAGE_SEGMENTS, ctl, hooks);
+}
+
 // Barulho de dado na mesa, sempre que o dado rola (Yuri): cliques
 // curtos de madeira gerados na hora, sem arquivo pesado.
 let diceAudioCtx: AudioContext | null = null;
@@ -390,13 +799,13 @@ export function unlockDiceAudio() {
     .finally(() => { diceUnlocking = false; });
 }
 function duckNarrationForDice() {
-  diceDuckUntil = Date.now() + 2100;
-  if (current) { try { current.volume = 0.16; } catch { /* ignore */ } }
+  diceDuckUntil = Date.now() + 1650;
+  activeAudios.forEach((audio) => { try { audio.volume = 0.16; } catch { /* ignore */ } });
   setTimeout(() => {
-    if (Date.now() >= diceDuckUntil && current) {
-      try { current.volume = 1; } catch { /* ignore */ }
+    if (Date.now() >= diceDuckUntil) {
+      activeAudios.forEach((audio) => { try { audio.volume = 1; } catch { /* ignore */ } });
     }
-  }, 2150);
+  }, 1700);
 }
 export function playDiceSound(seq?: number) {
   // Janela curta por seq: o aviso do estado e a cena visual da
@@ -414,6 +823,7 @@ export function playDiceSound(seq?: number) {
     }
   }
   duckNarrationForDice();
+  logPresentationEvent("som-dados", `dados:${seq ?? "sem-seq"}`, "dados", "barulho dos dados");
   const record: DicePlayRecord = {
     seq: seq ?? null, at: now, method: "", started: false,
     ended: false, error: null, ctxState: diceAudioCtx?.state ?? "",
@@ -567,12 +977,12 @@ function playDiceSynth() {
   else schedule();
 }
 
+
 // ------------------------------------------------------------------
-// Vozes faladas: o NARRADOR (voz grossa, calma — lê o Evento e
-// conta a história) e a voz ALEGRE das boas-vindas. Mesma fila
-// dos áudios gravados: uma fala de cada vez, frase por frase, e
-// cada frase avisa a tela (legenda correndo embaixo, sincronizada
-// com o que está sendo dito).
+// Vozes faladas: o NARRADOR (voz grossa, calma) e a voz ALEGRE
+// das boas-vindas, só de reserva quando o arquivo gravado não
+// toca. Mesma fila única: uma fala de cada vez, frase por
+// frase, legenda acompanhando.
 export function eventSpeechSupported(): boolean {
   return typeof window !== "undefined"
     && "speechSynthesis" in window
@@ -649,39 +1059,37 @@ export function splitPhrases(text: string): string[] {
   return out;
 }
 
-export type NarrationHooks = {
-  onStart?: () => void;
-  onPhrase?: (index: number, phrase: string, total: number) => void;
-  onEnd?: () => void;
-};
-
 function speakPhrases(
   phrases: string[],
   kind: "narrador" | "alegre",
-  gen: number,
+  ctl: PresentationControl,
   hooks?: NarrationHooks,
 ): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
-    if (!phrases.length) { resolve(false); return; }
+    if (!phrases.length || ctl.muted || ctl.skipped) { resolve(false); return; }
     const speechGen = speechGeneration;
     let i = 0;
     let started = false;
     let settled = false;
     let retried = false;
-    let watchdog: ReturnType<typeof setTimeout> | null = null;
     const settle = (ok: boolean) => {
       if (settled) return;
       settled = true;
-      if (watchdog) clearTimeout(watchdog);
-      if (currentFinish === skipFinish) currentFinish = null;
       resolve(ok);
     };
-    const skipFinish = () => settle(false);
-    currentFinish = skipFinish;
+    const stopNow = () => {
+      try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
+      settle(false);
+    };
+    ctl.onCancel(stopNow);
+    ctl.onMute(stopNow);
+    ctl.onPause(() => { try { window.speechSynthesis.pause(); } catch { /* ignore */ } });
+    ctl.onResume(() => { try { window.speechSynthesis.resume(); } catch { /* ignore */ } });
     const next = () => {
       if (settled) return;
-      if (gen !== generation || speechGen !== speechGeneration) { settle(false); return; }
+      if (ctl.skipped || ctl.muted || speechGen !== speechGeneration) { settle(false); return; }
       if (i >= phrases.length) { hooks?.onEnd?.(); settle(true); return; }
+      const phraseIndex = i;
       const phrase = phrases[i] as string;
       const utter = new SpeechSynthesisUtterance(phrase);
       const voice = pickVoice(kind);
@@ -695,48 +1103,34 @@ function speakPhrases(
         if (!started) { started = true; hooks?.onStart?.(); }
         // Vigia da frase: passou do tempo dela + 4s sem terminar,
         // cancela e segue — nunca trava esperando o narrador.
-        if (watchdog) clearTimeout(watchdog);
-        watchdog = setTimeout(() => {
-          if (settled) return;
+        void ctl.sleep(expectedSpeechMs(phrase) + 4000).then(() => {
+          if (settled || ctl.skipped || i !== phraseIndex) return;
           try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
           i += 1; next();
-        }, expectedSpeechMs(phrase) + 4000);
+        });
       };
-      utter.onend = () => { if (watchdog) clearTimeout(watchdog); i += 1; next(); };
+      utter.onend = () => { i += 1; next(); };
       utter.onerror = (e) => {
-        if (watchdog) clearTimeout(watchdog);
-        // Voz bloqueada/sem voz logo na primeira frase: para e
-        // avisa (quem chamou mostra a legenda correndo sozinha e
-        // o botão 🔊 tenta de novo no toque).
         if (!started && e.error !== "interrupted" && e.error !== "canceled") {
           settle(false);
           return;
         }
-        i += 1; next();
+        if (i === phraseIndex) { i += 1; next(); }
       };
-      // Legenda já na hora de falar, sem esperar o onstart (que
-      // em alguns aparelhos demora ou nem vem).
       hooks?.onPhrase?.(i, phrase, phrases.length);
       try {
         window.speechSynthesis.resume();
         window.speechSynthesis.speak(utter);
       } catch { settle(false); return; }
-      // Vigia (reteste 31/12: boas-vindas não tocaram no clique):
-      // se a voz não começar em 2,5s, cancela e tenta UMA vez de
-      // novo; se ainda assim não sair, desiste avisando — nunca
-      // fica "falando" em silêncio para sempre.
-      if (watchdog) clearTimeout(watchdog);
-      watchdog = setTimeout(() => {
-        if (settled || started) return;
+      // Se a voz não começar em 2,5s, cancela e tenta UMA vez
+      // de novo; se ainda assim não sair, desiste avisando.
+      void ctl.sleep(2500).then(() => {
+        if (settled || started || ctl.skipped) return;
         try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
         if (!retried) { retried = true; next(); }
         else settle(false);
-      }, 2500);
+      });
     };
-    // Fala NA HORA, dentro do gesto do clique (reteste 31/12):
-    // esperar a lista de vozes carregarem jogava a fala para fora
-    // do toque e o navegador bloqueava em silêncio. Sem voz na
-    // lista ainda, o aparelho usa a voz padrão pt-BR.
     next();
   });
 }
@@ -746,25 +1140,30 @@ export function speakNarration(
   kind: "narrador" | "alegre" = "narrador",
   hooks?: NarrationHooks,
 ): boolean {
-  if (!eventSpeechSupported() || !text.trim()) return false;
+  if (!eventSpeechSupported() || !text.trim() || narrationMuted) return false;
   const phrases = splitPhrases(text);
   if (!phrases.length) return false;
-  void enqueue((gen) => speakPhrases(phrases, kind, gen, hooks), expectedSpeechMs(text));
+  void enqueuePresentation({
+    key: hooks?.key ?? uniqueKey("narracao"),
+    label: hooks?.label ?? "narração",
+    kind: hooks?.kind ?? "fala",
+    expectedMs: expectedSpeechMs(text),
+    priority: hooks?.priority,
+    run: (ctl) => speakPhrases(phrases, kind, ctl, hooks),
+  });
   return true;
 }
 
-// Carta de Evento lida pelo narrador (quem puxou, nome, efeito,
-// cena e resultado), frase por frase com a legenda acompanhando.
+// Carta de Evento lida pelo narrador (reserva; o normal é a
+// voz gravada dentro da etapa do Evento).
 export function speakEventCard(text: string, hooks?: NarrationHooks): boolean {
   return speakNarration(text, "narrador", hooks);
 }
 
-// Boas-vindas TODA vez que abre o jogo (Yuri): voz alegre
-// "Seja bem-vindo a Mistério da Mansão!", depois o narrador de
-// voz grossa explica o mecanismo do jogo e chama: "chame seus
-// amigos e jogue esse RPG incrível, comece clicando em criar
-// mesa". Uma fala só, na fila — a segunda voz só entra quando a
-// primeira termina. Quem quiser silencia nas configurações.
+// Boas-vindas: voz alegre "Seja bem-vindo a Mistério da
+// Mansão!", depois o narrador de voz grossa explica o
+// mecanismo e chama para criar mesa. Uma etapa só da fila — a
+// segunda voz só entra quando a primeira termina.
 export const WELCOME_LINES = [
   "Seja bem-vindo a Mistério da Mansão!",
   "Eu sou o narrador. Aqui, um de vocês é o Assassino, um é o Detetive, e todos escondem segredos.",
@@ -775,54 +1174,54 @@ const WELCOME_CLIPS: SceneClipKey[] = [
   "boasVindasAlegre", "boasVindasNarrador1", "boasVindasNarrador2", "boasVindasNarrador3",
 ];
 export function speakWelcome(hooks?: NarrationHooks): boolean {
-  // Boas-vindas GRAVADAS dentro do jogo (reteste 31/12: a voz do
-  // aparelho não tocava/não era capturada no teste): voz alegre e
-  // narrador em arquivos próprios, frase escrita acompanhando.
-  // Se o aparelho bloquear o arquivo, cai para a voz dele; se nem
-  // isso, quem chamou mostra as frases escritas.
   const hasClips = WELCOME_CLIPS.every((k) => !!audioClips[k]);
-  if (!hasClips && !eventSpeechSupported()) return false;
-  void enqueue(async (gen) => {
-    if (hasClips) {
-      let started = false;
-      for (let i = 0; i < WELCOME_CLIPS.length; i++) {
-        if (gen !== generation) return false;
-        hooks?.onPhrase?.(i, WELCOME_LINES[i] as string, WELCOME_LINES.length);
-        const ok = await playAudioSrc(audioClips[WELCOME_CLIPS[i] as SceneClipKey], gen, {
-          onStart: () => { if (!started) { started = true; hooks?.onStart?.(); } },
-        });
-        if (!ok && !started) break; // bloqueou logo de cara: tenta a voz
-        if (!ok) { hooks?.onEnd?.(); return false; }
+  if ((!hasClips && !eventSpeechSupported()) || narrationMuted) return false;
+  void enqueuePresentation({
+    key: hooks?.key ?? uniqueKey("boas-vindas"),
+    label: "boas-vindas",
+    kind: "abertura",
+    expectedMs: 32000,
+    run: async (ctl) => {
+      if (hasClips) {
+        let started = false;
+        for (let i = 0; i < WELCOME_CLIPS.length; i++) {
+          if (ctl.skipped || ctl.muted) break;
+          hooks?.onPhrase?.(i, WELCOME_LINES[i] as string, WELCOME_LINES.length);
+          const ok = await playAudioSrc(audioClips[WELCOME_CLIPS[i] as SceneClipKey], ctl, {
+            onStart: () => { if (!started) { started = true; hooks?.onStart?.(); } },
+          });
+          if (!ok && !started) break; // bloqueou logo de cara: tenta a voz
+          if (!ok) { hooks?.onEnd?.(); return false; }
+        }
+        if (started) { hooks?.onEnd?.(); return true; }
       }
-      if (started) { hooks?.onEnd?.(); return true; }
-    }
-    if (!eventSpeechSupported()) { hooks?.onEnd?.(); return false; }
-    const okAlegre = await speakPhrases(
-      [WELCOME_LINES[0] as string], "alegre", gen,
-      {
-        onStart: hooks?.onStart,
-        onPhrase: (i, phrase) => hooks?.onPhrase?.(i, phrase, WELCOME_LINES.length),
-      },
-    );
-    if (gen !== generation) return false;
-    const okNarrador = await speakPhrases(
-      WELCOME_LINES.slice(1),
-      "narrador", gen,
-      {
-        onPhrase: (i, phrase) => hooks?.onPhrase?.(i + 1, phrase, WELCOME_LINES.length),
-      },
-    );
-    hooks?.onEnd?.();
-    return okAlegre && okNarrador;
-  }, expectedSpeechMs(WELCOME_LINES.join(" ")));
+      if (!eventSpeechSupported() || ctl.skipped || ctl.muted) { hooks?.onEnd?.(); return false; }
+      const okAlegre = await speakPhrases(
+        [WELCOME_LINES[0] as string], "alegre", ctl,
+        {
+          onStart: hooks?.onStart,
+          onPhrase: (i, phrase) => hooks?.onPhrase?.(i, phrase, WELCOME_LINES.length),
+        },
+      );
+      if (ctl.skipped || ctl.muted) { hooks?.onEnd?.(); return false; }
+      const okNarrador = await speakPhrases(
+        WELCOME_LINES.slice(1),
+        "narrador", ctl,
+        {
+          onPhrase: (i, phrase) => hooks?.onPhrase?.(i + 1, phrase, WELCOME_LINES.length),
+        },
+      );
+      hooks?.onEnd?.();
+      return okAlegre && okNarrador;
+    },
+  });
   return true;
 }
 
 // Apertou INTERVIR (Yuri): o Detetive anuncia "Alguém está
 // intervindo!" e o jogo para. A frase do personagem é uma das
 // CINCO frases universais, sorteada conforme a carta usada e a
-// história (motor do jogo) — falada com a VOZ da personalidade
-// dele, tipo casamento: "Eu protesto!" no meio do jogo.
+// história (motor do jogo) — falada com a voz da personalidade.
 export const INTERVENTION_PHRASES = [
   "Eu protesto! Olhem bem para essa pessoa: essa história não fecha.",
   "Eu protesto! Não vou deixar o meu nome cair nesta mesa.",
@@ -845,27 +1244,32 @@ export const PERSONALITY_VOICES: Record<string, { pitch: number; rate: number; f
   "A Detetive": { pitch: 0.85, rate: 0.9, female: true },
 };
 
-// Apertou o botão: só o anúncio do Detetive (a frase vem depois,
-// conforme a carta que ele colocar).
+// Apertou o botão: anúncio do Detetive como etapa PRIORITÁRIA
+// (a fila principal já foi pausada por quem chamou).
 export function speakIntervention(
   _personality?: string | null | undefined,
   hooks?: NarrationHooks,
 ): boolean {
-  // Anúncio gravado dentro do jogo (mesma razão das boas-vindas);
-  // voz do aparelho só de reserva se o arquivo for bloqueado.
   const clip = audioClips.alguemIntervindo;
-  if (!clip && !eventSpeechSupported()) return false;
-  void enqueue(async (gen) => {
-    if (clip) {
-      const ok = await playAudioSrc(clip, gen, { onStart: hooks?.onStart });
-      if (ok || gen !== generation) { hooks?.onEnd?.(); return ok; }
-    }
-    if (!eventSpeechSupported()) { hooks?.onEnd?.(); return false; }
-    const ok = await speakPhrases(["Alguém está intervindo!"], "narrador", gen,
-      { onStart: hooks?.onStart });
-    hooks?.onEnd?.();
-    return ok;
-  }, expectedSpeechMs("Alguém está intervindo!"));
+  if ((!clip && !eventSpeechSupported()) || narrationMuted) return false;
+  void enqueuePresentation({
+    key: hooks?.key ?? uniqueKey("intervencao-anuncio"),
+    label: "alguém está intervindo",
+    kind: "intervencao",
+    expectedMs: 6000,
+    priority: true,
+    run: async (ctl) => {
+      if (clip) {
+        const ok = await playAudioSrc(clip, ctl, { onStart: hooks?.onStart });
+        if (ok || ctl.skipped || ctl.muted) { hooks?.onEnd?.(); return ok; }
+      }
+      if (!eventSpeechSupported()) { hooks?.onEnd?.(); return false; }
+      const ok = await speakPhrases(["Alguém está intervindo!"], "narrador", ctl,
+        { onStart: hooks?.onStart });
+      hooks?.onEnd?.();
+      return ok;
+    },
+  });
   return true;
 }
 
@@ -888,34 +1292,66 @@ export function characterVoiceKind(personality: string | null | undefined): "hom
   if (spec) return spec.female ? "mulher" : "homem";
   return String(personality ?? "").startsWith("A ") ? "mulher" : "homem";
 }
+function characterPhraseSegments(
+  personality: string | null | undefined, phrase: string,
+): VoiceSegment[] | null {
+  const key = CHARACTER_PHRASE_KEYS[phrase.trim()];
+  if (!key) return null;
+  return [{ key: `${characterVoiceKind(personality)}-${key}`, text: phrase }];
+}
 export function speakCharacterPhrase(
   personality: string | null | undefined,
   phrase: string,
   hooks?: NarrationHooks,
 ): boolean {
-  // Voz do personagem gravada (homem/mulher) para as frases
-  // fixas. Frase livre/digitada não volta para voz robótica:
-  // fica como legenda escrita na tela.
-  const key = CHARACTER_PHRASE_KEYS[phrase.trim()];
-  if (!key) return false;
-  return playRecordedSequence(
-    [{ key: `${characterVoiceKind(personality)}-${key}`, text: phrase }], hooks);
+  const segments = characterPhraseSegments(personality, phrase);
+  if (!segments) return false;
+  return playRecordedSequence(segments, hooks);
+}
+export function speakCharacterPhraseInline(
+  personality: string | null | undefined,
+  phrase: string,
+  ctl: PresentationControl,
+  hooks?: NarrationHooks,
+): Promise<boolean> {
+  const segments = characterPhraseSegments(personality, phrase);
+  if (!segments) return Promise.resolve(false);
+  return playRecordedSequenceInline(segments, ctl, hooks);
+}
+function finalCharacterSegments(
+  personality: string | null | undefined,
+  kind: "escapou" | "preso" | "inocente-preso",
+): VoiceSegment[] {
+  const text = kind === "escapou"
+    ? "Mais uma noite tranquila nesta mansão. Ninguém viu nada."
+    : kind === "preso"
+      ? "Não era para terminar assim. Eu quase consegui."
+      : "Prenderam a pessoa errada. Eu vou embora sem olhar para trás.";
+  return [{ key: `${characterVoiceKind(personality)}-final-${kind}`, text }];
 }
 export function speakFinalCharacter(
   personality: string | null | undefined,
   kind: "escapou" | "preso" | "inocente-preso",
   hooks?: NarrationHooks,
 ): boolean {
-  const text = kind === "escapou"
-    ? "Mais uma noite tranquila nesta mansão. Ninguém viu nada."
-    : kind === "preso"
-      ? "Não era para terminar assim. Eu quase consegui."
-      : "Prenderam a pessoa errada. Eu vou embora sem olhar para trás.";
-  return playRecordedSequence(
-    [{ key: `${characterVoiceKind(personality)}-final-${kind}`, text }], hooks);
+  return playRecordedSequence(finalCharacterSegments(personality, kind), hooks);
 }
+export function speakFinalCharacterInline(
+  personality: string | null | undefined,
+  kind: "escapou" | "preso" | "inocente-preso",
+  ctl: PresentationControl,
+  hooks?: NarrationHooks,
+): Promise<boolean> {
+  return playRecordedSequenceInline(finalCharacterSegments(personality, kind), ctl, hooks);
+}
+const DETECTIVE_FINAL_SEGMENTS: VoiceSegment[] = [
+  { key: "detetive-historia-final", text: "Agora eu conto como tudo aconteceu." },
+];
 export function speakDetectiveFinalStory(hooks?: NarrationHooks): boolean {
-  return playRecordedSequence([
-    { key: "detetive-historia-final", text: "Agora eu conto como tudo aconteceu." },
-  ], hooks);
+  return playRecordedSequence(DETECTIVE_FINAL_SEGMENTS, hooks);
+}
+export function speakDetectiveFinalStoryInline(
+  ctl: PresentationControl, hooks?: NarrationHooks,
+): Promise<boolean> {
+  return playRecordedSequenceInline(DETECTIVE_FINAL_SEGMENTS, ctl, hooks);
 }

@@ -26,6 +26,9 @@ import {
   markPresence, refreshTurnClock, enforceTurnTimeout,
 } from "./engine";
 import { MqttPool, type MqttMsg } from "./mqtt";
+import {
+  getPresentationState, subscribePresentation, waitPresentationIdle,
+} from "./sceneAudio";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type S = any;
@@ -190,6 +193,61 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     return key;
   }
 
+  // Fila única no anfitrião: enquanto cena/narração apresenta,
+  // robô não joga, ação que avança espera e o relógio de 2
+  // minutos não pune quem está só assistindo à cena.
+  let lastPresentationSyncAt = 0;
+  function applyPresentationClock(): boolean {
+    if (!session || session.role !== "host" || !hostSt) return false;
+    const now = Date.now();
+    const state = getPresentationState();
+    const hold = state.busy;
+    let changed = false;
+    if (!!hostSt.presentationHold !== hold) {
+      hostSt.presentationHold = hold;
+      changed = true;
+    }
+    hostSt.presentationLabel = hold ? state.currentLabel : null;
+    if (lastPresentationSyncAt && hold) {
+      const choosingOwnTurn = state.paused && !state.priorityBusy
+        && hostSt.interveneHold
+        && hostSt.interveneHold.byId === hostSt.turnActorId;
+      if (!choosingOwnTurn) {
+        const elapsed = now - lastPresentationSyncAt;
+        if (hostSt.turnDeadlineAt) hostSt.turnDeadlineAt += elapsed;
+        if ((hostSt.botIntervenePendingUntil ?? 0) > now)
+          hostSt.botIntervenePendingUntil += elapsed;
+        changed = true;
+      }
+    }
+    lastPresentationSyncAt = now;
+    return changed;
+  }
+  subscribePresentation(() => {
+    if (!session || session.role !== "host" || !hostSt) return;
+    const changed = applyPresentationClock();
+    if (changed) void publishAll();
+    if (!getPresentationState().busy) scheduleBots();
+  });
+  async function hostAct(me: S, args: S): Promise<string | null> {
+    applyPresentationClock();
+    const type = String(args?.type ?? "");
+    if (type === "despertar" && getPresentationState().busy) {
+      scheduleBots();
+      return null;
+    }
+    const exempt = ["holdIntervene", "cancelIntervene", "chat", "leave",
+      "credChoice", "setHouses", "tick", "ackEvent", "move"].includes(type)
+      || (type === "playCard" && hostSt.interveneHold?.byId === me.id)
+      || ((type === "playCard" || type === "passRebate") && hostSt.rebate?.toId === me.id);
+    if (!exempt && getPresentationState().busy) {
+      const idle = await waitPresentationIdle(6000);
+      if (!idle) return "Esperando a cena/narração terminar — um atrás do outro. Tente de novo já já.";
+    }
+    applyPresentationClock();
+    return actState(hostSt, me, args, { paceBots: true });
+  }
+
   function publishHostMsg() {
     if (!session || session.role !== "host" || !hostSt) return;
     pool.publish(topic(session.code, "host"), JSON.stringify({
@@ -217,6 +275,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
   }
   async function publishAllNow() {
     if (!session || session.role !== "host" || !hostSt) return;
+    applyPresentationClock();
     lastPublishAt = Date.now();
     // Mesa reaberta/sincronizada com a vez de um robô: ele joga
     // agora, um passo de cada vez (scheduleBots). Sem isso a
@@ -311,6 +370,20 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
       botTimer = null;
       scheduledWaitingWindow = false;
       if (!session || session.role !== "host" || !hostSt) return;
+      // Fila única: robô espera a cena/narração terminar, como
+      // qualquer jogador — nunca joga por baixo da fala.
+      const presentation = getPresentationState();
+      const botRebateChain = presentation.paused && !presentation.priorityBusy
+        && hostSt.rebate
+        && hostSt.players.find((p: S) => p.id === hostSt.rebate.toId)?.bot;
+      if (presentation.busy && !botRebateChain) {
+        botTimer = setTimeout(() => {
+          botTimer = null;
+          nextBotDelay = 350;
+          scheduleBots();
+        }, 400);
+        return;
+      }
       // Ordem certa (Yuri): dado mostrado primeiro, depois a
       // peça andando casa a casa visível, depois o próximo.
       // O robô espera cada cena antes do passo seguinte: nada
@@ -384,6 +457,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
       if (!session || session.role !== "host" || !hostSt || hostClosed) return;
       const me = playerById(hostSt, session.pid);
       if (me) markPresence(hostSt, me, true);
+      applyPresentationClock();
       const timedOut = enforceTurnTimeout(hostSt);
       const clockChanged = refreshTurnClock(hostSt);
       publishHostMsg();
@@ -501,13 +575,14 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
         if (body.token !== me.token) return;
         if (env.k === "sync") {
           markPresence(hostSt, me, true);
+          applyPresentationClock();
           enforceTurnTimeout(hostSt);
           refreshTurnClock(hostSt);
           await Promise.race([publishAll(), new Promise((res) => setTimeout(res, 2500))]);
           await hostReply(reqId, key, { ok: true, error: null, version });
           return;
         }
-        const error = actState(hostSt, me, body.args ?? {}, { paceBots: true });
+        const error = await hostAct(me, body.args ?? {});
         if (!error) await Promise.race([publishAll(), new Promise((res) => setTimeout(res, 2500))]);
         await hostReply(reqId, key, { ok: !error, error, version });
       }
@@ -629,6 +704,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
         hostClosed = false;
         const me = playerById(hostSt, session.pid);
         if (me) markPresence(hostSt, me, true);
+        applyPresentationClock();
         enforceTurnTimeout(hostSt);
         refreshTurnClock(hostSt);
         void pool.start();
@@ -780,6 +856,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
       hostClosed = false;
       const me = playerById(hostSt, session.pid);
       if (me) markPresence(hostSt, me, true);
+      applyPresentationClock();
       enforceTurnTimeout(hostSt);
       refreshTurnClock(hostSt);
       pool.subscribe(topic(code, "req"));
@@ -853,6 +930,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     if (session.role === "host") {
       const me = playerById(hostSt, session.pid);
       if (!hostClosed && me) markPresence(hostSt, me, true);
+      applyPresentationClock();
       const timedOut = enforceTurnTimeout(hostSt);
       const clockChanged = refreshTurnClock(hostSt);
       if (timedOut || clockChanged) void publishAll();
@@ -875,6 +953,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     await ensureStarted();
     const code = args.code.trim().toUpperCase();
     if (session?.role === "host" && session.code === code && hostSt) {
+      applyPresentationClock();
       const timedOut = enforceTurnTimeout(hostSt);
       const clockChanged = refreshTurnClock(hostSt);
       if (timedOut || clockChanged) void publishAll();
@@ -934,7 +1013,7 @@ export function createOnlineApi(storage: StorageLike, wsFactory?: (url: string) 
     const { code: _c, token: _t, ...action } = args;
     if (session.role === "host") {
       const me = playerById(hostSt, session.pid);
-      const error = actState(hostSt, me, action, { paceBots: true });
+      const error = await hostAct(me, action);
       // Não segura o botão esperando criptografia/envio: a ação já
       // valeu na mesa e a publicação sai em seguida, agrupada.
       if (!error) void publishAll();

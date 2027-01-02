@@ -7,6 +7,22 @@ import {
   LayoutEditor, loadLayout, saveLayout, normalizeLayout,
   layoutStyle, layoutClasses, DEFAULT_LAYOUT,
 } from "./layoutEditor";
+import {
+  playSceneClip, SCENE_CLIP_LABELS, speakWelcome, WELCOME_LINES, speakIntervention, splitPhrases,
+  subscribeNarration, subscribePresentation, skipNarration, playDiceSound, unlockDiceAudio,
+  speakDetectiveAnnounce, speakDetectiveProofQuestion,
+  enqueuePresentation, isPresentationBusy, getPresentationState,
+  pausePresentation, resumePresentation, skipPresentationTask,
+  clearPresentationQueue, setNarrationMuted,
+  speakDiceResultInline, speakProofFoundInline, speakDiscussionInline,
+  speakEventRecordedInline,
+  speakFinalCharacterInline, speakDetectiveFinalStoryInline,
+  playSceneClipInline,
+  type SceneClipKey
+} from "./sceneAudio";
+import { proofArt, finalArt } from "./assets";
+import { noirMusic, duckMusicForSpeech, resetSpeechDuck } from "./noirMusic";
+import { AnimatedTitle, SceneOverlay, CharacterCorner, CharacterFace, DetectivePhrases, ChatTabs, ConfrontoActors, VotingScene } from "./scenes";
 
 // Limites dos campos da tela.
 const FIELDS = {
@@ -14,18 +30,6 @@ const FIELDS = {
   joinRoom: { code: { maxLength: 8, required: true } },
   act: { text: { maxLength: 400 }, reason: { maxLength: 280 } },
 };
-import {
-  playSceneClip, stopSceneClips, SCENE_CLIP_LABELS, SCENE_CLIP_RATE,
-  speakWelcome, WELCOME_LINES, speakIntervention, speakCharacterPhrase, splitPhrases, stopEventSpeech,
-  subscribeNarration, skipNarration, playDiceSound, unlockDiceAudio, speakDiceResult,
-  speakProofFound, speakDetectiveAnnounce, speakDetectiveProofQuestion,
-  speakDiscussionScene, speakEventRecorded, speakSecretPassage,
-  speakFinalCharacter, speakDetectiveFinalStory,
-  type SceneClipKey,
-} from "./sceneAudio";
-import { proofArt, finalArt } from "./assets";
-import { noirMusic, duckMusicForSpeech, resetSpeechDuck } from "./noirMusic";
-import { AnimatedTitle, SceneOverlay, CharacterCorner, CharacterFace, DetectivePhrases, ChatTabs, ConfrontoActors, VotingScene } from "./scenes";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type S = any;
@@ -810,6 +814,7 @@ function AppScreens({ layout, savedLayout, onEditLayout }: S) {
     // Show the returned state at once (lobby for the invite, match
     // already started with robots) instead of a loading screen.
     if (res.state) queryClient.setQueryData(["mansao", res.code, res.token], res);
+    clearPresentationQueue();
     setSession(s);
   };
   // Mecânica simples (Yuri): nome + Criar mesa → sala de espera com o
@@ -872,6 +877,7 @@ function AppScreens({ layout, savedLayout, onEditLayout }: S) {
       setTvCode(null);
       setHomeError("");
       setAtHome(false);
+      clearPresentationQueue();
       setSession(s);
     } catch (e) {
       setHomeError(`Não deu para criar a mesa agora: ${String(e)}`);
@@ -895,6 +901,7 @@ function AppScreens({ layout, savedLayout, onEditLayout }: S) {
       setName(lastTable.name);
       setJoinCode(res.code);
       setAtHome(false);
+      clearPresentationQueue();
       setSession(s);
     } catch (e) {
       setHomeError(`Não deu para voltar à mesa agora: ${String(e)}`);
@@ -912,6 +919,7 @@ function AppScreens({ layout, savedLayout, onEditLayout }: S) {
     localStorage.removeItem("mansao-session-v2");
     setHomeExitConfirm(false);
     setAtHome(false);
+    clearPresentationQueue();
     setSession(null);
   };
 
@@ -931,7 +939,7 @@ function AppScreens({ layout, savedLayout, onEditLayout }: S) {
         <button type="button" onClick={() => setTvCode(null)} className="rounded-xl border-2 border-[var(--accent)] bg-[#241a08] px-6 py-3 font-display text-lg font-black text-[var(--accent)]">← Voltar</button>
       </div>
     );
-    return <TvScreen st={tvSt} code={tvCode} leave={() => setTvCode(null)}
+    return <TvScreen st={tvSt} code={tvCode} leave={() => { clearPresentationQueue(); setTvCode(null); }}
         onSpectatorChat={async (name: string, text: string) => {
           const res = await api.spectatorChat({ code: tvCode, name, text });
           queryClient.invalidateQueries({ queryKey: ["mansao-tv"] });
@@ -1012,7 +1020,7 @@ function AppScreens({ layout, savedLayout, onEditLayout }: S) {
               <div className="flex gap-2">
                 <input aria-label="Código da sala para a TV" value={joinCode} onChange={(e) => setJoinCode(e.target.value.toUpperCase())} {...FIELDS.joinRoom.code}
                   placeholder="CÓDIGO" className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-center font-display text-lg font-bold tracking-[.3em]" />
-                <button type="button" onClick={() => { if (joinCode.trim()) setTvCode(joinCode.trim().toUpperCase()); else setHomeError("Escreva o código da mesa."); }}
+                <button type="button" onClick={() => { if (joinCode.trim()) { clearPresentationQueue(); setTvCode(joinCode.trim().toUpperCase()); } else setHomeError("Escreva o código da mesa."); }}
                   className="rounded-xl bg-[var(--accent)] px-5 py-3 font-display font-bold text-[var(--on-accent)]">
                   Abrir na TV
                 </button>
@@ -1137,7 +1145,7 @@ function AppScreens({ layout, savedLayout, onEditLayout }: S) {
           <TransmitPanel
             code={joinCode.trim() ? joinCode.trim().toUpperCase() : null}
             onClose={() => setTransmitOpen(false)}
-            onOpenTv={joinCode.trim() ? () => { setTransmitOpen(false); setTvCode(joinCode.trim().toUpperCase()); } : null}
+            onOpenTv={joinCode.trim() ? () => { setTransmitOpen(false); clearPresentationQueue(); setTvCode(joinCode.trim().toUpperCase()); } : null}
             onExit={session ? () => { setTransmitOpen(false); setHomeExitConfirm(true); } : undefined}
           />
         )}
@@ -1194,187 +1202,169 @@ function AppScreens({ layout, savedLayout, onEditLayout }: S) {
 }
 
 
-// ------------------------------------------------------------------ áudios das cenas
-// Áudios gravados aprovados pelo Yuri (2026-12-26): as versões com
-// emoção entram um pouco mais rápidas (SCENE_CLIP_RATE). Cada cena
-// nova da história no bate-papo dispara o áudio daquela cena, em
-// fila, sem sobrepor e sem repetir o que já tinha acontecido antes
-// de abrir a mesa. Exceção (Yuri, 29/12): a carta de Evento é LIDA
-// em voz alta (quem puxou, nome, efeito e resultado) na tela da
-// carta — o áudio gravado de Evento só entra se o aparelho não
-// tiver voz, para não falar por cima da leitura.
-function clipForStoryScene(scene: S): SceneClipKey | null {
-  if (!scene || scene.kind !== "historia") return null;
-  if (scene.mode === "final") return "prisao";
-  if (scene.mode === "votacao" && /Votação final/i.test(scene.title)) return "votacaoFinal";
-  if (scene.mode === "interrogacao") return "interrogacaoEmocao";
-  if (scene.mode === "evento") return "eventoEmocao";
-  if (scene.confronto || scene.mode === "rebate") return "confrontoEmocao";
-  if (scene.mode === "pista" && /encontrou|descobriu|desbloqueou/i.test(`${scene.title} ${scene.outcome}`)) return "pistaEncontrada";
-  if (/^Rodada \d+/i.test(scene.title)) return "inicioRodada";
-  return null;
-}
-// Botão sincronizado com a fala (Yuri, caso a caso): a tela sabe
-// se a narração está falando pelo INÍCIO/FIM real da voz/áudio.
+// ------------------------------------------------------------------ fila única de apresentação
+// Fila única (Yuri, 02/01): cena aparece → narração fala →
+// narração termina → animação/resultado → só então a próxima
+// cena/etapa/botão. Nada de dois carros lado a lado: fala não
+// entra sobre fala, peão não anda, carta não abre, dado não
+// rola, robô não joga e botão da próxima etapa não libera
+// enquanto a etapa atual não terminar. As falas de cada etapa
+// tocam DENTRO da etapa dela (dado, Evento, carta, discussão,
+// final), nunca soltas na chegada do estado atropelando a cena
+// anterior. Intervir pausa a fila, a intervenção entra na
+// frente e a etapa interrompida continua depois, sem perder
+// nada. Nenhuma narração foi cortada: só a sequência mudou.
 function useNarrationBusy(): boolean {
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(() => isPresentationBusy());
   useEffect(() => subscribeNarration(setBusy), []);
   return busy;
 }
-// Se a narração bugar e passar do tempo dela, botão pular
-// discreto no canto (Yuri) — só depois do tempo da fala.
-function NarrationSkip() {
-  const [busy, setBusy] = useState(false);
-  const [show, setShow] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+// Uma etapa visual (dado/Evento/carta/discussão/pista/final) só
+// ABRE quando a fila está livre — ou, sendo a etapa da
+// intervenção, quando a fila principal está pausada esperando
+// ela. Uma vez aberta, fica até terminar (congelada embaixo do
+// seletor de intervenção, sem desmontar nem repetir).
+function useStageStart(key: string | null, priority = false): boolean {
+  const [startedKey, setStartedKey] = useState("");
+  const stateNow = getPresentationState();
+  const freeNow = !!key && ((!stateNow.busy && !stateNow.paused)
+    || (priority && stateNow.paused && !stateNow.priorityBusy));
   useEffect(() => {
-    const off = subscribeNarration((isBusy, expectedMs) => {
-      setBusy(isBusy);
-      if (timerRef.current) clearTimeout(timerRef.current);
-      if (!isBusy) { setShow(false); return; }
-      // Pular discreto cedo (Yuri, 01/01): se a fala passar de
-      // ~3s, já dá para pular sem cobrir o jogo; o vigia da fila
-      // também libera sozinho se a voz bugar.
-      const wait = Math.min(3000, Math.max(1200, expectedMs));
-      timerRef.current = setTimeout(() => setShow(true), wait);
+    if (!key || startedKey === key) return;
+    const tryStart = (state: S) => {
+      const free = !state.busy && !state.paused;
+      const priorityFree = priority && state.paused && !state.priorityBusy;
+      if (free || priorityFree) setStartedKey(key);
+    };
+    const off = subscribePresentation(tryStart);
+    return off;
+  }, [key, startedKey, priority]);
+  return !!key && (startedKey === key || freeNow);
+}
+// Se a narração passar do tempo esperado dela, botão pular
+// discreto no canto (Yuri) — pula só a etapa atual e a fila
+// anda para a próxima, sem descartar etapa legítima.
+function NarrationSkip() {
+  const [show, setShow] = useState(false);
+  const [label, setLabel] = useState("");
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const off = subscribePresentation((state) => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      setShow(false);
+      if (!state.busy || state.paused || !state.currentKey || !state.expectedMs) return;
+      setLabel(state.currentLabel ?? "narração");
+      const elapsed = state.startedAt ? Date.now() - state.startedAt : 0;
+      const wait = Math.max(0, state.expectedMs - elapsed);
+      timer = setTimeout(() => setShow(true), wait);
     });
-    return () => { off(); if (timerRef.current) clearTimeout(timerRef.current); };
+    return () => { off(); if (timer) clearTimeout(timer); };
   }, []);
-  if (!busy || !show) return null;
+  if (!show) return null;
   return (
     <button type="button" className="narration-skip"
-      aria-label="Pular a narração que travou"
+      aria-label={`Pular a etapa atual da fila: ${label}`}
       onClick={() => skipNarration()}>
       pular narração ›
     </button>
   );
 }
-// Falas da intervenção e do silêncio, para a mesa toda e a TV:
-// apertou INTERVIR, o Detetive anuncia; colocou a carta, o
-// personagem fala a frase universal conforme a carta, com a voz
-// da personalidade; silenciado antes de responder diz
-// "Prefiro ficar em silêncio." com a voz dele.
-function useInterventionSpeech(st: S, audioOn: boolean) {
+// Intervir congela a fila (Yuri): apertou durante cena/fala, a
+// etapa atual pausa onde está, o Detetive anuncia, as 3 cartas
+// grandes aparecem; colocou a carta, a cena dela (e o rebate,
+// se houver) entra na frente e só depois a etapa interrompida
+// continua. Voltou sem intervir, retoma na hora. Só um
+// intervém por cena e nunca na investigação (motor do jogo).
+function useInterventionPresentation(st: S, audioOn: boolean, seenSceneSeq: number, pendingOverlaySeq: number): boolean {
   const holdSeqRef = useRef(0);
-  const phraseSeqRef = useRef(0);
-  const silenceSeqRef = useRef(0);
+  const pauseActiveRef = useRef(false);
+  const placedSceneSeqRef = useRef(0);
+  const safetyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [interventionPaused, setInterventionPaused] = useState(false);
+  const hold = st?.interveneHold ?? null;
   useEffect(() => {
-    const hold = st?.interveneHold;
-    if (!hold || hold.seq === holdSeqRef.current) return;
-    holdSeqRef.current = hold.seq;
-    if (!audioOn) return;
-    speakIntervention(null, {
-      onStart: () => duckMusicForSpeech(true),
-      onEnd: () => duckMusicForSpeech(false),
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [st?.interveneHold?.seq, audioOn]);
-  useEffect(() => {
+    if (hold && hold.seq !== holdSeqRef.current) {
+      holdSeqRef.current = hold.seq;
+      placedSceneSeqRef.current = 0;
+      pauseActiveRef.current = true;
+      setInterventionPaused(true);
+      pausePresentation();
+      if (audioOn) {
+        speakIntervention(null, {
+          ...speechHooks,
+          key: `intervencao-anuncio:${hold.seq}`,
+          label: "alguém está intervindo",
+        });
+      }
+      return;
+    }
+    if (hold || !pauseActiveRef.current) return;
     const scene = st?.lastScene;
-    if (!scene?.interventionPhrase || scene.seq === phraseSeqRef.current) return;
-    phraseSeqRef.current = scene.seq;
-    if (!audioOn) return;
-    speakCharacterPhrase(scene.interventionBy?.personality, scene.interventionPhrase, {
-      onStart: () => duckMusicForSpeech(true),
-      onEnd: () => duckMusicForSpeech(false),
-    });
+    if (scene?.interventionPhrase && scene.seq > holdSeqRef.current)
+      placedSceneSeqRef.current = scene.seq;
+    const placedSeq = placedSceneSeqRef.current;
+    const chainDone = !placedSeq
+      || (seenSceneSeq >= placedSeq && !st?.rebate && pendingOverlaySeq <= placedSeq);
+    if (chainDone) {
+      pauseActiveRef.current = false;
+      setInterventionPaused(false);
+      if (safetyTimerRef.current) clearTimeout(safetyTimerRef.current);
+      safetyTimerRef.current = null;
+      resumePresentation();
+      return;
+    }
+    // Vigia: se a cadeia da intervenção não fechar (cena já
+    // vista, estado repetido), a fila retoma sozinha em 25s —
+    // nunca trava para sempre.
+    if (!safetyTimerRef.current) {
+      safetyTimerRef.current = setTimeout(() => {
+        safetyTimerRef.current = null;
+        pauseActiveRef.current = false;
+        setInterventionPaused(false);
+        resumePresentation();
+      }, 25000);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [st?.lastScene?.seq, audioOn]);
-  useEffect(() => {
-    const scenes: S[] = (st?.chat ?? []).filter((m: S) => m.kind === "historia" && m.silencePhrase);
-    const last = scenes[scenes.length - 1];
-    if (!last || last.seq === silenceSeqRef.current) return;
-    const first = silenceSeqRef.current === 0;
-    silenceSeqRef.current = last.seq;
-    if (first || !audioOn) return;
-    speakCharacterPhrase(last.target?.personality, "Prefiro ficar em silêncio.", {
-      onStart: () => duckMusicForSpeech(true),
-      onEnd: () => duckMusicForSpeech(false),
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [st?.chat, audioOn]);
+  }, [hold?.seq, st?.lastScene?.seq, st?.rebate?.seq, seenSceneSeq, pendingOverlaySeq, audioOn]);
+  return interventionPaused;
 }
-
-// Vozes gravadas ligadas na tela (Yuri, 01/01): barulho de dado
-// sempre, narrador chama e anuncia todo resultado, pista só
-// revela o nome para quem achou, Detetive anuncia a carta,
-// discussão chama "o clima esquentou" e Passagem Secreta é
-// anunciada. Tudo na fila única, sem sobrepor.
+// Detetive anuncia a carta da investigação: entra na fila na
+// ordem (atrás da cena/dado anterior) e os botões de responder
+// só liberam quando a fila esvazia. Entrar no meio não repete
+// o passado (quem entra atrasado não recebe enxurrada antiga).
 function useRecordedVoices(st: S, audioOn: boolean) {
-  // Refeito do zero (Yuri: parte que falha se refaz, não remenda):
-  // um único registro de eventos já falados, por chave. Cada
-  // rolagem/anúncio/discussão/cena fala uma vez só nesta tela;
-  // entrar no meio não repete o passado.
   const spokenRef = useRef<Set<string> | null>(null);
   if (spokenRef.current === null) {
     spokenRef.current = new Set([
-      st?.lastDice ? `dice:${st.lastDice.seq}` : "",
       st?.interrogation ? `inter:${st.interrogation.seq}` : "",
-      st?.lastDiscussion ? `disc:${st.lastDiscussion.seq}` : "",
-      st?.lastScene ? `scene:${st.lastScene.seq}` : "",
     ].filter(Boolean));
   }
   const openingSpokenRef = useRef(false);
-  const claim = (key: string) => {
-    const spoken = spokenRef.current as Set<string>;
-    if (spoken.has(key)) return false;
-    spoken.add(key);
-    return true;
-  };
-  useEffect(() => {
-    const dice = st?.lastDice;
-    if (!dice || !claim(`dice:${dice.seq}`) || !audioOn) return;
-    playDiceSound(dice.seq);
-    (dice.rolls ?? []).forEach((roll: S, i: number) => {
-      const cleanName = String(roll.name ?? "").replace(/\s*\(.*\)\s*$/, "").trim();
-      const player = (st.players ?? []).find((x: S) => x.name === cleanName);
-      speakDiceResult({
-        personality: player?.personality ?? null,
-        playerIndex: player ? (st.players ?? []).findIndex((x: S) => x.id === player.id) + 1 : i + 1,
-        value: roll.value,
-        callFirst: i === 0,
-      }, speechHooks);
-    });
-    if (dice.proof?.unlocked) {
-      speakProofFound({
-        def: dice.proof.def ?? null,
-        roomIndex: dice.proof.roomIndex ?? null,
-        known: !!dice.proof.name && !!dice.proof.def,
-      }, speechHooks);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [st?.lastDice?.seq, audioOn]);
   useEffect(() => {
     const inter = st?.interrogation;
-    // Só o momento em que a carta é puxada anuncia. O passo de
-    // resposta (seq novo depois do dado) nunca repete frase/carta.
     if (!inter || inter.step !== "dado") return;
-    if (!claim(`inter:${inter.seq}`) || !audioOn) return;
+    const key = `inter:${inter.seq}`;
+    const spoken = spokenRef.current as Set<string>;
+    if (spoken.has(key)) return;
+    spoken.add(key);
+    if (!audioOn) return;
     const opening = !!inter.openingPhrase && !openingSpokenRef.current;
     if (opening) openingSpokenRef.current = true;
     speakDetectiveAnnounce({
       opening,
       cardDefs: (inter.cards ?? []).map((c: S) => c.def).filter(Boolean),
-    }, speechHooks);
+    }, {
+      ...speechHooks,
+      key: `detetive-anuncia:${inter.seq}`,
+      label: "Detetive anuncia a carta",
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [st?.interrogation?.seq, st?.interrogation?.step, audioOn]);
-  useEffect(() => {
-    const disc = st?.lastDiscussion;
-    if (!disc || st.phase !== "discussao") return;
-    if (!claim(`disc:${disc.seq}`) || !audioOn) return;
-    speakDiscussionScene(speechHooks);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [st?.lastDiscussion?.seq, st?.phase, audioOn]);
-  useEffect(() => {
-    const scene = st?.lastScene;
-    if (!scene || !claim(`scene:${scene.seq}`) || !audioOn) return;
-    if ((scene.cards ?? []).some((c: S) => c.def === "passagem_secreta"))
-      speakSecretPassage(speechHooks);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [st?.lastScene?.seq, audioOn]);
 }
 
 function useSceneAudio(st: S) {
+  void st;
   const [on, setOn] = useState(() => {
     try {
       // Tem que ter narrador (Yuri): ligado por padrão, só desliga
@@ -1382,50 +1372,7 @@ function useSceneAudio(st: S) {
       return localStorage.getItem("mansao-audios-cenas") !== "0";
     } catch { return true; }
   });
-  const seenStorySeq = useRef<number | null>(null);
-  const seenPauseKey = useRef<string>("");
-  const seenFinalKey = useRef<string>("");
-  const play = (key: SceneClipKey) => {
-    void playSceneClip(key, {
-      onStart: () => duckMusicForSpeech(true),
-      onEnd: () => duckMusicForSpeech(false),
-    });
-  };
-  useEffect(() => {
-    const scenes: S[] = (st?.chat ?? []).filter((m: S) => m.kind === "historia");
-    const maxSeq = scenes.length ? scenes[scenes.length - 1].seq : 0;
-    const pause = st?.intervention;
-    const pauseKey = pause ? `${st.round}-${pause.reason}-${pause.resumeStep}-${(pause.waitingIds ?? []).join(",")}` : "";
-    const finalKey = st?.phase === "fim" && st?.winner ? `${st.round}-${st.winner}-${st.arrestedId ?? ""}` : "";
-    if (seenStorySeq.current === null) {
-      seenStorySeq.current = maxSeq;
-      seenPauseKey.current = pauseKey;
-      seenFinalKey.current = finalKey;
-      return;
-    }
-    const fresh = scenes.filter((m: S) => m.seq > (seenStorySeq.current ?? 0));
-    seenStorySeq.current = maxSeq;
-    const pauseIsNew = !!pauseKey && pauseKey !== seenPauseKey.current;
-    seenPauseKey.current = pauseKey;
-    const finalIsNew = !!finalKey && finalKey !== seenFinalKey.current;
-    seenFinalKey.current = finalKey;
-    if (!on) return;
-    // Uma cena por vez (Yuri): se várias cenas chegaram juntas,
-    // toca só o áudio da cena mais importante — nada de monte de
-    // narração uma em cima da outra atrasando a história.
-    const priority: SceneClipKey[] = ["prisao", "votacaoFinal", "interrogacaoEmocao",
-      "confrontoEmocao", "pistaEncontrada", "inicioRodada", "eventoEmocao"];
-    const clips = fresh
-      .map((scene: S) => clipForStoryScene(scene))
-      // Evento/pista/interrogação/final: quem fala é a voz
-      // gravada específica (narrador/Detetive/personagem).
-      .filter((clip: S) => clip && !["eventoEmocao", "pistaEncontrada", "interrogacaoEmocao", "prisao", "inicioRodada"].includes(clip));
-    const chosen = priority.find((key) => clips.includes(key));
-    if (chosen) play(chosen);
-    void finalIsNew;
-    void pauseIsNew;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [st?.chat, st?.intervention, st?.phase, st?.winner, on]);
+  useEffect(() => { setNarrationMuted(!on); }, [on]);
   const toggle = () => {
     const next = !on;
     setOn(next);
@@ -1434,17 +1381,18 @@ function useSceneAudio(st: S) {
       localStorage.removeItem("mansao-narracao");
       localStorage.removeItem("mansao-voz-narrador");
     } catch { /* ignore */ }
+    setNarrationMuted(!next);
     if (!next) {
-      stopSceneClips();
       resetSpeechDuck();
-    } else {
-      // Ao ligar, toca só o áudio curto de início — sem repetir cena antiga.
-      play("inicioRodada");
+    } else if (!isPresentationBusy()) {
+      // Ao ligar com a fila livre, toca só o áudio curto de
+      // início — sem repetir cena antiga nem furar a fila.
+      void playSceneClip("inicioRodada", speechHooks);
     }
   };
   const testClip = () => {
-    stopSceneClips();
-    play("confrontoEmocao");
+    if (isPresentationBusy()) return;
+    void playSceneClip("confrontoEmocao", speechHooks);
   };
   return { on, toggle, testClip };
 }
@@ -1609,11 +1557,31 @@ function Die({ value, rolling, size = 64 }: { value: number; rolling?: boolean; 
 }
 // Arte da pista grande ao tocar no selo (teste oficial 1s:
 // "Pegada Suspeita" era só selo de texto e clicar não abria nada).
-function ProofArtDialog({ proof, onClose, kicker }: { proof: S; onClose: () => void; kicker?: string }) {
+function ProofArtDialog({ proof, onClose, kicker, stage = false }: { proof: S; onClose: () => void; kicker?: string; stage?: boolean }) {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const stageKey = stage && proof ? `pista:${proof.id}` : null;
+  useEffect(() => {
+    if (!stageKey) return;
+    // Pista que chegou é etapa da fila única: robôs e botões
+    // esperam o OK. Vigia de 30s fecha sozinho — nunca trava.
+    void enqueuePresentation({
+      key: stageKey,
+      label: `arte da pista ${proof.name}`,
+      kind: "pista",
+      expectedMs: 30000,
+      run: async (ctl) => { await ctl.sleep(30000); return true; },
+    }).then(() => closeRef.current());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stageKey]);
   if (!proof) return null;
+  const close = () => {
+    if (stageKey) skipPresentationTask(stageKey);
+    onClose();
+  };
   return (
     <div className="proof-art-dialog" role="dialog" aria-modal="true"
-      aria-label={`Arte da pista ${proof.name}`} onClick={onClose}>
+      aria-label={`Arte da pista ${proof.name}`} onClick={close}>
       <div className="proof-art-dialog-card" onClick={(e) => e.stopPropagation()}>
         <p className="proof-art-dialog-kicker">{kicker ?? "🔎 PISTA"}</p>
         {proof.def && proofArt[proof.def] && (
@@ -1623,7 +1591,7 @@ function ProofArtDialog({ proof, onClose, kicker }: { proof: S; onClose: () => v
         {proof.req && <p>Para desbloquear: {proof.req}.</p>}
         <p>{proofOriginLabel(proof)}</p>
         <button type="button" className="proof-art-dialog-ok"
-          aria-label={`Fechar a arte da pista ${proof.name}`} onClick={onClose}>
+          aria-label={`Fechar a arte da pista ${proof.name}`} onClick={close}>
           OK
         </button>
       </div>
@@ -1647,38 +1615,81 @@ function ProofChip({ proof, delivered, className = "" }: S) {
     </>
   );
 }
-function DiceOverlay({ dice, onClose, onExit, audioOn = true }: { dice: S; onClose: () => void; onExit?: () => void; player?: S; audioOn?: boolean }) {
+function DiceOverlay({ dice, onClose, onExit, audioOn = true, players = [], priority = false }: { dice: S; onClose: (seq: number) => void; onExit?: () => void; player?: S; players?: S[]; audioOn?: boolean; priority?: boolean }) {
   // Cena dos dados em 2 partes (Yuri): a tela escurece, animação
   // dos dados sendo jogados, os dois lado a lado com nome e
   // número; depois o perdedor some com animação e fica só quem
   // ganhou, dado grande, com a frase do resultado. Nas pistas, a
   // mesma cena mostra a pista desbloqueada (só para quem achou).
+  // Fila única: barulho no giro → números → fala do resultado →
+  // pista/confronto → fecha → só então peão/próxima etapa.
   const [stage, setStage] = useState<"jogando" | "dois" | "vencedor">("jogando");
   const [faces, setFaces] = useState<number[]>(() => dice.rolls.map(() => 1 + Math.floor(Math.random() * 6)));
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const taskKey = `dados:${dice.seq}`;
   useEffect(() => {
-    if (audioOn) playDiceSound(dice.seq);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dice.seq, audioOn]);
-  useEffect(() => {
-    setStage("jogando");
-    const spin = setInterval(() =>
-      setFaces(dice.rolls.map(() => 1 + Math.floor(Math.random() * 6))), 95);
-    // Ordem certa (Yuri): primeiro o dado é jogado e mostrado,
-    // depois a peça se move casa a casa visível — nada de dado
-    // e movimento ao mesmo tempo escondendo o caminho. Dado de
-    // movimento é curto: mostra, fecha e o peão anda na tela.
-    const spinMs = dice.kind === "movimento" ? 900 : 1100;
-    const winnerMs = dice.kind === "movimento" ? 1750 : dice.kind === "confronto" ? 2200 : 2550;
-    const closeMs = dice.kind === "pista" ? 11000
-      : dice.kind === "movimento" ? 4800
-      : dice.kind === "interrogacao" ? 7500
-      : dice.kind === "confronto" ? 6000 : 8000;
-    const t1 = setTimeout(() => { clearInterval(spin); setStage("dois"); }, spinMs);
-    const t2 = setTimeout(() => setStage("vencedor"), winnerMs);
-    const t3 = setTimeout(() => closeRef.current(), closeMs);
-    return () => { clearInterval(spin); clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); };
+    const seq = dice.seq;
+    let spin: ReturnType<typeof setInterval> | null = null;
+    const startSpin = () => {
+      if (spin) return;
+      spin = setInterval(() =>
+        setFaces(dice.rolls.map(() => 1 + Math.floor(Math.random() * 6))), 95);
+    };
+    const stopSpin = () => { if (spin) clearInterval(spin); spin = null; };
+    void enqueuePresentation({
+      key: taskKey,
+      label: `dados: ${dice.label}`,
+      kind: "dados",
+      priority,
+      expectedMs: dice.kind === "pista" ? 17000 : 13000,
+      run: async (ctl) => {
+        setStage("jogando");
+        startSpin();
+        ctl.onCancel(stopSpin);
+        ctl.onPause(stopSpin);
+        ctl.onResume(() => { if (!ctl.skipped) startSpin(); });
+        // Barulho audível no momento visual da rolagem (1x,
+        // confirmado pelo Yuri no aparelho): a fala do
+        // resultado só entra depois do barulho, sem engolir.
+        if (audioOn) playDiceSound(seq);
+        await ctl.sleep(1600);
+        stopSpin();
+        if (ctl.skipped) return false;
+        setStage("dois");
+        await ctl.sleep(650);
+        if (ctl.skipped) return false;
+        setStage("vencedor");
+        if (audioOn && !ctl.muted) {
+          const roll = dice.rolls[0];
+          if (roll) {
+            const idx = players.findIndex((x: S) =>
+              x.name === roll.name || String(roll.name).startsWith(x.name));
+            const who = idx >= 0 ? players[idx] : null;
+            await speakDiceResultInline({
+              personality: who?.personality ?? null,
+              playerIndex: idx >= 0 ? idx + 1 : 1,
+              value: roll.value,
+              callFirst: dice.kind === "movimento",
+            }, ctl, speechHooks);
+          }
+          if (!ctl.skipped && dice.proof?.unlocked) {
+            await speakProofFoundInline({
+              def: dice.proof.def ?? null,
+              roomIndex: dice.proof.roomIndex ?? null,
+              known: !!dice.proof.name,
+            }, ctl, speechHooks);
+          }
+          if (!ctl.skipped && dice.kind === "confronto") {
+            await playSceneClipInline("confrontoEmocao", ctl, speechHooks);
+          }
+        }
+        if (ctl.skipped) return false;
+        await ctl.sleep(dice.kind === "pista" ? 2600 : 1100);
+        return true;
+      },
+    }).then(() => closeRef.current(seq));
+    return () => stopSpin();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dice.seq]);
   const maxValue = Math.max(...dice.rolls.map((r: S) => r.value));
@@ -1772,7 +1783,7 @@ function DiceOverlay({ dice, onClose, onExit, audioOn = true }: { dice: S; onClo
       <div data-lb="dado:acoes" className="card-scene-actions shrink-0 pb-4">
         {stage !== "jogando" && (
           <>
-            <button type="button" aria-label="Fechar dados" onClick={onClose}
+            <button type="button" aria-label="Fechar dados" onClick={() => skipPresentationTask(taskKey)}
               className="card-scene-ok">
               OK
             </button>
@@ -1794,7 +1805,8 @@ function DiceOverlay({ dice, onClose, onExit, audioOn = true }: { dice: S; onClo
 // your own pawn lights every reachable house in all directions within
 // the die; each shows its step cost, tapping one previews the path and
 // confirming walks the pawn house by house.
-function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number) => void; tv?: boolean; holdPawnAnim?: boolean }) {
+function Board({ st, onMove, tv, holdPawnAnim, presentationPriority = false }: { st: S; onMove: (tile: number) => void; tv?: boolean; holdPawnAnim?: boolean; presentationPriority?: boolean }) {
+  const presentationBusy = useNarrationBusy();
   const [scale, setScale] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [showMoves, setShowMoves] = useState(false);
@@ -2105,23 +2117,33 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
     }
   }, [myTileNow]);
   const confirmMove = () => {
-    if (!selected) return;
+    if (!selected || isPresentationBusy() || st.presentationHold) return;
     const path: number[] = selected.path ?? [selected.tile];
     const dest = selected.tile;
     setWalkingTo(st.rooms[tiles[dest]?.room] ?? null);
     setSelected(null); setShowMoves(false);
     pendingMove.current = { tile: dest, sent: false };
-    let i = 0;
-    setAnimTile(path[0] ?? dest);
-    const step = () => {
-      i += 1;
-      if (i < path.length) { setAnimTile(path[i] ?? dest); moveTimers.current.push(setTimeout(step, 330)); }
-      else flushMove();
-    };
-    if (path.length > 1) moveTimers.current.push(setTimeout(step, 330));
-    else flushMove();
-    // Vigia: no máximo o tempo da animação + 1,5s, e envia.
-    moveTimers.current.push(setTimeout(() => flushMove(), path.length * 330 + 1500));
+    // Andar casa a casa é etapa da fila única: nenhum botão,
+    // robô ou fala entra no meio do caminho; a confirmação do
+    // movimento só sai quando o peão chega.
+    void enqueuePresentation({
+      key: `peao-meu:${dest}:${Date.now()}`,
+      label: "seu peão andando casa a casa",
+      kind: "peao",
+      expectedMs: path.length * 330 + 1200,
+      run: async (ctl) => {
+        setAnimTile(path[0] ?? dest);
+        for (let i = 1; i < path.length; i++) {
+          await ctl.sleep(330);
+          if (ctl.skipped) break;
+          setAnimTile(path[i] ?? dest);
+        }
+        setAnimTile(dest);
+        flushMove();
+        await ctl.sleep(250);
+        return true;
+      },
+    });
     // Se depois disso ainda é minha vez de escolher casa (a mesa
     // não confirmou), as casas voltam a acender sozinhas.
     moveTimers.current.push(setTimeout(() => {
@@ -2195,12 +2217,30 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
         continue;
       }
       // Casa a casa, uma de cada vez, para todo mundo ver para
-      // onde ele foi.
-      otherAnimTimers.current[p.id] = path.slice(1).map((tileId, i) =>
-        setTimeout(() => {
-          shownTilesRef.current[p.id] = tileId;
-          setOtherAnim((prev) => ({ ...prev, [p.id]: tileId }));
-        }, 420 * (i + 1)));
+      // onde ele foi — como etapa da fila única: se uma fala ou
+      // cena está na frente, o peão espera a vez dele.
+      const walkPath = path;
+      const walkDest = p.tile;
+      void enqueuePresentation({
+        key: `peao:${p.id}:${from}->${walkDest}:${st.seq ?? 0}`,
+        label: `peão de ${p.name} andando casa a casa`,
+        kind: "peao",
+        priority: presentationPriority,
+        expectedMs: walkPath.length * 420 + 1000,
+        run: async (ctl) => {
+          ctl.onCancel(() => {
+            shownTilesRef.current[p.id] = walkDest;
+            setOtherAnim((prev) => ({ ...prev, [p.id]: walkDest }));
+          });
+          for (const tileId of walkPath.slice(1)) {
+            await ctl.sleep(420);
+            if (ctl.skipped) break;
+            shownTilesRef.current[p.id] = tileId;
+            setOtherAnim((prev) => ({ ...prev, [p.id]: tileId }));
+          }
+          return true;
+        },
+      });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playersTileKey, holdPawnAnim, tilesKey]);
@@ -2566,7 +2606,7 @@ function Board({ st, onMove, tv, holdPawnAnim }: { st: S; onMove: (tile: number)
                 🎯 Destino: <strong>{st.rooms[tiles[selected.tile]?.room]}</strong>
                 {" "}· número final do dado: <strong>{selected.dist}</strong> casa(s), um sentido só
               </p>
-              <button type="button" onClick={confirmMove} className="board-andar-btn"
+              <button type="button" onClick={confirmMove} disabled={presentationBusy || !!st.presentationHold} className="board-andar-btn"
                 aria-label={`Confirmar: andar até ${st.rooms[tiles[selected.tile]?.room]}`}>
                 {tiles[selected.tile]?.room !== myRoom ? "Entrar e andar" : "Andar"}
               </button>
@@ -2695,6 +2735,7 @@ function YourTurnSplash({ active, turnKey }: S) {
 
 // Relógio da vez (Yuri): 2 minutos, aviso faltando 30 segundos.
 function TurnClock({ st, doAct }: S) {
+  const presentationBusy = useNarrationBusy();
   const [, setTick] = useState(0);
   const firedRef = useRef(0);
   useEffect(() => {
@@ -2722,6 +2763,14 @@ function TurnClock({ st, doAct }: S) {
   if (!st.turnDeadlineAt || !st.turnActorId) return null;
   const actor = st.players.find((p: S) => p.id === st.turnActorId);
   if (!actor || actor.bot) return null;
+  if (presentationBusy || st.presentationHold) {
+    return (
+      <p className="turn-clock" role="status"
+        aria-label="Relógio da vez parado enquanto a cena e a narração terminam">
+        ⏸️ Relógio parado — esperando a cena/narração terminar (fila única).
+      </p>
+    );
+  }
   const remainingMs = Math.max(0, st.turnDeadlineAt - Date.now());
   const seconds = Math.ceil(remainingMs / 1000);
   const mm = Math.floor(seconds / 60);
@@ -2741,19 +2790,35 @@ function TurnClock({ st, doAct }: S) {
 
 // Cena de discussão (Yuri): "O clima esquentou", fotinhas de
 // quem responde agora e de quem vem depois, frente a frente.
-function DiscussionScene({ st, blocked = false }: S) {
+function DiscussionScene({ st, blocked = false, audioOn = true }: S) {
   const disc = st.lastDiscussion;
   // Cena determinística pelo estado (teste oficial 1s: a discussão
   // apareceu sem a cena/fotinhas — ela nascia "já vista" ou o
   // relógio dela corria atrás de dado/Evento e ela sumia antes de
-  // ser vista). Agora: enquanto houver overlay na frente ela
-  // ESPERA; quando a tela libera, abre e fica até Continuar ou 9s.
+  // ser vista). Fila única: ela espera a etapa anterior terminar,
+  // abre, a fala toca DENTRO dela e só depois os botões de
+  // responder/passar liberam. Continuar pula só esta etapa.
   const [dismissedSeq, setDismissedSeq] = useState(0);
-  const visible = !!disc && st.phase === "discussao" && !blocked && dismissedSeq !== disc.seq;
+  const candidate = !!disc && st.phase === "discussao" && !blocked && dismissedSeq !== disc.seq;
+  const started = useStageStart(candidate ? `discussao:${disc.seq}` : null);
+  const visible = candidate && started;
   useEffect(() => {
     if (!visible || !disc) return;
-    const t = setTimeout(() => setDismissedSeq(disc.seq), 9000);
-    return () => clearTimeout(t);
+    const seq = disc.seq;
+    void enqueuePresentation({
+      key: `discussao:${seq}`,
+      label: "discussão: o clima esquentou",
+      kind: "discussao",
+      expectedMs: 12000,
+      run: async (ctl) => {
+        const t0 = Date.now();
+        if (audioOn) await speakDiscussionInline(ctl, speechHooks);
+        const rest = 9000 - (Date.now() - t0);
+        if (rest > 0) await ctl.sleep(rest);
+        return true;
+      },
+    }).then(() => setDismissedSeq(seq));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, disc?.seq]);
   if (!visible) return null;
   const actor = st.players.find((p: S) => p.id === (st.discussionQueue?.[0] ?? disc.actorId));
@@ -2787,7 +2852,7 @@ function DiscussionScene({ st, blocked = false }: S) {
       <p>Use 1 carta de Resposta ou passe. Depois vem a investigação com o Detetive.</p>
       <button type="button" className="discussion-continue"
         aria-label="Continuar para a discussão"
-        onClick={() => setDismissedSeq(disc.seq)}>
+        onClick={() => skipPresentationTask(`discussao:${disc.seq}`)}>
         Continuar
       </button>
     </div>
@@ -2819,8 +2884,9 @@ function DiscussionPanel({ st }: S) {
   );
 }
 
-function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen, onInviteClosed, layout, savedLayout, onEditLayout }: S) {
+function Game({ st, code, doAct: rawDoAct, busy, notice, leave, onBack, initialInviteOpen, onInviteClosed, layout, savedLayout, onEditLayout }: S) {
   const [drawer, setDrawer] = useState<null | "menu" | "mesa" | "biografia" | "regras">(null);
+  const [queueNotice, setQueueNotice] = useState("");
   // Mesa na TV (Yuri): o tabuleiro público já está na TV, então no
   // telefone fica só a minha mão e o meu peão/controle. O mapa volta
   // sozinho na hora de escolher a casa e na interrogação.
@@ -2889,6 +2955,22 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   };
 
   const me = st.me;
+  // Fila única nos botões: ação que avança o jogo só sai com a
+  // fila livre (nesta tela e na do anfitrião). Intervir/voltar,
+  // colocar a carta da intervenção, rebate, chat, sair e ações
+  // do sistema nunca esperam.
+  const doAct = (type: string, extra: S = {}) => {
+    const exempt = ["holdIntervene", "cancelIntervene", "chat", "leave",
+      "credChoice", "setHouses", "tick", "despertar", "ackEvent", "move"].includes(type)
+      || (type === "playCard" && st.interveneHold?.byId === me.id)
+      || ((type === "playCard" || type === "passRebate") && st.rebate?.toId === me.id);
+    if (!exempt && (isPresentationBusy() || st.presentationHold)) {
+      setQueueNotice("⏸️ Esperando a cena/narração terminar — um atrás do outro, sem atropelar.");
+      return;
+    }
+    setQueueNotice("");
+    rawDoAct(type, extra);
+  };
   // Credibilidade mudou: +1/−2 bem grande no meio da tela (Yuri).
   const prevMyCred = useRef<number | null>(null);
   const [credSplash, setCredSplash] = useState<S>(null);
@@ -2933,15 +3015,19 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   const sceneAudio = useSceneAudio(st);
   const music = useMusic(st);
   const narrationBusy = useNarrationBusy();
-  // Apertou INTERVIR: o Detetive anuncia; colocou a carta, o
-  // personagem fala a frase universal conforme a carta, com a
-  // voz da personalidade — na fila única, sem sobrepor.
-  useInterventionSpeech(st, sceneAudio.on);
-  useRecordedVoices(st, sceneAudio.on);
   const myTurn = st.actorId === me.id;
   const actor = st.players.find((p: S) => p.id === st.actorId);
   const detectiveP = st.players.find((p: S) => p.id === st.detectiveId);
   const overlay = nextOverlay(st, seenEventSeq, seenDiceSeq, seenSceneSeq);
+  const overlaySeq = overlay === "event" ? (st.lastEvent?.seq ?? 0)
+    : overlay === "dice" ? (st.lastDice?.seq ?? 0)
+    : overlay === "scene" ? (st.lastScene?.seq ?? 0) : 0;
+  // Apertou INTERVIR: a fila pausa, o Detetive anuncia, a carta
+  // entra na frente e a etapa interrompida continua depois.
+  const interventionPaused = useInterventionPresentation(st, sceneAudio.on, seenSceneSeq, overlaySeq);
+  useRecordedVoices(st, sceneAudio.on);
+  const overlayStarted = useStageStart(
+    overlay ? `overlay:${overlay}:${overlaySeq}` : null, interventionPaused);
   // Apertou INTERVIR, o jogo PARA (Yuri): a cena atual congela
   // onde está (não fecha, não some, não avança) enquanto ele
   // escolhe entre as 3 cartas grandes; colocou a carta, ela
@@ -2955,12 +3041,12 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
     }
   }, [iHoldIntervene]);
   const interveneFrozen = !!interveneHold || intervenePending;
-  const eventOpen = overlay === "event" && !interveneFrozen;
-  const diceOpen = overlay === "dice" && !interveneFrozen;
-  // Título grande animado (rodada, acabou a brincadeira, votação,
-  // prisão, carta): na ordem em que aconteceu, some sozinho.
-  const sceneOpen = overlay === "scene" && !interveneFrozen;
-  // Áudio da cena: quem toca é o useSceneAudio, a partir da cena da história.
+  // Overlay só ABRE na vez dele na fila e fica montado congelado
+  // embaixo do seletor de intervenção (não desmonta, não repete,
+  // não perde a etapa interrompida).
+  const eventOpen = overlay === "event" && overlayStarted;
+  const diceOpen = overlay === "dice" && overlayStarted;
+  const sceneOpen = overlay === "scene" && overlayStarted;
 
 
   // Vigia anti-travamento: vez de robô parada por mais de 12s
@@ -3082,12 +3168,10 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   const cancelInterveneBack = () => {
     setIntervenePending(false);
     if (intervenePendingTimer.current) clearTimeout(intervenePendingTimer.current);
-    // Voltou sem intervir: o dado/cena que já estava na tela NÃO
-    // repete do começo (ele já foi visto; o resultado fica no
-    // dado de baixo e no "acontecendo agora") e o convite some
-    // pelo resto desta cena. Intervir pelo painel verde continua.
-    if (st.lastDice) setSeenDiceSeq(st.lastDice.seq);
-    if (st.lastScene) setSeenSceneSeq(st.lastScene.seq);
+    // Voltou sem intervir: a cena/fala interrompida CONTINUA de
+    // onde parou (fila única, nenhuma etapa se perde) e o
+    // convite some pelo resto desta cena.
+    resumePresentation();
     setInterveneDismissedKey(interveneDismissKey);
     doAct("cancelIntervene");
   };
@@ -3101,14 +3185,19 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
     const idx = (me.hand ?? []).findIndex((c: S) => !me.canPlay?.[c.uid]);
     if (idx >= 0) { setSelCardIdx(idx); setTargetId(""); setTarget2Id(""); }
     setIntervenePending(true);
+    pausePresentation();
     if (intervenePendingTimer.current) clearTimeout(intervenePendingTimer.current);
-    intervenePendingTimer.current = setTimeout(() => setIntervenePending(false), 6000);
+    intervenePendingTimer.current = setTimeout(() => {
+      setIntervenePending(false);
+      // A mesa não confirmou a pausa: a fila retoma sozinha.
+      if (!st.interveneHold) resumePresentation();
+    }, 6000);
     doAct("holdIntervene");
   };
   let frontTitle = "";
   let frontHint = "";
   let frontBannerOnly = false;
-  if (!overlayOpen && !drawer && !st.rebate && st.phase !== "lobby" && st.phase !== "fim") {
+  if (!overlay && !drawer && !st.rebate && st.phase !== "lobby" && st.phase !== "fim") {
     if (false) {
       // Pausa perguntando aposentada (Yuri): o botão flutuante
       // "Você quer intervir?" fica na tela, sem parar o jogo.
@@ -3178,26 +3267,10 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
     const t = setTimeout(() => setHiddenBannerKey(frontKey), 3400);
     return () => clearTimeout(t);
   }, [frontBannerOnly, frontKey]);
-  const [frontReadyKey, setFrontReadyKey] = useState("");
-  // Botões sincronizados caso a caso (decisão do Yuri, mostrada
-  // aqui): a ação da vez ESPERA a fala terminar de verdade —
-  // fim real da narração, não timer fixo. Não esperam: INTERVIR
-  // (urgente, para o jogo), rebate, voltar/sair e escolher
-  // carta/casa. Teto de segurança: se a voz travar, em 20s o
-  // botão entra e o "pular narração" discreto já apareceu.
-  useEffect(() => {
-    if (!frontTitle) return;
-    if (narrationBusy) {
-      // Teto curto (reteste 31/12: Continuar/SUA VEZ demorando
-      // ~15s presos na narração): a fala manda, mas o botão da
-      // vez nunca espera mais que 6s para entrar.
-      const cap = setTimeout(() => setFrontReadyKey(frontKey), 6000);
-      return () => clearTimeout(cap);
-    }
-    const t = setTimeout(() => setFrontReadyKey(frontKey), 800);
-    return () => clearTimeout(t);
-  }, [frontKey, frontTitle, narrationBusy]);
-  const frontVisible = !!frontTitle && frontReadyKey === frontKey && !interveneFrozen && !(frontBannerOnly && hiddenBannerKey === frontKey);
+  // Botão da próxima etapa só libera com a fila livre — sem
+  // teto de tempo furando a narração (fila única, Yuri).
+  const frontVisible = !!frontTitle && !narrationBusy && !st.presentationHold
+    && !interveneFrozen && !(frontBannerOnly && hiddenBannerKey === frontKey);
   // Ordem das cenas (teste 31/12): o botão de intervir NÃO entra
   // sobre o diálogo de abertura da rodada nem antes de a carta
   // do Evento abrir — primeiro o diálogo, depois a carta, e só
@@ -3206,7 +3279,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   // carta; reteste 31/12: escondido nas cenas, a janela passava
   // na vez do robô sem chance de responder).
   const pendingEventCard = !!st.lastEvent && st.lastEvent.seq > seenEventSeq;
-  const eventNotOpenedYet = pendingEventCard || st.phase === "evento";
+  const eventNotOpenedYet = pendingEventCard && !eventOpen;
   // Reteste 31/12 (1k): o banner de intervir não fica na tela na
   // própria vez (cobria a Biblioteca o tempo todo) — na sua vez
   // quem manda é o SUA VEZ e a carta verde; o banner volta na vez
@@ -3215,11 +3288,22 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
   const showInterveneFloat = canInterveneNow && !choosingInterveneCard
     && !(votingPhase && voteSceneOpen)
     && !eventNotOpenedYet
-    && !eventOpen && !drawer && !frontVisible
+    && !drawer && !frontVisible
     && (!myTurn || iAmWaitingIntervention)
     && (iAmWaitingIntervention
       || (interveneDismissedKey !== interveneDismissKey
         && interveneDismissedRound !== st.round));
+  // Pista que chegou, votação e rebate também são etapas da
+  // fila: só abrem quando a etapa anterior termina.
+  const proofCandidate = proofArtQueue.length > 0 && !overlay && !drawer && !interveneFrozen;
+  const proofStarted = useStageStart(
+    proofCandidate ? `pista:${proofArtQueue[0].id}` : null, interventionPaused);
+  const voteCandidate = votingPhase && voteSceneOpen && !overlay;
+  const voteStarted = useStageStart(
+    voteCandidate ? `votacao:${st.round}:${st.phase}` : null);
+  const rebateCandidate = !overlay && !interveneFrozen && st.rebate?.toId === me.id;
+  const rebateStarted = useStageStart(
+    rebateCandidate ? `rebate:${st.rebate.seq}` : null, interventionPaused);
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
@@ -3266,14 +3350,14 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
               <div data-lb={st.phase === "interrogacao" ? undefined : "partida:board"} className="area-board">
                 {st.phase === "interrogacao" && (
                   <InterrogationScene st={st} doAct={doAct} busy={busy} myTurn={myTurn}
-                    hideRoom={hideRoom} setHideRoom={setHideRoom}
+                    hideRoom={hideRoom} setHideRoom={setHideRoom} overlayPending={!!overlay}
                     />
                 )}
                 {/* Interrogação: a cena ocupa a área inteira — o mapa
                     NÃO renderiza embaixo dela (reteste: retrato do
                     Detetive cortado e duplicado com o tabuleiro). */}
                 {st.phase !== "interrogacao" && (!tvMode || (st.phase === "turnos" && st.turnStep === "destino" && myTurn)) && (
-                  <Board st={st} onMove={onMove} holdPawnAnim={!!(eventOpen || diceOpen || sceneOpen)} />
+                  <Board st={st} onMove={onMove} holdPawnAnim={!!overlay} presentationPriority={interventionPaused} />
                 )}
               </div>
               <div data-lb={st.phase === "interrogacao" ? undefined : "partida:action"} className="area-right">
@@ -3291,6 +3375,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
                     className="rounded-lg border-2 border-[var(--blood)] bg-[#2c1714] px-3 py-1.5 font-display text-sm font-black text-[#f0b8b0]">Sair</button>
                 </header>
                 {notice && <p role="alert" className="mb-2 rounded-lg bg-[#3a1512] px-3 py-2 text-[#f0b8b0]">{notice}</p>}
+                {queueNotice && <p role="status" className="mb-2 rounded-lg bg-[#241a08] px-3 py-2 text-[#efe3c8]">{queueNotice}</p>}
                 <div className={`instruction-box ${myTurn || st.phase === "votacao" ? "instruction-mine" : "instruction-waiting"}`}>
                   <p className="font-display text-[11px] font-bold tracking-[.2em] text-[var(--accent)]">
                     {st.phase !== "fim" ? `Rodada ${st.round}/${st.totalRounds}${st.extraRound ? " (extra)" : ""} · 🔎 ${st.proofsFound}/${st.proofsTotal} · ` : ""}{PHASE_LABEL[st.phase]?.toUpperCase()}
@@ -3394,14 +3479,15 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
       </main>
       <NarrationSkip />
       <YourTurnSplash
-        active={myTurn && !overlayOpen && !drawer && !interveneFrozen && proofArtQueue.length === 0 && !["lobby", "fim"].includes(st.phase)}
+        active={myTurn && !overlay && !narrationBusy && !drawer && !interveneFrozen && proofArtQueue.length === 0 && !["lobby", "fim"].includes(st.phase)}
         turnKey={`${st.phase}|${st.round}|${st.actorId ?? ""}|${st.turnStep ?? ""}|${st.discussionQueue?.[0] ?? ""}|${st.interrogation?.seq ?? ""}|${st.interrogation?.step ?? ""}`} />
-      <DiscussionScene st={st} blocked={interveneFrozen || eventOpen || diceOpen || sceneOpen || !!drawer || proofArtQueue.length > 0} />
-      {proofArtQueue.length > 0 && !overlayOpen && !drawer && !interveneFrozen && (
-        <ProofArtDialog proof={proofArtQueue[0]} kicker={proofArtQueue[0].artKicker}
+      <DiscussionScene st={st} audioOn={sceneAudio.on}
+        blocked={!!overlay || !!drawer || proofArtQueue.length > 0} />
+      {proofCandidate && proofStarted && (
+        <ProofArtDialog proof={proofArtQueue[0]} kicker={proofArtQueue[0].artKicker} stage
           onClose={() => setProofArtQueue((q) => q.slice(1))} />
       )}
-      <FinalScenes st={st} audioOn={sceneAudio.on} />
+      <FinalScenes st={st} audioOn={sceneAudio.on} blocked={!!overlay || interveneFrozen} />
       {(iHoldIntervene || intervenePending) && (
         <IntervenePicker key={interveneHold?.seq ?? "pending"} st={st}
           busy={busy || !iHoldIntervene} pending={!iHoldIntervene}
@@ -3433,7 +3519,7 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
         <HappeningNow st={st} actor={actor} onOpenStory={() => setDrawer("mesa")} />
       )}
       {showInterveneFloat && (
-        <div className={`intervene-float ${sceneOpen || diceOpen ? "intervene-float-over-dialog" : ""}`} role="region" aria-label="Intervir com carta de Ação quando quiser">
+        <div className={`intervene-float ${sceneOpen || diceOpen ? "intervene-float-over-dialog" : ""}`} style={{ zIndex: 90 }} role="region" aria-label="Intervir com carta de Ação quando quiser">
           <button type="button" className="intervene-float-btn"
             aria-label="Você quer intervir? Intervir agora com uma carta de Ação"
             onClick={chooseIntervene}>
@@ -3455,17 +3541,18 @@ function Game({ st, code, doAct, busy, notice, leave, onBack, initialInviteOpen,
         </div>
       )}
       {eventOpen && (
-        <EventOverlay st={st} audioOn={sceneAudio.on} onClose={() => { setSeenEventSeq(st.lastEvent.seq); if (st.lastDice) setSeenDiceSeq(st.lastDice.seq); }}
+        <EventOverlay st={st} audioOn={sceneAudio.on} priority={interventionPaused}
+          onClose={(seq: number) => { setSeenEventSeq((prev: number) => Math.max(prev, seq)); if (st.lastDice) setSeenDiceSeq((prev: number) => Math.max(prev, st.lastDice.seq)); }}
           canAck={st.phase === "evento" && st.eventDrawn && myTurn} onExit={requestExit}
-          onAck={() => { setSeenEventSeq(st.lastEvent.seq); if (st.lastDice) setSeenDiceSeq(st.lastDice.seq); doAct("ackEvent"); }} />
+          onAck={(seq: number) => { setSeenEventSeq((prev: number) => Math.max(prev, seq)); if (st.lastDice) setSeenDiceSeq((prev: number) => Math.max(prev, st.lastDice.seq)); doAct("ackEvent"); }} />
       )}
-      {diceOpen && <DiceOverlay dice={st.lastDice} audioOn={sceneAudio.on} player={st.players.find((x: S) => x.id === me.id)} onClose={() => setSeenDiceSeq(st.lastDice.seq)} onExit={requestExit} />}
-      {sceneOpen && <SceneOverlay scene={st.lastScene} onClose={() => setSeenSceneSeq(st.lastScene.seq)} />}
-      {votingPhase && voteSceneOpen && !sceneOpen && !eventOpen && !diceOpen && (
+      {diceOpen && <DiceOverlay dice={st.lastDice} audioOn={sceneAudio.on} players={st.players} priority={interventionPaused} onClose={(seq: number) => setSeenDiceSeq((prev: number) => Math.max(prev, seq))} onExit={requestExit} />}
+      {sceneOpen && <SceneOverlay scene={st.lastScene} audioOn={sceneAudio.on} priority={interventionPaused} onClose={(seq: number) => setSeenSceneSeq((prev: number) => Math.max(prev, seq))} />}
+      {voteCandidate && voteStarted && (
         <VotingScene st={st} me={me} doAct={doAct} busy={busy}
           onClose={() => setVoteSceneOpen(false)} />
       )}
-      {!interveneFrozen && !sceneOpen && !eventOpen && !diceOpen && st.rebate?.toId === me.id && (
+      {rebateCandidate && rebateStarted && (
         <RebatePrompt key={st.rebate.seq} st={st} doAct={doAct} busy={busy} />
       )}
       {drawer && (
@@ -3880,7 +3967,7 @@ const HARSH_DETECTIVE_CARDS = new Set([
   "pressao_policial", "mentira_exposta", "verdade_consequencia", "jogo_psicologico",
 ]);
 
-function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv }: S) {
+function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv, overlayPending = false }: S) {
   const me = st.me;
   const det = st.players.find((p: S) => p.id === st.detectiveId);
   const inter = st.interrogation;
@@ -3907,12 +3994,25 @@ function InterrogationScene({ st, doAct, busy, myTurn, hideRoom, setHideRoom, tv
   useEffect(() => {
     if (!inter || inter.step !== "resposta" || tv || !myTurn || !(me?.proofs?.length)) return;
     if (proofQuestionSeq.current === inter.seq) return;
-    proofQuestionSeq.current = inter.seq;
-    let audioOn = true;
-    try { audioOn = localStorage.getItem("mansao-audios-cenas") !== "0"; } catch { /* ignore */ }
-    if (audioOn) speakDetectiveProofQuestion(speechHooks);
+    // Fila única: a pergunta só entra depois da cena dos dados
+    // da investigação (carta → dados → história → resultado).
+    const trySpeak = () => {
+      if (overlayPending || isPresentationBusy()) return false;
+      proofQuestionSeq.current = inter.seq;
+      let audioOn = true;
+      try { audioOn = localStorage.getItem("mansao-audios-cenas") !== "0"; } catch { /* ignore */ }
+      if (audioOn) speakDetectiveProofQuestion({
+        ...speechHooks,
+        key: `detetive-pista:${inter.seq}`,
+        label: "Detetive pergunta da pista",
+      });
+      return true;
+    };
+    if (trySpeak()) return;
+    const t = setInterval(() => { if (trySpeak()) clearInterval(t); }, 400);
+    return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inter?.seq, inter?.step, myTurn, tv]);
+  }, [inter?.seq, inter?.step, myTurn, tv, overlayPending]);
   // Agressividade da rodada + carta verde dura: calmo apontando,
   // firme apontando rápido, reta final batendo na mesa. A animação
   // existe desde a rodada 1 (antes só aparecia da 2 em diante e o
@@ -4765,7 +4865,7 @@ function IntervenePicker({ st, busy, doAct, pending }: S) {
   const targetOk = (!needTarget || targetId) && (!needTwo || (targetId && target2Id && targetId !== target2Id))
     && (!needRoom || roomChoice !== null);
   return (
-    <div className="intervene-picker" role="dialog" aria-modal="true"
+    <div className="intervene-picker" style={{ zIndex: 100 }} role="dialog" aria-modal="true"
       aria-label="Jogo parado: você apertou intervir. Escolha uma das suas três cartas grandes para colocar.">
       <p className="intervene-picker-title" role="status">{pending ? "⏸️ PARANDO O JOGO — VOCÊ VAI INTERVIR" : "⏸️ JOGO PARADO — VOCÊ VAI INTERVIR"}</p>
       <p className="intervene-picker-protest" role="status">
@@ -4947,23 +5047,19 @@ function RebatePrompt({ st, doAct, busy }: S) {
   );
 }
 
-function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
+function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn, priority = false }: S) {
   const ev = st.lastEvent;
   // Cena de RPG do Evento (Yuri, 30/12): puxou, mostra a carta E
   // a cena na tela — arte da mansão de fundo, a carta, a história
   // se formando e a LEGENDA correndo embaixo, frase por frase,
-  // junto com o narrador de voz grossa. Uma cena por vez, sem
-  // pressa: o botão OK só aparece/ativa quando a narração
-  // termina (botão sincronizado com a fala); 2s depois prossegue.
+  // junto com o narrador de voz grossa. Fila única: carta →
+  // barulho do dado do Evento (se houver) → legenda+voz → OK →
+  // prossegue 2s depois da leitura. Nada anda por baixo.
   const [stage, setStage] = useState<"carta" | "cena" | "ok">("carta");
+  const [phraseIdx, setPhraseIdx] = useState(-1);
+  const [reading, setReading] = useState(false);
+  const [proceeding, setProceeding] = useState(false);
   const dice = ev.diceSeq && st.lastDice?.seq === ev.diceSeq ? st.lastDice : null;
-  // Rolagem que resolve o Evento mora dentro da carta (sem cena
-  // de dados própria): o barulho toca quando a carta aparece,
-  // como em toda rolagem (Yuri: barulho sempre).
-  useEffect(() => {
-    if (audioOn && dice) playDiceSound(dice.seq);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ev.seq, dice?.seq, audioOn]);
   const story = [...(st.chat ?? [])].reverse().find((m: S) =>
     m.kind === "historia" && m.mode === "evento" && m.card?.name === ev.name && m.round === st.round);
   // Efeito UMA vez só (reteste 31/12: efeito duplicado e ~40s
@@ -4995,145 +5091,113 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
     outcomeShown ? `Resultado: ${outcomeShown}` : "",
   ].filter(Boolean);
   const phrases = splitPhrases(narrationParts.join(" "));
-  const [phraseIdx, setPhraseIdx] = useState(-1);
-  const [reading, setReading] = useState(false);
-  const [showSkip, setShowSkip] = useState(false);
-  const skipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [proceeding, setProceeding] = useState(false);
-  const proceedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const readWatchdog = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const captionTimer = useRef<ReturnType<typeof setInterval> | null>(null);
-  const readStarted = useRef(false);
+  const credDefs = (ev.credCards ?? []).map((c: S) =>
+    c.delta > 0 ? `credmais${Math.abs(c.delta)}` : `credmenos${Math.abs(c.delta)}`);
+  const voiceDefs = [...credDefs, ev.def].filter(Boolean);
+  const taskKey = `evento:${ev.seq}`;
   const proceedRef = useRef<() => void>(() => {});
-  const clearTimers = () => {
-    if (proceedTimer.current) clearTimeout(proceedTimer.current);
-    if (readWatchdog.current) clearTimeout(readWatchdog.current);
-    if (captionTimer.current) clearInterval(captionTimer.current);
-    if (skipTimerRef.current) clearTimeout(skipTimerRef.current);
-    proceedTimer.current = null; readWatchdog.current = null; captionTimer.current = null; skipTimerRef.current = null;
+  const proceededRef = useRef(false);
+  const replayRef = useRef(false);
+  const unmountedRef = useRef(false);
+  proceedRef.current = () => {
+    if (proceededRef.current || unmountedRef.current) return;
+    proceededRef.current = true;
+    if (canAck) onAck(ev.seq);
+    else onClose(ev.seq);
   };
-  const finishNarration = () => {
-    if (captionTimer.current) clearInterval(captionTimer.current);
-    if (skipTimerRef.current) clearTimeout(skipTimerRef.current);
-    captionTimer.current = null; skipTimerRef.current = null;
-    setShowSkip(false);
-    setReading(false); duckMusicForSpeech(false);
-    setPhraseIdx(phrases.length - 1);
-    setStage("ok");
-    setProceeding(true);
-    if (proceedTimer.current) clearTimeout(proceedTimer.current);
-    proceedTimer.current = setTimeout(() => proceedRef.current(), 2000);
+  const proceedNow = () => {
+    skipPresentationTask(taskKey);
+    proceedRef.current();
   };
-  const voiceDoneRef = useRef(true);
-  const captionDoneRef = useRef(true);
-  const maybeFinishEvent = () => {
-    if (voiceDoneRef.current && captionDoneRef.current) finishNarration();
-  };
-  const readEvent = (speak = true) => {
-    clearTimers();
-    setShowSkip(false);
+  const replayNarration = () => {
+    if (stage !== "ok" || reading) return;
+    replayRef.current = true;
     setProceeding(false);
-    skipTimerRef.current = setTimeout(() => setShowSkip(true), 900);
-    readStarted.current = false;
-    setStage("cena");
-    // Legenda sempre corre (resultado dinâmico é legenda, sem
-    // fingir que está gravado); a carta fixa é lida pela voz
-    // gravada do narrador, sem voz robótica do aparelho.
-    captionDoneRef.current = false;
-    setPhraseIdx(0);
-    let i = 0;
+    skipPresentationTask(taskKey);
+    // Ouvir de novo entra na fila como fala própria, sem
+    // atropelar legenda nem outra etapa.
+    setNarrationMuted(false);
+    setReading(true);
+    duckMusicForSpeech(true);
+    void (async () => {
+      for (const def of voiceDefs) {
+        await enqueuePresentation({
+          key: `evento-replay:${ev.seq}:${def}:${Date.now()}`,
+          label: `Evento de novo: ${ev.name}`,
+          kind: "fala",
+          expectedMs: 14000,
+          run: (ctl) => speakEventRecordedInline(def, ctl, speechHooks),
+        });
+      }
+      setReading(false);
+      duckMusicForSpeech(false);
+      if (!audioOn) setNarrationMuted(true);
+    })();
+  };
+  useEffect(() => {
+    unmountedRef.current = false;
     const perPhraseMs = Math.min(1800, Math.max(700,
       Math.floor(9000 / Math.max(1, phrases.length))));
-    captionTimer.current = setInterval(() => {
-      i += 1;
-      if (i >= phrases.length) {
-        if (captionTimer.current) clearInterval(captionTimer.current);
-        captionTimer.current = null;
-        captionDoneRef.current = true;
-        maybeFinishEvent();
-      } else setPhraseIdx(i);
-    }, perPhraseMs);
-    if (!speak) {
-      voiceDoneRef.current = true;
-      setReading(false);
-      return false;
-    }
-    const credDefs = (ev.credCards ?? []).map((c: S) =>
-      c.delta > 0 ? `credmais${Math.abs(c.delta)}` : `credmenos${Math.abs(c.delta)}`);
-    const defs = [...credDefs, ev.def].filter(Boolean);
-    if (!defs.length) {
-      voiceDoneRef.current = true;
-      return false;
-    }
-    voiceDoneRef.current = false;
-    let pending = defs.length;
-    let ok = false;
-    for (const def of defs) {
-      const started = speakEventRecorded(def, {
-        onStart: () => {
-          readStarted.current = true;
-          setReading(true);
-          duckMusicForSpeech(true);
-        },
-        onEnd: () => {
-          pending -= 1;
-          if (pending <= 0) {
-            voiceDoneRef.current = true;
-            setReading(false);
-            duckMusicForSpeech(false);
-            maybeFinishEvent();
+    const captionMs = perPhraseMs * Math.max(1, phrases.length);
+    void enqueuePresentation({
+      key: taskKey,
+      label: `Evento: ${ev.name}`,
+      kind: "evento",
+      priority,
+      expectedMs: 1600 + Math.max(captionMs, voiceDefs.length * 10000) + 2000,
+      run: async (ctl) => {
+        setStage("carta");
+        setPhraseIdx(-1);
+        setProceeding(false);
+        // Rolagem que resolve o Evento mora dentro da carta:
+        // barulho no momento visual, fala depois dele.
+        if (audioOn && dice) playDiceSound(dice.seq);
+        await ctl.sleep(1600);
+        if (ctl.skipped) return false;
+        setStage("cena");
+        const captions = (async () => {
+          for (let i = 0; i < phrases.length; i++) {
+            if (ctl.skipped) return;
+            setPhraseIdx(i);
+            await ctl.sleep(perPhraseMs);
           }
-        },
-      });
-      ok = ok || started;
-      if (!started) {
-        pending -= 1;
-        if (pending <= 0) voiceDoneRef.current = true;
-      }
-    }
-    // Vigia: voz gravada travada/bloqueada nunca prende a cena.
-    readWatchdog.current = setTimeout(() => {
-      if (!voiceDoneRef.current) {
-        voiceDoneRef.current = true;
+        })();
+        const voice = (async () => {
+          if (!audioOn || ctl.muted) return;
+          for (const def of voiceDefs) {
+            if (ctl.skipped || ctl.muted) break;
+            await speakEventRecordedInline(def, ctl, {
+              onStart: () => { setReading(true); duckMusicForSpeech(true); },
+              onEnd: () => { setReading(false); duckMusicForSpeech(false); },
+            });
+          }
+        })();
+        await Promise.all([captions, voice]);
         setReading(false);
         duckMusicForSpeech(false);
-        maybeFinishEvent();
-      }
-    }, 25000);
-    return ok;
-  };
-  const readRef = useRef(readEvent);
-  readRef.current = readEvent;
-  useEffect(() => {
-    setStage("carta");
-    setPhraseIdx(-1);
-    // Tempo 1: só a carta e a arte. Tempo 2: a cena entra e o
-    // narrador lê com a legenda correndo. Tempo 3 (só no fim da
-    // fala): o OK aparece.
-    const t1 = setTimeout(() => setStage("cena"), 1600);
-    // Continuar garantido cedo mesmo se a voz/legenda atrasar
-    // (reteste 31/12: diálogo do Evento sem Continuar visível).
-    const tSkip = setTimeout(() => setShowSkip(true), 2500);
-    // Áudios ligados: o narrador lê sozinho. Desligados: só a
-    // legenda corre (o botão 🔊 chama a voz quando ele quiser).
-    const tRead = setTimeout(() => readRef.current(audioOn), 1750);
-    const tCaption = null;
-    return () => {
-      clearTimeout(t1);
-      clearTimeout(tSkip);
-      if (tRead) clearTimeout(tRead);
-      if (tCaption) clearTimeout(tCaption);
-      clearTimers();
-      stopEventSpeech(); setReading(false); setProceeding(false); resetSpeechDuck();
-    };
+        if (ctl.skipped) return false;
+        setPhraseIdx(phrases.length - 1);
+        setStage("ok");
+        setProceeding(true);
+        await ctl.sleep(2000);
+        if (ctl.skipped) return false;
+        proceedRef.current();
+        return true;
+      },
+    }).then(() => {
+      // Pulou a etapa (botão discreto): mostra o OK e prossegue,
+      // sem descartar a próxima etapa da fila.
+      if (unmountedRef.current || proceededRef.current || replayRef.current) return;
+      setReading(false);
+      duckMusicForSpeech(false);
+      setPhraseIdx(phrases.length - 1);
+      setStage("ok");
+      setProceeding(true);
+      setTimeout(() => proceedRef.current(), 400);
+    });
+    return () => { unmountedRef.current = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ev.seq]);
-  const closeReading = (fn: () => void) => () => {
-    clearTimers();
-    skipNarration();
-    stopEventSpeech(); setReading(false); setProceeding(false); resetSpeechDuck(); fn();
-  };
-  proceedRef.current = closeReading(canAck ? onAck : onClose);
   const caption = phraseIdx >= 0 ? phrases[phraseIdx] : null;
   return (
     <div className="event-rpg-scene fixed inset-0 z-40" role="dialog" aria-modal="true"
@@ -5172,29 +5236,22 @@ function EventOverlay({ st, onClose, canAck, onAck, onExit, audioOn }: S) {
         </div>
         <div data-lb="evento:botoes" className="card-scene-actions">
           {stage !== "carta" && (
-            <button type="button" onClick={() => { if (!reading) readEvent(); }}
+            <button type="button" onClick={replayNarration} disabled={stage !== "ok" || reading}
               aria-label={reading ? "O narrador está lendo o Evento" : "Ouvir o narrador ler o Evento de novo"}
               aria-pressed={reading}
               className={`card-scene-listen ${reading ? "is-reading" : ""}`}>
               {reading ? "🎙️ Narrador lendo…" : "🔊 Ouvir o narrador"}
             </button>
           )}
-          {stage !== "ok" && showSkip && (
-            <button type="button" className="narration-skip narration-skip-event"
-              aria-label="Continuar: pular o resto da narração do Evento"
-              onClick={() => { skipNarration(); finishNarration(); }}>
-              ▶️ Continuar
-            </button>
-          )}
           {stage === "ok" && (
             <>
-              <button type="button" onClick={closeReading(canAck ? onAck : onClose)}
+              <button type="button" onClick={proceedNow}
                 aria-label={proceeding ? "Narração acabou: prosseguindo em 2 segundos, tocar para ir agora" : undefined}
                 className={`card-scene-ok ${proceeding ? "card-scene-ok-proceeding" : ""}`}>
                 {proceeding ? "▶️ Prosseguindo em 2s…" : canAck ? "OK — todos viram" : "OK"}
               </button>
               {onExit && (
-                <button type="button" onClick={closeReading(onExit)} aria-label="Sair da mesa"
+                <button type="button" onClick={onExit} aria-label="Sair da mesa"
                   className="card-scene-exit">
                   sair
                 </button>
@@ -5235,17 +5292,22 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
   // TV é o campo (Yuri): toca e mostra tudo do jogo em geral e da
   // história — anúncio de intervenção, frase do personagem,
   // Evento lido — e nada pessoal de cada personagem.
-  useInterventionSpeech(st, sceneAudio.on);
-  useRecordedVoices(st, sceneAudio.on);
   const actor = st.players.find((p: S) => p.id === st.actorId);
   const [seenEventSeq, setSeenEventSeq] = useState(() => initialSeenEventSeq(st));
   const [seenDiceSeq, setSeenDiceSeq] = useState(() => st.lastDice?.seq ?? 0);
   const [seenSceneSeq, setSeenSceneSeq] = useState(() => st.lastScene?.seq ?? 0);
   const overlay = nextOverlay(st, seenEventSeq, seenDiceSeq, seenSceneSeq);
-  const eventOpen = overlay === "event";
-  const diceOpen = overlay === "dice";
-  const sceneOpen = overlay === "scene";
-  // Áudio da cena: quem toca é o useSceneAudio, a partir da cena da história.
+  const overlaySeq = overlay === "event" ? (st.lastEvent?.seq ?? 0)
+    : overlay === "dice" ? (st.lastDice?.seq ?? 0)
+    : overlay === "scene" ? (st.lastScene?.seq ?? 0) : 0;
+  // TV na mesma fila única, mesma ordem dos telefones.
+  const interventionPaused = useInterventionPresentation(st, sceneAudio.on, seenSceneSeq, overlaySeq);
+  useRecordedVoices(st, sceneAudio.on);
+  const overlayStarted = useStageStart(
+    overlay ? `overlay:${overlay}:${overlaySeq}` : null, interventionPaused);
+  const eventOpen = overlay === "event" && overlayStarted;
+  const diceOpen = overlay === "dice" && overlayStarted;
+  const sceneOpen = overlay === "scene" && overlayStarted;
   const interrogating = st.phase === "interrogacao";
   const suspects = st.players.filter((p: S) => p.cred !== null)
     .slice().sort((a: S, b: S) => b.cred - a.cred);
@@ -5269,7 +5331,7 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
             <InterrogationScene st={st} doAct={() => {}} busy={false} myTurn={false}
               hideRoom={0} setHideRoom={() => {}} tv />
           ) : (
-            <Board st={st} onMove={() => {}} tv holdPawnAnim={!!(eventOpen || diceOpen || sceneOpen)} />
+            <Board st={st} onMove={() => {}} tv holdPawnAnim={!!overlay} presentationPriority={interventionPaused} />
           )}
         </div>
         {/* Sem faixa de mapa duplicada na interrogação da TV:
@@ -5367,14 +5429,15 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
         <CharacterCorner st={st} player={actor} tv />
       )}
       <NarrationSkip />
-      <DiscussionScene st={st} blocked={eventOpen || diceOpen || sceneOpen} />
-      <FinalScenes st={st} audioOn={sceneAudio.on} />
+      <DiscussionScene st={st} audioOn={sceneAudio.on} blocked={!!overlay} />
+      <FinalScenes st={st} audioOn={sceneAudio.on} blocked={!!overlay} />
       {eventOpen && (
-        <EventOverlay st={st} audioOn={sceneAudio.on} onClose={() => { setSeenEventSeq(st.lastEvent.seq); if (st.lastDice) setSeenDiceSeq(st.lastDice.seq); }}
+        <EventOverlay st={st} audioOn={sceneAudio.on} priority={interventionPaused}
+          onClose={(seq: number) => { setSeenEventSeq((prev: number) => Math.max(prev, seq)); if (st.lastDice) setSeenDiceSeq((prev: number) => Math.max(prev, st.lastDice.seq)); }}
           canAck={false} onAck={() => {}} onExit={leave} />
       )}
-      {diceOpen && <DiceOverlay dice={st.lastDice} audioOn={sceneAudio.on} player={actor} onClose={() => setSeenDiceSeq(st.lastDice.seq)} onExit={leave} />}
-      {sceneOpen && <SceneOverlay scene={st.lastScene} onClose={() => setSeenSceneSeq(st.lastScene.seq)} />}
+      {diceOpen && <DiceOverlay dice={st.lastDice} audioOn={sceneAudio.on} players={st.players} priority={interventionPaused} onClose={(seq: number) => setSeenDiceSeq((prev: number) => Math.max(prev, seq))} onExit={leave} />}
+      {sceneOpen && <SceneOverlay scene={st.lastScene} audioOn={sceneAudio.on} priority={interventionPaused} onClose={(seq: number) => setSeenSceneSeq((prev: number) => Math.max(prev, seq))} />}
     </div>
   );
 }
@@ -5383,7 +5446,7 @@ function TvScreen({ st, code, leave, onSpectatorChat }: S) {
 // novo + retrato de quem era o Assassino/preso + frase e voz
 // gravada homem/mulher. Animação fica guardada para depois que
 // o jogo estiver certinho — aqui é cena de história, sem zoom.
-function FinalScenes({ st, audioOn }: S) {
+function FinalScenes({ st, audioOn, blocked = false }: S) {
   const assassin = st.players.find((p: S) => p.role === "assassino");
   const arrested = st.players.find((p: S) => p.id === st.arrestedId);
   const detectiveP = st.players.find((p: S) => p.id === st.originalDetectiveId)
@@ -5433,13 +5496,34 @@ function FinalScenes({ st, audioOn }: S) {
     setOpenKey(key);
   }, [key]);
   const scene = scenes[index];
+  // Fila única: final só abre depois da cena da prisão e cada
+  // cena fala dentro da etapa dela; Próxima/fechar pula só a
+  // fala atual.
+  const candidate = !!key && openKey === key && !!scene && !blocked;
+  const stageKey = candidate ? `final:${key}:${index}` : null;
+  const started = useStageStart(stageKey);
+  const visible = candidate && started;
   useEffect(() => {
-    if (!openKey || openKey !== key || !scene || !audioOn) return;
-    if (scene.kind === "historia") speakDetectiveFinalStory(speechHooks);
-    else speakFinalCharacter(scene.person?.personality, scene.kind, speechHooks);
+    if (!visible || !scene || !stageKey) return;
+    void enqueuePresentation({
+      key: stageKey,
+      label: `cena final: ${scene.title}`,
+      kind: "final",
+      expectedMs: scene.kind === "historia" ? 18000 : 13000,
+      run: async (ctl) => {
+        if (audioOn && !ctl.muted) {
+          if (scene.kind === "historia") await speakDetectiveFinalStoryInline(ctl, speechHooks);
+          else await speakFinalCharacterInline(scene.person?.personality, scene.kind, ctl, speechHooks);
+          await ctl.sleep(2200);
+        } else {
+          await ctl.sleep(5000);
+        }
+        return true;
+      },
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openKey, index, audioOn]);
-  if (!key || openKey !== key || !scene) return null;
+  }, [visible, stageKey]);
+  if (!visible || !scene) return null;
   const last = index >= scenes.length - 1;
   return (
     <div className="final-scenes" role="dialog" aria-modal="true"
@@ -5480,20 +5564,20 @@ function FinalScenes({ st, audioOn }: S) {
         <div className="final-scenes-actions">
           {!last ? (
             <button type="button" className="final-scenes-next"
-              aria-label="Próxima cena final" onClick={() => setIndex(index + 1)}>
+              aria-label="Próxima cena final" onClick={() => { if (stageKey) skipPresentationTask(stageKey); setIndex(index + 1); }}>
               Próxima cena ›
             </button>
           ) : (
             <button type="button" className="final-scenes-next"
               aria-label="Fechar as cenas finais e ver o resultado"
-              onClick={() => setOpenKey("")}>
+              onClick={() => { if (stageKey) skipPresentationTask(stageKey); setOpenKey(""); }}>
               Ver resultado
             </button>
           )}
           {!last && (
             <button type="button" className="final-scenes-skip"
               aria-label="Fechar as cenas finais"
-              onClick={() => setOpenKey("")}>
+              onClick={() => { if (stageKey) skipPresentationTask(stageKey); setOpenKey(""); }}>
               fechar
             </button>
           )}

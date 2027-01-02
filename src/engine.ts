@@ -3825,6 +3825,10 @@ export function viewFor(st: S, me: S) {
       : [],
     actorId: actor?.id ?? null,
     turnActorId: st.turnActorId ?? null, turnDeadlineAt: st.turnDeadlineAt ?? null,
+    // Fila única: anfitrião avisa a mesa inteira que uma cena/
+    // narração está apresentando — botões esperam em todo mundo.
+    presentationHold: !!st.presentationHold,
+    presentationLabel: st.presentationLabel ?? null,
     turnLimitMs: TURN_LIMIT_MS, now,
     discussionQueue: st.discussionQueue, discardQueue: st.discardQueue, lastDiscussion: st.lastDiscussion ?? null,
     interrogation: st.interrogation, interrogationQueue: st.interrogationQueue ?? [],
